@@ -29,6 +29,7 @@ jobs:
           path: |
             test-results/
             test-results-large-inventory/
+            test-results-first-card/
             playwright-report/
             docs/evidence/client-reset-2026-10-03/corrected-manifest.json
           retention-days: 7

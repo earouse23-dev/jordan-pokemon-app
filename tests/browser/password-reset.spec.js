@@ -51,7 +51,7 @@ async function setup(page) {
       const request = route.request(),
         url = new URL(request.url());
       const headers = {
-        "Access-Control-Allow-Origin": "http://127.0.0.1:4189",
+        "Access-Control-Allow-Origin": new URL(page.url()).origin,
         "Access-Control-Allow-Headers":
           "authorization, apikey, x-client-info, content-type, x-supabase-api-version",
         "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",

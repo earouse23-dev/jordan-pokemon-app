@@ -1228,7 +1228,7 @@ test('new collectors get a direct first-card action without a blank chart or cam
   await expect(page.locator('[data-first-card]')).toHaveCount(0);
   await page.evaluate(() => { const a=globalThis.fixtureApp; a.state.accountLoadError=''; a.renderCollection(); });
   const firstCard = page.locator('.portfolio-first-card');
-  await firstCard.getByRole('button', {name:'Scan a card'}).click();
+  await firstCard.getByRole('button', {name:'Scan your first card'}).click();
   await expect(page.locator('#deviceCameraUpload')).toBeAttached();
   await page.getByRole('button', {name:'Back',exact:true}).filter({visible:true}).last().click();
   const picker = page.waitForEvent('filechooser');

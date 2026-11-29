@@ -31,7 +31,7 @@ test.beforeAll(async () => {
     );
   const result = await build({
     stdin: {
-      contents: `${source.replace("void bootstrap();", "")}\nexport { chartInstance, valuationContextForItem, state, loadDisplayFx, applySession, bindEvents, bindSetSheet, openCardDetail, openSheet, renderCollection, renderDetail, restorePendingProfileAction, routeTo, setSheetMarkup, refreshWatchlistPricing, supabase as testSupabase };`,
+      contents: `${source.replace("void bootstrap();", "")}\nexport { chartInstance, valuationContextForItem, state, loadDisplayFx, applySession, bindEvents, bindAuthUI, bindPublicCatalog, bindSetSheet, openCardDetail, openSheet, renderCollection, renderDetail, restorePendingProfileAction, routeTo, setSheetMarkup, refreshWatchlistPricing, supabase as testSupabase };`,
       resolveDir: baselineFile ? baselineFile.slice(0, baselineFile.lastIndexOf("/")) : root,
       sourcefile: "app.js",
     },
@@ -168,7 +168,7 @@ function unresolvedFirstEditionCard() {
 
 async function setup(
   page,
-  { onCards, onSupabase, accountProfiles = null } = {},
+  { onCards, onSupabase, accountProfiles = null, signedOut = false } = {},
 ) {
   await page.route("**/app.js?v=121", (route) =>
     route.fulfill({ contentType: "application/javascript", body: bundle }),
@@ -240,6 +240,14 @@ async function setup(
     },
   );
   await page.goto("/");
+  if (signedOut) {
+    await page.evaluate(async url => {
+      const app = await import(url);
+      app.bindAuthUI();
+      app.bindPublicCatalog();
+    }, appUrl);
+    return;
+  }
   await page.evaluate(
     async ({ appUrl, ownerId }) => {
       const { state, bindEvents } = await import(appUrl);
@@ -271,6 +279,70 @@ async function initializeAccount(page, activeOwnerId) {
     { appUrl, activeOwnerId },
   );
 }
+
+test("first lookup survives email confirmation in another tab and saves one visible card", async ({page, context}) => {
+  const copyId = "77777777-7777-4777-8777-777777777777";
+  const writes = [];
+  let markerWrites = 0;
+  const fixture = {
+    signedOut: true,
+    accountProfiles: { [ownerId]: {} },
+    onSupabase: async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/profiles") && route.request().method() === "POST") {
+        markerWrites++;
+        expect(Object.keys(route.request().postDataJSON()).sort()).toEqual(["id", "onboarding_completed_at"]);
+        await route.fulfill({status: 403, contentType: "application/json", body: '{"message":"marker unavailable"}'});
+      } else if (path.endsWith("/rpc/create_collection_position")) {
+        writes.push(route.request().postDataJSON());
+        await route.fulfill({json: copyId});
+      } else if (path.endsWith("/collection_items") && writes.length) {
+        await route.fulfill({json: [{id: copyId, user_id: ownerId, identity_snapshot: writes[0].p_identity, quantity: 1, status: "owned", card_state: "raw", currency: "USD"}]});
+      } else if (path.endsWith("/signup")) {
+        await route.fulfill({json: {id: ownerId, email: "fixture@example.test"}});
+      } else return false;
+      return true;
+    },
+  };
+  await setup(page, fixture);
+  await page.route("**/api/catalog?**", route => route.fulfill({json: {cards: [exactCard()]}}));
+  await page.getByRole("button", {name: "Look up your first card"}).click();
+  await page.locator("#publicCatalogQuery").fill("Pikachu");
+  await page.locator("#publicCatalogQuery").press("Enter");
+  await page.locator(".public-card").filter({hasText:"Reverse Holo"}).getByRole("button", {name:"Save to my collection"}).click();
+  await page.locator("#passwordSignUp").click();
+  await page.locator("#authEmail").fill("fixture@example.test");
+  await page.locator("#authPassword").fill("fixture-only-password");
+  await page.locator("#passwordSignIn").click();
+  await expect(page.locator("#authMessage")).toContainText("Check your email");
+  const other = await context.newPage();
+  await setup(other, fixture);
+  await other.evaluate(async ({url,id}) => {
+    const app = await import(url);
+    const user = { id, email: "other@example.test" };
+    app.testSupabase.auth.getUser = async () => ({data:{user}});
+    await app.applySession({user});
+  }, {url:appUrl, id:otherOwnerId});
+  await expect(other.getByRole("button", {name: "Scan your first card"})).toBeVisible();
+  await expect(other.locator("#onboardingDialog, #positionForm")).toHaveCount(0);
+  await other.close();
+  const confirmed = await context.newPage();
+  await setup(confirmed, fixture);
+  await initializeAccount(confirmed, ownerId);
+  await expect(confirmed.locator("#positionForm")).toBeVisible();
+  expect(writes).toHaveLength(0);
+  await confirmed.locator("#positionState").selectOption("raw");
+  await confirmed.getByRole("button", {name:"Add card", exact:true}).filter({visible:true}).last().click();
+  await expect(confirmed.locator("#firstSaveReceipt")).toHaveText("Pikachu added.");
+  await expect(confirmed.locator(".ledger-row").first()).toContainText("Pikachu");
+  expect(writes).toHaveLength(1);
+  expect(writes[0].p_identity.acquisitionCostKnown).toBe(false);
+  expect(markerWrites).toBe(2);
+  await confirmed.getByRole("button", {name:"Scan another"}).click();
+  await expect(confirmed.locator("#deviceCameraSearch")).toBeVisible();
+  await expect(confirmed.locator("#deviceCameraUpload")).toBeAttached();
+  expect(await confirmed.evaluate(() => localStorage.getItem("mica:public-card"))).toBeNull();
+});
 
 async function openCard(page, card = exactCard(), preferOwned = false) {
   await page.evaluate(

@@ -4324,6 +4324,10 @@ function routeTo(route, options = {}) {
     route = "dashboard";
     options.sidebarTarget = options.sidebarTarget || "dashboard";
   }
+  if (route !== "collection") {
+    $("#firstSaveReceipt").hidden = true;
+    $("#firstScanAnother").hidden = true;
+  }
   const changed = state.route !== route;
   if (route !== "detail") clearDetailFx();
   state.route = route;
@@ -5683,10 +5687,10 @@ function renderPortfolioHistory() {
   const ranges = [["1d", "Day"], ["1m", "Month"], ["ytd", "YTD"], ["1y", "Year"], ["all", "All time"]];
   const rangeControls = () => historyRangeControls("portfolioChartRange", "Graph timeframe", ranges.map(([value, label]) => [value, ({all:"All", "1m":"1M", "1y":"1Y", "1d":"1D"})[value] || label]), state.portfolioHistoryRange);
   const saved = displayPortfolioView(state.portfolioView, displayCurrency(), lastValidatedFxRate);
-  if (state.profile?.onboardingCompletedAt && !state.accountLoading && !state.accountLoadError && !state.items.length && !state.largeInventory.active && !saved?.history?.length && !state.portfolioHistory.length) {
+  if ((state.profile?.onboardingCompletedAt || (state.profile?.id && state.profile.id === state.session?.user?.id)) && !state.accountLoading && !state.accountLoadError && !state.items.length && !state.largeInventory.active && !saved?.history?.length && !state.portfolioHistory.length) {
     destroyPortfolioHistoryChart();
     portfolioRenderKey = null;
-    root.innerHTML = '<div class="portfolio-first-card"><h2>Your collection starts here</h2><p>For a graded card, include the whole slab label.</p><div class="first-card-actions"><button type="button" class="primary" data-first-card>Scan a card</button><button type="button" class="secondary" data-first-photo>Choose photo</button><button type="button" class="secondary" data-first-search>Search by name</button></div></div>';
+    root.innerHTML = '<div class="portfolio-first-card"><h2>Add your first card</h2><p>Scan a card to see its price and start your collection.</p><div class="first-card-actions"><button type="button" class="primary" data-first-card>Scan your first card</button><button type="button" class="secondary" data-first-photo>Choose photo</button><button type="button" class="secondary" data-first-search>Search by name</button></div></div>';
     $("[data-first-card]", root).onclick = () => void openAutoCapture();
     $("[data-first-photo]", root).onclick = chooseCardPhoto;
     $("[data-first-search]", root).onclick = openManualSearch;
@@ -10531,6 +10535,10 @@ async function saveCardAddDraft(
     visionAnalysis = entry.pending.visionAnalysis;
   }
   const { card, input, acquisitionCostKnown, acquisitionDateKnown } = draft;
+  const firstSingleCard = ownerId && state.profile?.id === ownerId &&
+    !state.accountLoading && !state.accountLoadError && !state.items.length &&
+    !state.largeInventory.active && !state.portfolioHistory.length &&
+    !draft.queueEntryKey && !draft.afterSave && !draft.afterRefresh && closeAfterSave && refreshAfterSave;
   const preview = state.detailPricing?.selectionKey === detailIdentityKey(card) ? state.detailPricing : null;
   const savingItem = { ...card, ...identitySnapshot(card, input.variantId || input.variant), cardState: input.cardState, gradingCompany: input.grader || "", grade: input.grade, gradeQualifier: input.gradeQualifier ?? "", currency: input.currency || "USD" };
   const savingContext = valuationContextForItem(savingItem);
@@ -10655,7 +10663,7 @@ async function saveCardAddDraft(
     return { itemId, staleSession: true };
   state.pendingCardAdd = null;
   if (closeAfterSave) closeSheet({ discardHistory: true });
-  if (notifyAfterSave)
+  if (notifyAfterSave && (!firstSingleCard || digitalGradeWarning || digitalGradeSaved))
     toast(
       digitalGradeWarning
         ? "Card saved · digital grade can be retried"
@@ -10664,7 +10672,7 @@ async function saveCardAddDraft(
           : "Added to your collection",
     );
   let refreshPending = false;
-  const focusId = focusAfterSave ? itemId : null;
+  const focusId = focusAfterSave && !firstSingleCard ? itemId : null;
   try {
     if (refreshAfterSave)
       await reloadPortfolio(focusId, { backgroundPricing: true, pricingPositionIds: [itemId] });
@@ -10703,6 +10711,21 @@ async function saveCardAddDraft(
         .catch(() => toast("Card saved. Photo recovery is kept in this session only."));
     }
     if (!accountRequestIsCurrent(ownerId, loadVersion)) return { itemId, staleSession: true };
+  }
+  if (firstSingleCard) {
+    const showFirstCard = () => {
+      if (!accountRequestIsCurrent(ownerId, loadVersion) || !state.items.some(item => item.uid === itemId)) return;
+      routeTo("collection");
+      clearCollectionFilters();
+      const receipt = $("#firstSaveReceipt");
+      receipt.textContent = `${card.name} added.`;
+      receipt.hidden = false;
+      $("#firstScanAnother").hidden = false;
+    };
+    if (photoPending || refreshPending) {
+      draft.afterRefresh = showFirstCard;
+      draft.afterSave = ({ refreshPending }) => { if (!refreshPending) showFirstCard(); };
+    } else showFirstCard();
   }
   if (!photoPending && typeof draft.afterSave === "function")
     await draft.afterSave({ itemId, digitalGradeWarning, refreshPending });
@@ -12521,6 +12544,9 @@ async function openDeviceCamera({
   gradingMode = "full",
   reportId = null,
 } = {}) {
+  const steadyInstruction = experience === "intake"
+    ? "Keep the full card in frame, including any slab label"
+    : "Center the card and hold steady";
   const supplementalCopy = captureRequest
     ? {
         title: {
@@ -13254,7 +13280,7 @@ async function openDeviceCamera({
       torchEnabled = false;
       captureButton.disabled = false;
       status.textContent = automatic
-        ? "Center the card and hold steady"
+        ? steadyInstruction
         : "Center the card, then press the shutter";
       startAutomaticCapture();
       if (
@@ -13431,7 +13457,7 @@ async function openDeviceCamera({
     }
     await video.play();
     status.textContent = automatic
-      ? "Center the card and hold steady"
+      ? steadyInstruction
       : "Ready for another photo";
     startAutomaticCapture();
   });
@@ -20492,6 +20518,35 @@ async function openGradingResearchConsent() {
   });
 }
 
+function clearCollectionFilters() {
+  state.query = "";
+  state.ledgerView = "all";
+  state.setFilter = "";
+  state.conditionFilter = "";
+  state.labelFilter = "";
+  state.collectionFilter = "";
+  state.locationFilter = "";
+  state.languageFilter = "";
+  state.graderFilter = "";
+  state.gradeFilter = "";
+  state.performanceFilter = "";
+  state.movementFilter = "";
+  state.coverageFilter = "";
+  state.acquisitionFilter = "";
+  state.minimumValue = "";
+  state.maximumValue = "";
+  state.minimumProfitLoss = "";
+  state.maximumProfitLoss = "";
+  state.purchaseDateFrom = "";
+  state.purchaseDateTo = "";
+  state.groupBy = "none";
+  $("#collectionSearch").value = "";
+  syncTabs();
+  saveCollectionViewState();
+  if (state.largeInventory.active) void refreshLargeCollectionPage();
+  else renderCollection();
+}
+
 function bindEvents() {
   $("#otherAlertSettings")?.addEventListener("click", openNotificationPreferencesSheet);
   const secondarySettings = $("#profileCollectionTools");
@@ -20636,34 +20691,8 @@ function bindEvents() {
     );
     syncBulkSelectionRows();
   });
-  $("#clearFilters").addEventListener("click", () => {
-    state.query = "";
-    state.ledgerView = "all";
-    state.setFilter = "";
-    state.conditionFilter = "";
-    state.labelFilter = "";
-    state.collectionFilter = "";
-    state.locationFilter = "";
-    state.languageFilter = "";
-    state.graderFilter = "";
-    state.gradeFilter = "";
-    state.performanceFilter = "";
-    state.movementFilter = "";
-    state.coverageFilter = "";
-    state.acquisitionFilter = "";
-    state.minimumValue = "";
-    state.maximumValue = "";
-    state.minimumProfitLoss = "";
-    state.maximumProfitLoss = "";
-    state.purchaseDateFrom = "";
-    state.purchaseDateTo = "";
-    state.groupBy = "none";
-    $("#collectionSearch").value = "";
-    syncTabs();
-    saveCollectionViewState();
-    if (state.largeInventory.active) void refreshLargeCollectionPage();
-    else renderCollection();
-  });
+  $("#firstScanAnother").addEventListener("click", () => void openAutoCapture());
+  $("#clearFilters").addEventListener("click", clearCollectionFilters);
   $("#emptyAddCard").addEventListener("click", () => {
     if (state.accountLoadError) void retryAccountLoad();
     else {
@@ -20936,10 +20965,22 @@ function bindAuthUI() {
   const form = $("#passwordAuthForm");
   const submit = $("#passwordSignIn");
   const switchMode = $("#passwordSignUp");
+  const configureReturningVisit = () => {
+    const lookup = $("#welcomeLookup");
+    try {
+      if (!localStorage.getItem("mica:visited-collection")) return;
+      form.after(lookup);
+      lookup.classList.add("returning-lookup");
+      $("#tryCardSearch").textContent = "Search the catalog";
+    } catch { /* Storage is optional. */ }
+  };
+  configureReturningVisit();
   const setAuthMode = creating => {
     creatingAccount = creating;
+    $("#welcomeLookup").hidden = creating && !$("#welcomeLookup").dataset.cardName;
     $("#authTitle").textContent = creating ? "Create your collection" : "Sign in to Mica";
-    $("#authDescription").textContent = creating ? "Save your cards and track their value" : "Your collection, in one place";
+    const selectedCard = $("#welcomeLookup").dataset.cardName;
+    $("#authDescription").textContent = selectedCard ? `Save ${selectedCard} to your collection.` : "Save cards and track their value.";
     submit.textContent = creating ? "Create account" : "Sign in";
     switchMode.textContent = creating ? "Sign in instead" : "Create account";
     $("#authPassword").autocomplete = creating ? "new-password" : "current-password";
@@ -20955,6 +20996,10 @@ function bindAuthUI() {
     pendingConfirmationEmail = "";
     authMessage("");
   };
+  document.addEventListener("mica:visited-collection", () => {
+    configureReturningVisit();
+    setAuthMode(false);
+  });
   switchMode.addEventListener("click", () => {
     if (authPending) return;
     setAuthMode(!creatingAccount);
@@ -20990,6 +21035,7 @@ function bindAuthUI() {
       $("#authPassword").value = "";
       if (!creatingAccount) return;
       if (result.session) { authMessage("Loading your collection…"); return; }
+      await rememberConfirmationCard(email);
       pendingConfirmationEmail = email;
       authMessage("Check your email to confirm your account. If you already have an account, sign in or reset your password.");
       $("#resendConfirmation").classList.remove("hidden");
@@ -21855,6 +21901,8 @@ async function retryAccountLoad() {
     renderCollection();
     renderInsights();
     renderTrade();
+    await resumeFirstVisit(ownerId, loadVersion);
+    if (!accountRequestIsCurrent(ownerId, loadVersion)) return;
     toast("Your saved collection is available again");
     await refreshLivePricing();
     if (!accountRequestIsCurrent(ownerId, loadVersion)) return;
@@ -21887,9 +21935,16 @@ async function applySession(session) {
   const loadVersion = ++sessionLoadVersion;
   const ownerId = session?.user?.id || "";
   const previousOwnerId = state.session?.user?.id || "";
+  $("#firstSaveReceipt").hidden = true;
+  $("#firstSaveReceipt").textContent = "";
+  $("#firstScanAnother").hidden = true;
   if (!session && previousOwnerId) capturePendingProfileAction(previousOwnerId);
   state.session = session;
-  if (session) pendingProfileAction(ownerId);
+  if (session) {
+    delete $("#welcomeLookup").dataset.cardName;
+    $("#welcomeLookup").hidden = false;
+    pendingProfileAction(ownerId);
+  }
   if (previousOwnerId !== ownerId) {
     if (previousOwnerId) try { localStorage.removeItem(`mica:portfolio-view:${previousOwnerId}`); } catch {}
     if ($("#onboardingDialog")) {
@@ -22178,35 +22233,15 @@ async function applySession(session) {
     state.storageStatus = "cloud";
     state.accountLoading = false;
     state.accountLoadError = "";
+    try { localStorage.setItem("mica:visited-collection", "1"); } catch {}
+    document.dispatchEvent(new Event("mica:visited-collection"));
     ensureProfileAccount();
     renderWorkflowDefaults();
     renderCollection();
     renderInsights();
     renderTrade();
-    const authorizedPrivateAction = pendingProfileAction(ownerId);
-    if (!profile.onboardingCompletedAt && authorizedPrivateAction) {
-      openOnboarding({ afterComplete: restorePendingProfileAction });
-    } else {
-      const profileActionRestored = restorePendingProfileAction();
-      const publicCard = profileActionRestored ? null : pendingPublicCard();
-      if (publicCard) {
-        try {
-          sessionStorage.removeItem("mica:public-card");
-        } catch {}
-        openAddWorkspace();
-        openPositionSheet(publicCard, { ingestionChannel: "search" });
-      } else if (!profile.onboardingCompletedAt) openOnboarding();
-      else if (
-        nativeBuild &&
-        nativePositionDraft &&
-        !nativePositionDraft.pending
-      ) {
-        openPositionSheet(nativePositionDraft.card, {
-          prefill: nativePositionDraft.prefill,
-          idempotencyKey: nativePositionDraft.idempotencyKey,
-        });
-      }
-    }
+    await resumeFirstVisit(ownerId, loadVersion);
+    if (!accountRequestIsCurrent(ownerId, loadVersion)) return;
     await refreshLivePricing();
     if (!accountRequestIsCurrent(ownerId, loadVersion)) return;
     await refreshWatchlistPricing();
@@ -22228,17 +22263,93 @@ async function applySession(session) {
   }
 }
 
-function pendingPublicCard() {
-  try {
-    const value = JSON.parse(
-      sessionStorage.getItem("mica:public-card") || "null",
-    );
-    return value?.card?.name && Date.now() - value.savedAt < 86400000
-      ? value.card
-      : null;
-  } catch {
-    return null;
+async function resumeFirstVisit(ownerId, loadVersion) {
+  const newProfile = !state.profile.onboardingCompletedAt;
+  if (newProfile && pendingProfileAction(ownerId)) {
+    openOnboarding({ afterComplete: restorePendingProfileAction });
+    return;
   }
+  if (newProfile) void markFirstVisit(ownerId, loadVersion);
+  if (restorePendingProfileAction()) return;
+  const user = state.session.user;
+  const isCurrent = () => accountRequestIsCurrent(ownerId, loadVersion);
+  // Confirmation can sign in the original tab too. The visible tab gets the card.
+  if (document.hidden && hasConfirmationCard()) {
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && isCurrent()) void resumeFirstVisit(ownerId, loadVersion);
+    }, { once: true });
+    return;
+  }
+  const publicCard = await takePublicCard(user.email, isCurrent);
+  if (!accountRequestIsCurrent(ownerId, loadVersion)) return;
+  if (publicCard) {
+    openAddWorkspace();
+    openPositionSheet(publicCard, { ingestionChannel: "search" });
+  } else if (nativeBuild && nativePositionDraft && !nativePositionDraft.pending) {
+    openPositionSheet(nativePositionDraft.card, {
+      prefill: nativePositionDraft.prefill,
+      idempotencyKey: nativePositionDraft.idempotencyKey,
+    });
+  }
+}
+
+async function markFirstVisit(ownerId, loadVersion) {
+  // An optional first-visit marker must never block intake or overwrite edited preferences.
+  const completedAt = new Date().toISOString();
+  try {
+    const { error } = await supabase.from("profiles").upsert(
+      { id: ownerId, onboarding_completed_at: completedAt },
+      { onConflict: "id", defaultToNull: false },
+    );
+    if (!error && accountRequestIsCurrent(ownerId, loadVersion))
+      state.profile.onboardingCompletedAt = completedAt;
+  } catch { /* Retried on the next profile load. */ }
+}
+
+const publicCardKey = "mica:public-card";
+
+function hasConfirmationCard() {
+  try { return Boolean(readPublicSelection(localStorage)); } catch { return false; }
+}
+
+function readPublicSelection(storage) {
+  let value;
+  try { value = JSON.parse(storage.getItem(publicCardKey) || "null"); } catch { /* Discard invalid data. */ }
+  const age = Date.now() - value?.savedAt;
+  if (value?.card?.name && age >= 0 && age < 86400000) return value;
+  storage.removeItem(publicCardKey);
+  return null;
+}
+
+async function confirmationRecipient(email) {
+  const bytes = new TextEncoder().encode(email.trim().toLowerCase());
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function rememberConfirmationCard(email) {
+  try {
+    const selection = readPublicSelection(sessionStorage);
+    if (!selection) return;
+    const recipient = await confirmationRecipient(email);
+    localStorage.setItem(publicCardKey, JSON.stringify({ ...selection, recipient }));
+    sessionStorage.removeItem(publicCardKey);
+  } catch { /* Same-tab intake remains available if shared storage is unavailable. */ }
+}
+
+async function takePublicCard(email, isCurrent) {
+  try {
+    const local = readPublicSelection(sessionStorage);
+    if (local && isCurrent()) {
+      sessionStorage.removeItem(publicCardKey);
+      return local.card;
+    }
+    if (!email || !readPublicSelection(localStorage)) return null;
+    const recipient = await confirmationRecipient(email);
+    const shared = readPublicSelection(localStorage);
+    if (shared?.recipient !== recipient || !isCurrent()) return null;
+    localStorage.removeItem(publicCardKey);
+    return shared.card;
+  } catch { return null; }
 }
 
 function bindPublicCatalog() {
@@ -22331,11 +22442,16 @@ function bindPublicCatalog() {
           );
           try {
             sessionStorage.setItem(
-              "mica:public-card",
+              publicCardKey,
               JSON.stringify({ card, savedAt: Date.now() }),
             );
           } catch {}
           close();
+          const lookup = $("#welcomeLookup");
+          lookup.dataset.cardName = card.name;
+          lookup.classList.add("returning-lookup");
+          $("#passwordAuthForm").after(lookup);
+          $("#tryCardSearch").textContent = "Choose a different card";
           authMessage(`Create an account or sign in to save ${card.name}.`);
         }),
       );

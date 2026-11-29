@@ -7507,3 +7507,57 @@ body[data-ui-theme="mica"] #appShell #view-collection .holding-value .row-move {
     min-height: calc(100dvh - 64px);
   }
 }
+
+body[data-ui-theme="mica"] #welcomeLookup {
+  padding-bottom: 24px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--line);
+}
+body[data-ui-theme="mica"] #welcomeLookup p { margin: 0 0 12px; color: var(--muted); }
+body[data-ui-theme="mica"] #authGate #welcomeLookup #tryCardSearch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 48px;
+  margin: 0;
+  padding: 0 16px;
+  background: var(--ink);
+  color: var(--paper);
+  border-radius: 12px;
+  font-size: 16px;
+}
+body[data-ui-theme="mica"] #appShell #view-dashboard:has(.portfolio-first-card) :is(.dashboard-kpis,.portfolio-hero,#dashboardMoneyDetails,.collection-actions .quick-add) { display: none; }
+body[data-ui-theme="mica"] #firstSaveReceipt { color: var(--muted); margin: 6px 0 0; }
+#view-collection .collection-actions:has(#firstScanAnother:not([hidden])) [data-sidebar-target="add"],
+#firstScanAnother[hidden], #welcomeLookup[hidden], #firstSaveReceipt[hidden] { display: none !important; }
+body[data-ui-theme="mica"] #welcomeLookup.returning-lookup { padding: 0; margin: 12px 0 0; border: 0; }
+body[data-ui-theme="mica"] #welcomeLookup.returning-lookup p { display: none; }
+body[data-ui-theme="mica"] #authGate .returning-lookup#welcomeLookup #tryCardSearch {
+  background: transparent; color: var(--ink); justify-content: center;
+}
+
+body[data-ui-theme="mica"] #appShell #view-collection #firstScanAnother:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: normal;
+}
+body[data-ui-theme="mica"] #appShell #portfolioHistory .portfolio-first-card {
+  max-width: 28rem;
+  margin-inline: auto;
+  padding-block: clamp(36px, 10vh, 92px);
+}
+body[data-ui-theme="mica"] #appShell #portfolioHistory .portfolio-first-card h2 {
+  font-size: clamp(28px, 4vw, 36px);
+  line-height: 1.12;
+  letter-spacing: -.035em;
+}
+body[data-ui-theme="mica"] #appShell #portfolioHistory .first-card-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+body[data-ui-theme="mica"] #appShell #portfolioHistory [data-first-card] {
+  grid-column: 1 / -1;
+  min-height: 48px;
+}
