@@ -31,3 +31,10 @@ test("printing-specific Japanese comp aliases preserve campaign and set boundari
   assert.equal(check("Umbreon 2023 JP SV-P Promo Yu Nagaba Holo 067/SV-P Pokemon TCG PSA 10",umbreon,"067/SV-P"),true);
   assert.equal(check("Umbreon 2023 JP SV-P Promo Yu Nagaba Holo #068 Pokemon TCG PSA 10",umbreon,"067/SV-P"),false);
 });
+
+test("rule artifacts and punctuation from the real slab uploads do not obscure issue text", () => {
+  const ho = "2000 P.M. JAPANESE NEO 3 #250\nHO-OH-HOLO MINT\n\n= 9\n{000A NO 1 PA 12345678";
+  assert.equal(parseLegacyPsaLabel(ho).catalogId,128475);
+  assert.equal(parseLegacyPsaLabel(ho.replace("= 9","OC 9")),null);
+  assert.equal(parseLegacyPsaLabel("2016 POKEMON JAPANESE #092\nFA/BLASTOISE EX MINT\nEXP 20TH ANNIV-1ST ED. 9\nIWENImNNg ~~ 28x 12345678").catalogId,54067);
+});
