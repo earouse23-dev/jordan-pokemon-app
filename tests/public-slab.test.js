@@ -1,0 +1,22 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {parseLegacyPsaLabel} from "../lib/psa-label.js";
+import {frenchGradedPrinting} from "../lib/providers/tcgdex.js";
+
+test("Japanese Red Flash label matches its own printing across certs and grades", () => {
+  const label = "2015 P.M. JAPANESE XY #065\nFA/MEWTWO EX-SECRET MINT\nRED FLASH-1ST EDITION 9\n12345678";
+  assert.equal(parseLegacyPsaLabel(label).catalogId, 47414);
+  assert.equal(parseLegacyPsaLabel(label.replace("MINT","GEM MT").replace("EDITION 9","EDITION 10").replace("12345678","98765432")).grade, 10);
+  for (const changed of [label.replace("RED FLASH","BLUE SHOCK"),label.replace("EDITION 9","EDITION 10"),label.replace("MINT","MINT OC"),label.replace("#065","#066")]) assert.equal(parseLegacyPsaLabel(changed), null);
+});
+
+test("one French print requires matching localized name, number, set and explicit single-variant evidence", async t => {
+  const identity = { cardState:"graded", grader:"CGC",grade:9,language:"fr",name:"Dracaufeu",setName:"Lost Origin - TG03/TG30",collectorNumber:"TG03/TG30" };
+  const card = {id:"swsh11tg-TG03",localId:"TG03",name:"Dracaufeu",set:{id:"swsh11tg",name:"Origine Perdue",cardCount:{official:30}},variants:{holo:true,normal:false,reverse:false,firstEdition:false,wPromo:false},variants_detailed:[{type:"Holo",size:"Standard",variantId:"example"}]};
+  t.mock.method(globalThis,"fetch", async () => Response.json(card));
+  assert.equal((await frenchGradedPrinting(identity)).variantOptions[0].status,"exact");
+  assert.equal(await frenchGradedPrinting({...identity,name:"Pikachu"}),null);
+  assert.equal(await frenchGradedPrinting({...identity,printingHints:["Staff stamp"]}),null);
+  card.variants.reverse=true;
+  assert.equal(await frenchGradedPrinting(identity),null);
+});

@@ -31,6 +31,7 @@ import {
 } from "../lib/gateway-models.js";
 import {
   findGradedExpansionCandidate,
+  frenchGradedPrinting,
   parseCatalogQuery,
   searchTcgdexCards,
 } from "../lib/providers/tcgdex.js";
@@ -423,9 +424,11 @@ export async function visionHandler(
     const legacy = input.mode === "identify" && parseLegacyPsaLabel(request.body?.legacyLabelText);
     if (legacy) {
       const lookupStart = Date.now();
-      const exactCards = cards => cards.filter(card => matchesLegacyPsaCard(legacy, card));
+      const exactCards = cards => cards.filter(card => legacy.catalogId
+        ? card.externalIds?.pkmnprices === String(legacy.catalogId) && card.set === legacy.catalogSet && card.language === legacy.language && card.name === legacy.name && card.number === legacy.catalogNumber
+        : matchesLegacyPsaCard(legacy, card));
       // Prefer the internal printing options when the set is already cataloged.
-      const internal = legacy.language === "en"
+      const internal = !legacy.catalogId && legacy.language === "en"
         ? await searchInternalCatalog(database, { ...legacy, setName: legacy.catalogSet }, legacy.language, 12).catch(() => null)
         : null;
       let matches = exactCards(internal?.cards || []);
@@ -670,6 +673,11 @@ export async function visionHandler(
     modelUsed = successfulResponses.map((entry) => entry.model).join("+");
     const catalogStartedAt = Date.now();
     let catalogResolution = null;
+    if (input.mode === "identify" && analysis.quality?.usable && analysis.identity?.language === "fr") {
+      const french = await frenchGradedPrinting(analysis.identity, controller.signal).catch(() => null);
+      if (french) catalogResolution = { cards: [french], source: "tcgdex_fallback", language: "fr",
+        resolution: { status: "exact", recommendedId: french.id }, retrievedAt: new Date().toISOString() };
+    }
     const knownSet = input.mode === "identify" && analysis.quality?.usable && legacyCatalogIdentity(analysis.identity);
     if (knownSet && config.pkmnpricesApiKey) {
       const candidates = await searchPkmnPricesCatalog(config.pkmnpricesApiKey, knownSet, controller.signal).catch(() => []);
