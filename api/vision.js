@@ -425,7 +425,7 @@ export async function visionHandler(
     if (legacy) {
       const lookupStart = Date.now();
       const exactCards = cards => cards.filter(card => legacy.catalogId
-        ? card.externalIds?.pkmnprices === String(legacy.catalogId) && card.set === legacy.catalogSet && card.language === legacy.language && card.name === legacy.name && card.number === legacy.catalogNumber
+        ? card.externalIds?.pkmnprices === String(legacy.catalogId) && card.set === legacy.catalogSet && card.language === legacy.language && card.name === legacy.name && card.number === (legacy.catalogNumber || legacy.collectorNumber)
         : matchesLegacyPsaCard(legacy, card));
       // Prefer the internal printing options when the set is already cataloged.
       const internal = !legacy.catalogId && legacy.language === "en"

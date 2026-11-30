@@ -1,3 +1,4 @@
+import "./pkmnprices-fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {parseLegacyPsaLabel} from "../lib/psa-label.js";
@@ -37,4 +38,17 @@ test("rule artifacts and punctuation from the real slab uploads do not obscure i
   assert.equal(parseLegacyPsaLabel(ho).catalogId,128475);
   assert.equal(parseLegacyPsaLabel(ho.replace("= 9","OC 9")),null);
   assert.equal(parseLegacyPsaLabel("2016 POKEMON JAPANESE #092\nFA/BLASTOISE EX MINT\nEXP 20TH ANNIV-1ST ED. 9\nIWENImNNg ~~ 28x 12345678").catalogId,54067);
+});
+
+test("the verified Neo Ho-Oh label number survives catalog and exact sale lookup", async t => {
+  const {searchPkmnPricesCatalog, matchesPkmnPricesIdentity, saleMatchesCanonicalIdentity} = await import("../lib/providers/pkmnprices.js");
+  const identity = parseLegacyPsaLabel("2000 P.M. JAPANESE NEO 3 #250\nHO-OH-HOLO MINT\n9\n12345678");
+  const record = {id:128475,name:"Ho-Oh",language:"Japanese",number:null,set:{id:1,name:"Awakening Legends"}};
+  t.mock.method(globalThis,"fetch",async () => Response.json(record));
+  const [card] = await searchPkmnPricesCatalog("test",identity);
+  assert.equal(card.number,"250");
+  assert.equal(matchesPkmnPricesIdentity(record,card),true);
+  assert.equal(matchesPkmnPricesIdentity({...record,id:2},card),false);
+  assert.equal(matchesPkmnPricesIdentity(record,{...card,number:"251"}),false);
+  assert.equal(saleMatchesCanonicalIdentity({title:"2000 Pokemon Neo 3 Japanese Ho-Oh Holo #250 PSA 9"},record,card),true);
 });
