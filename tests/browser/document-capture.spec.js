@@ -1483,3 +1483,24 @@ test("a conflicting slab finish asks for only that field before using verified p
   await expect(page.locator("#positionGrade")).toHaveValue("10");
   await expect(page.locator("#positionCertification")).toHaveValue("000123456");
 });
+
+test("unmatched readable slab opens an unpriced graded save with its certificate", async ({page}) => {
+  const identity = { name:"Trying Out the New Toy", setName:"1999 Topps Pokémon Movie Edition", collectorNumber:"7", language:"en", cardState:"graded", grader:"PSA", grade:10, certificationNumber:"84456994" };
+  const requests = await setup(page, {recognition:true,experience:"intake",visionPayload:{analysis:{quality:{usable:true},identity},catalogResolution:{cards:[]}}});
+  await installSyntheticDocument(page);
+  await page.evaluate(() => {
+    const input = document.querySelector("#deviceCameraUpload");
+    input.files = globalThis.__syntheticTransfer.files;
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+  });
+  await page.getByRole("button",{name:"Save without a price"}).click();
+  await expect(page.locator("#positionGrader")).toHaveValue("PSA");
+  await expect(page.locator("#positionGrade")).toHaveValue("10");
+  await expect(page.locator("#positionCertification")).toHaveValue("84456994");
+  await page.locator("#positionForm").getByRole("button",{name:"Add card",exact:true}).click();
+  const saves = () => requests.writes.filter(row => row.path.endsWith("/create_graded_copy_position"));
+  await expect.poll(() => saves().length).toBe(1);
+  expect(saves()[0].body).toMatchObject({p_card_id:null,p_variant_id:null,p_certification_number:"84456994",p_identity:{
+    catalogMatchPending:true,providerCardId:null,name:identity.name,set:identity.setName,number:"7",identityStatus:"needs_review",
+  }});
+});

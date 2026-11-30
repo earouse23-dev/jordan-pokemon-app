@@ -1,4 +1,4 @@
-const SHELL_CACHE = "mica-shell-design-165";
+const SHELL_CACHE = "mica-shell-design-166";
 const RUNTIME_CACHE = "mica-runtime-v2";
 const RUNTIME_LIMIT = 80;
 const CORE_SHELL = [

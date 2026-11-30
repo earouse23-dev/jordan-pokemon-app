@@ -297,7 +297,7 @@ export function completedPriceSyncCursor(
 ) {
   let cursor = fallbackCursor;
   for (const item of items || []) {
-    if (!completedLookupKeys.has(priceSyncLookupKey(item))) break;
+    if (!item.identity_snapshot?.catalogMatchPending && !completedLookupKeys.has(priceSyncLookupKey(item))) break;
     cursor = item.id;
   }
   return cursor;
@@ -425,6 +425,7 @@ async function handler(request, response) {
   const items = batch.items;
   const groups = new Map();
   for (const item of items || []) {
+    if (item.identity_snapshot?.catalogMatchPending) continue;
     const key = priceSyncLookupKey(item);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(item);

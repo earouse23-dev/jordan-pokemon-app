@@ -3278,6 +3278,7 @@ function completedSaleHistory(item, context, sales) {
 }
 
 function renderExactSoldValue(item, context, sales) {
+  if (item.catalogMatchPending) return '<section class="exact-sold-value"><span>Unpriced slab</span><button class="inline-retry" type="button" id="linkUnmatchedSlab">Match to catalog</button></section>';
   const needsPrinting = scanNeedsPrintingReview(item, context);
   sales = sales || savedSaleEvidenceForContext(item, context);
   const exactContext = exactSaleContext(item, context);
@@ -3335,7 +3336,7 @@ function renderExactSoldValue(item, context, sales) {
     .filter((row) => row.sourceMarket === "ebay" && result.contributingEvidenceIds.includes(row.transactionKey) && safeMarketSourceUrl(row.sourceUrl, "ebay"))
     .sort((left, right) => String(right.soldAt).localeCompare(String(left.soldAt)))[0];
   const lastSoldLink = latestEbay
-    ? `<a class="inline-source-link" href="${esc(safeMarketSourceUrl(latestEbay.sourceUrl, "ebay"))}" target="_blank" rel="noopener noreferrer" aria-label="View eBay comp · ${esc(latestEbay.soldAt.slice(0, 10))} · ${money(latestEbay.amount, latestEbay.currency)}${latestEbay.outlierReview?.flagged ? " · differs from older comps" : " · comparable"}">eBay · ${esc(shortPortfolioDate(latestEbay.soldAt))}</a>`
+    ? `<a class="inline-source-link" href="${esc(safeMarketSourceUrl(latestEbay.sourceUrl, "ebay"))}" target="_blank" rel="noopener noreferrer" aria-label="View eBay comp · ${esc(latestEbay.soldAt.slice(0, 10))} · ${money(latestEbay.amount, latestEbay.currency)}${latestEbay.outlierReview?.flagged ? " · differs from older comps" : " · comparable"}">View on eBay</a>`
     : "";
   const upstream = Array.isArray(sales?.upstreamExclusions)
     ? sales.upstreamExclusions
@@ -3359,7 +3360,11 @@ function renderExactSoldValue(item, context, sales) {
   const compList = comps.length ? `<details class="sale-comps" data-detail-tool="comps"><summary>Comps (${comps.length})</summary><ul>${comps.map(row => {
     const url = safeMarketSourceUrl(row.sourceUrl, row.sourceMarket);
     const label = `${esc(shortPortfolioDate(row.soldAt, true))} · ${money(row.amount, row.currency)} · ${esc(row.sourceMarket === "ebay" ? "eBay" : row.sourceMarket)}`;
-    return `<li>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label}${!row.saleType && row.evidenceKind !== "completed_sale" ? " · reported amount" : ""}</li>`;
+    const listing = url && row.sourceMarket === "ebay" && new URL(url).pathname.match(/^\/itm\/(?:[^/]+\/)?(\d+)\/?$/);
+    const report = listing ? [item.name, item.set, item.number, item.language, item.variant, context.gradingCompany, context.grade, context.gradeQualifier,
+      row.soldAt.slice(0, 10), money(row.amount, row.currency), "https://www.ebay.com/itm/" + listing[1]].filter(Boolean).join(" · ") : "";
+    const reportAction = report ? `<details><summary>Report comp</summary><label>Reason <select><option>Wrong card</option><option>Wrong grade</option><option>Incorrect sale amount</option></select></label><button type="button" class="inline-retry" data-comp-report="${esc(report)}">Share report</button></details>` : "";
+    return `<li>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label}${!row.saleType && row.evidenceKind !== "completed_sale" ? " · reported amount" : ""}${reportAction}</li>`;
   }).join("")}</ul></details>` : "";
   const strength =
     { limited: 1, stale: 1, moderate: 2, strong: 3 }[result.confidence.level] ||
@@ -3385,7 +3390,7 @@ function renderExactSoldValue(item, context, sales) {
     : sales?.salesStatus === "error" ? "Couldn’t update · saved price"
       : result.status === "stale" ? "Older price"
         : "";
-  return `<section class="exact-sold-value" data-price-state="${hasEstimate ? "ready" : "empty"}" role="status"><span>${result.amountVerified ? "Last eBay sold" : "eBay comp estimate"} · ${esc(displayCurrency())}</span><strong>${value}</strong>${saleSummary ? `<small class="sold-summary">${esc(saleSummary)}</small>` : ""}<div class="sold-actions">${lastSoldLink}${compList}${!hasEstimate ? button : ""}<details class="sold-price-details" data-detail-tool="sold-price"><summary>Price details</summary><div>${result.estimate !== null && result.currency !== displayCurrency() ? `<small>${esc(displayPriceSource(result.estimate, result.currency))}</small>` : ""}<small>${esc(status)}</small>${hasEstimate && !result.amountVerified ? "<small>Reported amount; final paid price unverified.</small>" : ""}${!hasEstimate ? "" : `<small><meter min="0" max="3" value="${strength}" aria-label="Evidence strength"></meter> ${esc(result.confidence.level)} evidence · ${result.sourceMarketCount} marketplace${result.sourceMarketCount === 1 ? "" : "s"}</small>`}${fxLine}${hasEstimate ? button : ""}${details}${history}</div></details></div></section>`;
+  return `<section class="exact-sold-value" data-price-state="${hasEstimate ? "ready" : "empty"}" role="status"><span>${result.amountVerified ? "Last eBay sold" : "eBay comp estimate"} · ${esc(displayCurrency())}</span><strong>${value}</strong>${hasEstimate && result.newestSoldAt ? `<small class="sold-summary">${result.amountVerified ? "Last matching sale" : "Reported comp"} · ${esc(shortPortfolioDate(result.newestSoldAt, true))}</small>` : ""}${saleSummary ? `<small class="sold-summary">${esc(saleSummary)}</small>` : ""}<div class="sold-actions">${lastSoldLink}${compList}${!hasEstimate ? button : ""}<details class="sold-price-details" data-detail-tool="sold-price"><summary>Price details</summary><div>${result.estimate !== null && result.currency !== displayCurrency() ? `<small>${esc(displayPriceSource(result.estimate, result.currency))}</small>` : ""}<small>${esc(status)}</small>${hasEstimate && !result.amountVerified ? "<small>Reported amount; final paid price unverified.</small>" : ""}${!hasEstimate ? "" : `<small><meter min="0" max="3" value="${strength}" aria-label="Evidence strength"></meter> ${esc(result.confidence.level)} evidence · ${result.sourceMarketCount} marketplace${result.sourceMarketCount === 1 ? "" : "s"}</small>`}${fxLine}${hasEstimate ? button : ""}${details}${history}</div></details></div></section>`;
 }
 
 let fxMidnightTimer = null;
@@ -4065,7 +4070,7 @@ function saleLookupForItem(item) {
 }
 
 async function loadSales(item, force = false, continueArchive = false) {
-  if (scanNeedsPrintingReview(item, valuationContextForItem(item))) return;
+  if (item.catalogMatchPending || scanNeedsPrintingReview(item, valuationContextForItem(item))) return;
   // Opening a graded copy reads comps; only an explicit refresh persists them.
   let savedCopyAtStart = state.items.find(owned => owned.uid === item.uid);
   let savedContextMatches = savedCopyAtStart && detailContextKey(valuationContextForItem(savedCopyAtStart)) === detailContextKey(valuationContextForItem(item));
@@ -8358,7 +8363,7 @@ async function loadCardPreviewPricing(
   guard = beginDetailRequest(card, context),
   includeHistory = false,
 ) {
-  if (!detailContextReady(context) || scanNeedsPrintingReview(card, context)) return;
+  if (card.catalogMatchPending || !detailContextReady(context) || scanNeedsPrintingReview(card, context)) return;
   const cacheKey = previewPricingKey(card, context);
   const cached = previewPricingCache.get(cacheKey);
   const saved = cached?.pricing;
@@ -9769,6 +9774,15 @@ function renderDetail() {
     "click",
     () => void loadSales(item, true),
   );
+  $("#linkUnmatchedSlab")?.addEventListener("click", () => openRemapPositionSheet(baseItem));
+  $$("[data-comp-report]").forEach(button => button.addEventListener("click", async () => {
+    const reason = button.closest("details").querySelector("select").value;
+    const text = `Mica comp report · ${reason}\n${button.dataset.compReport}`;
+    try {
+      if (navigator.share) await navigator.share({ text });
+      else { await navigator.clipboard.writeText(text); toast("Report copied"); }
+    } catch (error) { if (error.name !== "AbortError") toast("Couldn’t share report. Try again."); }
+  }));
   $("#checkExactSalesButton")?.addEventListener(
     "click",
     () => void loadSales(valuationItem, true),
@@ -15893,6 +15907,20 @@ function renderVisionResult(payload, mode, preparedImages, captureDraft = []) {
     node.innerHTML = cards.length
       ? `${mode === "identify" ? "" : `<div class="vision-match-instruction">${guidance}${comparisonAction}</div>`}${cards.map((card) => `<button class="catalog-result${card.id === recommendedId ? " recommended" : ""}" type="button" data-vision-card="${esc(card.id)}"><img src="${esc(card.thumb || card.image || "./icons/icon.svg")}" alt=""><span><strong>${esc(card.name)}</strong>${esc(card.set)} · ${esc(card.number)}<small>${esc(languageName(card.language))} · ${esc(card.variant || "Version unknown")}${identity.cardState === "graded" && identity.grader && identity.grade ? ` · ${esc(identity.grader)} ${esc(identity.grade)}` : ""}</small>${matchReason(card)}</span><b>${card.id === recommendedId ? "Best match" : "Choose this"}</b></button>`).join("")}`
       : `<div class="unavailable-panel"><strong>${analysis.quality?.issues?.some(issue => issue.code === "wrong_side") ? "Show the card front" : "No catalog match"}</strong>${identity.name ? `<p>${esc([identity.labelName || identity.name, identity.setName, identity.collectorNumber, identity.cardState === "graded" ? [identity.grader, identity.grade].filter(Boolean).join(" ") : ""].filter(Boolean).join(" · "))}</p>` : ""}<span>${identity.cardState === "graded" && identity.name ? "Slab details kept · search for the matching card" : "Try another photo or search by name"}</span></div>`;
+    const slab = visionPrefill(analysis, mode);
+    if (!cards.length && mode === "identify" && state.visionDestination !== "trade" &&
+        analysis.quality?.usable && !analysis.quality.issues?.some(issue => issue.code === "wrong_side") &&
+        slab.cardState === "graded" && slab.grader && slab.grade && identity.name) {
+      node.insertAdjacentHTML("beforeend", '<button type="button" class="primary" id="saveUnmatchedSlab">Save without a price</button>');
+      $("#saveUnmatchedSlab").addEventListener("click", () => {
+        openPositionSheet({
+          name: identity.name, set: identity.setName || "", number: identity.collectorNumber || "",
+          language: identity.language && identity.language !== "unknown" ? visionLanguage(identity.language) : "unknown",
+          catalogMatchPending: true, identityStatus: "needs_review",
+          variantOptions: [{ label: identity.variant || "Unconfirmed printing", status: "needs_review" }],
+        }, { prefill: slab, ingestionChannel: "upload", photoDataUrl: preparedImages[0]?.previewDataUrl || preparedImages[0]?.dataUrl });
+      });
+    }
     $("#visionCompareCandidates")?.addEventListener("click", async (event) => {
       const button = event.currentTarget;
       const status = $("#visionCompareStatus");
@@ -18174,7 +18202,7 @@ async function updateLivePricing(positionIds = null) {
   if (!ownerId) return;
   const originalItems = state.items;
   let updatedItems = [...originalItems];
-  const uniqueItems = originalItems.filter(item => item.id && (!selectedPositions || selectedPositions.has(item.uid)) && !(item.cardState === "graded" || item.gradingCompany
+  const uniqueItems = originalItems.filter(item => !item.catalogMatchPending && item.id && (!selectedPositions || selectedPositions.has(item.uid)) && !(item.cardState === "graded" || item.gradingCompany
     ? freshSaleEvidence(item, valuationContextForItem(item), savedSaleEvidenceForContext(item, valuationContextForItem(item)))
     : item.historyStatus === "live" && portfolioPriceIsFresh(item)));
   if (!uniqueItems.length) return;
@@ -22274,7 +22302,7 @@ async function resumeFirstVisit(ownerId, loadVersion) {
   const user = state.session.user;
   const isCurrent = () => accountRequestIsCurrent(ownerId, loadVersion);
   // Confirmation can sign in the original tab too. The visible tab gets the card.
-  if (document.hidden && hasConfirmationCard()) {
+  if (document.hidden && await hasConfirmationCard(user.email) && isCurrent()) {
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden && isCurrent()) void resumeFirstVisit(ownerId, loadVersion);
     }, { once: true });
@@ -22308,16 +22336,26 @@ async function markFirstVisit(ownerId, loadVersion) {
 
 const publicCardKey = "mica:public-card";
 
-function hasConfirmationCard() {
-  try { return Boolean(readPublicSelection(localStorage)); } catch { return false; }
+async function hasConfirmationCard(email) {
+  try {
+    const recipient = await confirmationRecipient(email);
+    return Boolean(confirmationSelectionKey(recipient));
+  } catch { return false; }
 }
 
-function readPublicSelection(storage) {
+function confirmationSelectionKey(recipient) {
+  for (const key of [publicCardKey + ":" + recipient, publicCardKey]) {
+    if (readPublicSelection(localStorage, key)?.recipient === recipient) return key;
+  }
+  return null;
+}
+
+function readPublicSelection(storage, key = publicCardKey) {
   let value;
-  try { value = JSON.parse(storage.getItem(publicCardKey) || "null"); } catch { /* Discard invalid data. */ }
+  try { value = JSON.parse(storage.getItem(key) || "null"); } catch { /* Discard invalid data. */ }
   const age = Date.now() - value?.savedAt;
   if (value?.card?.name && age >= 0 && age < 86400000) return value;
-  storage.removeItem(publicCardKey);
+  storage.removeItem(key);
   return null;
 }
 
@@ -22331,7 +22369,10 @@ async function rememberConfirmationCard(email) {
     const selection = readPublicSelection(sessionStorage);
     if (!selection) return;
     const recipient = await confirmationRecipient(email);
-    localStorage.setItem(publicCardKey, JSON.stringify({ ...selection, recipient }));
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(publicCardKey + ":")) readPublicSelection(localStorage, key);
+    }
+    localStorage.setItem(publicCardKey + ":" + recipient, JSON.stringify({ ...selection, recipient }));
     sessionStorage.removeItem(publicCardKey);
   } catch { /* Same-tab intake remains available if shared storage is unavailable. */ }
 }
@@ -22343,11 +22384,13 @@ async function takePublicCard(email, isCurrent) {
       sessionStorage.removeItem(publicCardKey);
       return local.card;
     }
-    if (!email || !readPublicSelection(localStorage)) return null;
+    if (!email) return null;
     const recipient = await confirmationRecipient(email);
-    const shared = readPublicSelection(localStorage);
+    const key = confirmationSelectionKey(recipient);
+    if (!key) return null;
+    const shared = readPublicSelection(localStorage, key);
     if (shared?.recipient !== recipient || !isCurrent()) return null;
-    localStorage.removeItem(publicCardKey);
+    localStorage.removeItem(key);
     return shared.card;
   } catch { return null; }
 }

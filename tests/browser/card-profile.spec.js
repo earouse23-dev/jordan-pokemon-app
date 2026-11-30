@@ -315,6 +315,12 @@ test("first lookup survives email confirmation in another tab and saves one visi
   await page.locator("#authPassword").fill("fixture-only-password");
   await page.locator("#passwordSignIn").click();
   await expect(page.locator("#authMessage")).toContainText("Check your email");
+  const otherKey = await page.evaluate(async () => {
+    const recipient = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("second@example.test"))), byte => byte.toString(16).padStart(2,"0")).join("");
+    const key = "mica:public-card:" + recipient;
+    localStorage.setItem(key, JSON.stringify({recipient,card:{name:"Second collector’s card"},savedAt:Date.now()}));
+    return key;
+  });
   const other = await context.newPage();
   await setup(other, fixture);
   await other.evaluate(async ({url,id}) => {
@@ -341,7 +347,7 @@ test("first lookup survives email confirmation in another tab and saves one visi
   await confirmed.getByRole("button", {name:"Scan another"}).click();
   await expect(confirmed.locator("#deviceCameraSearch")).toBeVisible();
   await expect(confirmed.locator("#deviceCameraUpload")).toBeAttached();
-  expect(await confirmed.evaluate(() => localStorage.getItem("mica:public-card"))).toBeNull();
+  expect(await confirmed.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("mica:public-card")))).toEqual([otherKey]);
 });
 
 async function openCard(page, card = exactCard(), preferOwned = false) {

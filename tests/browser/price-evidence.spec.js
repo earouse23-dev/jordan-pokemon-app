@@ -515,7 +515,13 @@ test('graded preview automatically loads exact sold comps and reuses them for 24
  await expect(page.locator('#detailContent')).toContainText('Market reference');
  await expect(page.locator('#detailContent')).not.toContainText('No matching eBay comp available');
  const comps=page.locator('[data-detail-tool="comps"]');
- await comps.locator('summary').click();
+ await comps.locator(':scope > summary').click();
+ await expect(page.locator('.exact-sold-value > .sold-summary').first()).toContainText(/Last matching sale|Reported comp/);
+ await comps.getByText('Report comp', {exact:true}).click();
+ await comps.getByLabel('Reason').selectOption('Wrong grade');
+ await page.evaluate(() => Object.defineProperty(navigator, 'share', {configurable:true,value: async ({text}) => { document.body.dataset.sharedComp = text; }}));
+ await comps.getByRole('button',{name:'Share report'}).click();
+ await expect(page.locator('body')).toHaveAttribute('data-shared-comp', /Wrong grade[\s\S]*PSA · 9[\s\S]*https:\/\/www.ebay.com\/itm\/123456789010$/);
  await expect(comps.getByRole('link')).toHaveAttribute('href',/ebay\.com\/itm\/123456789010/);
  await expect(comps.getByRole('link')).toContainText('$1,175.00');
  expect(calls).toHaveLength(1);expect(calls[0].grader).toBe('PSA');expect(calls[0].grade).toBe('9');
