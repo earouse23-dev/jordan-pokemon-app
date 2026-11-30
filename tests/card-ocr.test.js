@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseCardText, matchOcrCards, packageSearchQuery } from "../lib/card-ocr.js";
+import { readPsaCertQr, parseCardText, matchOcrCards, packageSearchQuery } from "../lib/card-ocr.js";
 const card = {
   name: "Mewtwo GX",
   number: "076/073",
@@ -121,4 +121,34 @@ test("Topps foil movie labels preserve scene, grade and certificate for catalog 
   assert.equal(label.certificationNumber, "12345678");
   for (const bad of [text.replace("GEM MT", "MINT"), text.replace("FOIL", "AUTO"), text.replace("12345678", "12345"), text.replace("MOVIE EDITION", "CHROME")])
     assert.equal(parseToppsMovieLabel(bad), null);
+});
+
+test("PSA QR lookup preserves leading zeroes and rejects ambiguous or nonissuer data", async t => {
+  let payloads = [];
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "BarcodeDetector");
+  t.after(() => { if (descriptor) Object.defineProperty(globalThis,"BarcodeDetector",descriptor); else delete globalThis.BarcodeDetector; });
+  globalThis.BarcodeDetector = class { async detect() { return payloads.map(rawValue => ({rawValue})); } };
+  for (const [values, expected] of [
+    [["https://www.psacard.com/cert/00123456/psa"], "00123456"],
+    [["https://psacard.com/cert/12345678/"], "12345678"],
+    [["https://other.example/cert/12345678"], null],
+    [["https://psacard.com.example/cert/12345678"], null],
+    [["12345678"], null],
+    [["https://psacard.com/cert/12345678","https://psacard.com/cert/87654321"], null],
+  ]) {
+    payloads = values;
+    assert.equal(await readPsaCertQr({}), expected);
+  }
+});
+
+test("saved front-label lookup checks the copy, identity and grade and declines duplicates", async () => {
+  const {savedPsaCopy} = await import("../lib/psa-label.js");
+  const copy = {uid:"copy",id:"sv03-001",name:"Pikachu",grade:"10",gradingCompany:"PSA",certificationNumber:"00123456",quantity:1,status:"owned"};
+  const label = {name:"PIKACHU",grade:10,providerId:copy.id,certificationNumber:copy.certificationNumber};
+  assert.equal(savedPsaCopy([copy],null,label),copy);
+  assert.equal(savedPsaCopy([copy],null,{...label,grade:9}),null);
+  assert.equal(savedPsaCopy([copy],null,{...label,providerId:"another-set"}),null);
+  assert.equal(savedPsaCopy([copy],"99123456",label),null);
+  assert.equal(savedPsaCopy([copy,copy],copy.certificationNumber,null),null);
+  assert.equal(savedPsaCopy([{...copy,quantity:0}],copy.certificationNumber,null),null);
 });

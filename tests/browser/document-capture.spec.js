@@ -1504,3 +1504,19 @@ test("unmatched readable slab opens an unpriced graded save with its certificate
     catalogMatchPending:true,providerCardId:null,name:identity.name,set:identity.setName,number:"7",identityStatus:"needs_review",
   }});
 });
+
+test("a saved PSA copy opens from its QR without a cloud identification request", async ({page}) => {
+  const requests = await setup(page, {recognition:true, experience:"intake"});
+  await installSyntheticDocument(page);
+  await page.evaluate(() => {
+    globalThis.BarcodeDetector = class { async detect() { return [{rawValue:"https://www.psacard.com/cert/12345678/psa"}]; } };
+    __documentCaptureApp.state.items = [{id:"pikachu",uid:"44444444-4444-4444-8444-444444444444",name:"Pikachu",set:"151",number:"025/165",language:"en",variant:"Holofoil",cardState:"graded",gradingCompany:"PSA",grade:"9",certificationNumber:"12345678",status:"owned",quantity:1,currency:"USD"}];
+    const input = document.querySelector("#deviceCameraUpload");
+    input.files = __syntheticTransfer.files;
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+  });
+  await expect(page.locator("#detailTitle")).toContainText("PSA 9");
+  expect(requests.vision).toHaveLength(0);
+  await page.getByRole("button",{name:"Scan next"}).click();
+  await expect(page.locator("#deviceCameraUpload")).toBeAttached();
+});

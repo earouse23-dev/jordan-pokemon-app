@@ -2074,6 +2074,7 @@ test('latest slab comp and full-width recorded history stay legible in light and
  });
  await page.evaluate(({item})=>{const app=globalThis.fixtureCopyApp;app.state.session={user:{id:'11111111-1111-4111-8111-111111111111'},access_token:'fixture'};app.state.items=[item];document.body.classList.add('authenticated');document.querySelector('#authGate').hidden=true;document.querySelector('#appShell').removeAttribute('aria-hidden');app.openCardDetail(item,true);},{appUrl,item:gradedCopy('a')});
  await expect(page.locator('.exact-sold-value > strong')).toHaveText('$5,000.00');
+ await expect(page.locator('.recent-comp-summary')).toHaveText('Last 3 sales · median $1,020.00 · $1,000.00–$5,000.00');
  await expect(page.locator('#positionChart')).toBeVisible();
  await expect(page.locator('#detailTitle')).toContainText('PSA 10');
  await expect(page.locator('#detailTitle')).toContainText('Holofoil');

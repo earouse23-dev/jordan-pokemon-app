@@ -1,4 +1,4 @@
-import { legacyDeckPrinting, standardLegacyHolo } from "./lib/psa-label.js";
+import { savedPsaCopy, legacyDeckPrinting, standardLegacyHolo } from "./lib/psa-label.js";
 import { portfolioRangeStart, portfolioPeriodDrivers, portfolioRefreshNote, portfolioPricingKeyMatches, portfolioPricingKey, portfolioPriceIsFresh, portfolioOlderPriceCount, displayPortfolioView, hasPortfolioValue, compactPortfolioView, portfolioDisplayTimeline } from "./lib/portfolio-view.js";
 import {
   appFetch as fetch,
@@ -3392,8 +3392,17 @@ function renderExactSoldValue(item, context, sales) {
         : "";
   const saleDate = hasEstimate && result.newestSoldAt
     ? `${result.amountVerified ? "Last matching sale" : "Reported comp"} · ${shortPortfolioDate(result.newestSoldAt, true)}` : "";
+  const recent = result.recentComps;
+  const sampleLabel = recent?.reportedAmounts ? "comp" : "sale";
+  const sampleMoney = amount => {
+    const converted = displayCurrencyMoney(amount, result.currency);
+    return converted === "—" ? money(amount, result.currency) : converted;
+  };
+  const compSummary = !hasEstimate || !recent ? "" : recent.count === 1
+    ? `1 matching ${sampleLabel}`
+    : `Last ${recent.count} ${sampleLabel}s · median ${sampleMoney(recent.median)} · ${sampleMoney(recent.low)}–${sampleMoney(recent.high)}`;
   const summary = [saleDate, saleSummary].filter(Boolean).join(" · ");
-  return `<section class="exact-sold-value" data-price-state="${hasEstimate ? "ready" : "empty"}" role="status"><span>${result.amountVerified ? "Last eBay sold" : "eBay comp estimate"} · ${esc(displayCurrency())}</span><strong>${value}</strong>${summary ? `<small class="sold-summary">${esc(summary)}</small>` : ""}<div class="sold-actions">${lastSoldLink}${compList}${!hasEstimate ? button : ""}<details class="sold-price-details" data-detail-tool="sold-price"><summary>Price details</summary><div>${result.estimate !== null && result.currency !== displayCurrency() ? `<small>${esc(displayPriceSource(result.estimate, result.currency))}</small>` : ""}<small>${esc(status)}</small>${hasEstimate && !result.amountVerified ? "<small>Reported amount; final paid price unverified.</small>" : ""}${!hasEstimate ? "" : `<small><meter min="0" max="3" value="${strength}" aria-label="Evidence strength"></meter> ${esc(result.confidence.level)} evidence · ${result.sourceMarketCount} marketplace${result.sourceMarketCount === 1 ? "" : "s"}</small>`}${fxLine}${hasEstimate ? button : ""}${details}${history}</div></details></div></section>`;
+  return `<section class="exact-sold-value" data-price-state="${hasEstimate ? "ready" : "empty"}" role="status"><span>${result.amountVerified ? "Last eBay sold" : "eBay comp estimate"} · ${esc(displayCurrency())}</span><strong>${value}</strong>${summary ? `<small class="sold-summary">${esc(summary)}</small>` : ""}${compSummary ? `<small class="recent-comp-summary">${esc(compSummary)}</small>` : ""}<div class="sold-actions">${lastSoldLink}${compList}${!hasEstimate ? button : ""}<details class="sold-price-details" data-detail-tool="sold-price"><summary>Price details</summary><div>${result.estimate !== null && result.currency !== displayCurrency() ? `<small>${esc(displayPriceSource(result.estimate, result.currency))}</small>` : ""}<small>${esc(status)}</small>${hasEstimate && !result.amountVerified ? "<small>Reported amount; final paid price unverified.</small>" : ""}${!hasEstimate ? "" : `<small><meter min="0" max="3" value="${strength}" aria-label="Evidence strength"></meter> ${esc(result.confidence.level)} evidence · ${result.sourceMarketCount} marketplace${result.sourceMarketCount === 1 ? "" : "s"}</small>`}${fxLine}${hasEstimate ? button : ""}${details}${history}</div></details></div></section>`;
 }
 
 let fxMidnightTimer = null;
@@ -9331,7 +9340,7 @@ function renderDetail() {
   const titleMarkup = nameAt < 0 ? esc(listingTitle) : `<span class="detail-title-context detail-title-year">${esc(listingTitle.slice(0, nameAt))}</span><span class="detail-title-name">${esc(item.name)}${photo && badge ? " " + badge : ""}</span> <span class="detail-title-context detail-title-attributes">${attributes}</span>`;
   const marketHero = `<section class="market-hero" data-price-state="${displayPrice == null ? "empty" : "ready"}" role="status"><span>${marketLabel}</span><strong>${displayPrice == null ? (pricingStatus === "loading" ? "Checking…" : "Price unavailable") : context.cardState === "graded" ? money(displayPrice, context.currency || valuationItem.currency || "USD") : (displayCurrencyMoney(displayPrice, context.currency || valuationItem.currency || "USD") === "—" ? money(displayPrice, context.currency || valuationItem.currency || "USD") : displayCurrencyMoney(displayPrice, context.currency || valuationItem.currency || "USD"))}</strong>${marketStatusCopy ? `<small>${marketStatusCopy}</small>` : ""}${displayPrice != null ? `<details class="price-source-details"><summary>Source</summary><small class="price-provenance">${esc(provenance)}</small></details>` : ""}${!sealed && context.cardState === "raw" ? '<button class="inline-retry" id="openRecentSalesButton" type="button" aria-label="View recent eBay sales">eBay sales</button>' : ""}${["error", "rate_limited"].includes(pricingStatus) ? '<button class="inline-retry" id="retryPricingButton" type="button">Try pricing again</button>' : ""}</section>`;
   $("#detailContent").innerHTML =
-    `<button class="detail-back" id="detailBack" type="button"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>${backLabel}</button>
+    `<button class="detail-back" id="detailBack" type="button"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>${backLabel}</button>${photo || physicalCopy ? '<button type="button" class="detail-back" id="scanNextFromResult">Scan next</button>' : ""}
     <div class="detail-identity"><div class="detail-image"><img${privateCollectionPhoto(item) ? " data-private-photo" : ""} ${photo ? "" : `src="${esc(privateCollectionPhoto(item) || item.image || item.thumb || "./icons/icon.svg")}"`} data-fallback="${esc(item.thumb || "./icons/icon.svg")}" alt="${esc(item.name)} from ${esc(item.set)}"><span aria-hidden="true">Image unavailable</span></div><div class="detail-identity-content"><p class="eyebrow">${esc(sealed ? "Unopened product" : item.rarity || "Pokémon card")}</p><div class="detail-title-block"><h1 id="detailTitle">${titleMarkup}</h1><button class="detail-copy-title" id="copyCardTitle" type="button" aria-label="Copy full card title"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span class="sr-only" aria-live="polite">Copy title</span></button></div>${sealed ? `<p class="detail-set">${esc(item.set || "Set unknown")}</p>` : ""}${context.cardState === "graded" ? renderExactSoldValue(baseItem, context, sales) : marketHero}</div></div>
     <section class="detail-section">${renderInteractiveHistory(valuationItem, displayPrice, detailHistory)}</section>
     ${performanceSummary}
@@ -9393,6 +9402,7 @@ function renderDetail() {
   detailRoot.querySelectorAll("details[data-detail-tool]").forEach((tool) => {
     tool.open = openTools.has(tool.dataset.detailTool);
   });
+  $("#scanNextFromResult")?.addEventListener("click", () => void openAutoCapture());
   $("#detailBack").addEventListener("click", () =>
     state.detailCanPop
       ? history.back()
@@ -14555,6 +14565,12 @@ async function prepareVisionImage(file, options = {}) {
   // Read a detected label while the preview and cloud fallback image encode.
   const photoKey = identitySource ? documentKind + ":" + await sha256Hex(file) : null;
   let slabLabel = null;
+  let savedCertRead = null;
+  if (identitySource && !qualityCheck.blockers.length && globalThis.BarcodeDetector &&
+      state.items.some(item => item.gradingCompany === "PSA" && item.certificationNumber)) {
+    const { readPsaCertQr } = await import("./lib/card-ocr.js");
+    savedCertRead = readPsaCertQr(identitySource);
+  }
   if (identitySource && !qualityCheck.blockers.length && !identifiedPhotos.has(photoKey)) {
     const { slabLabelCrop, readModernSlabLabel } = await import("./lib/card-ocr.js");
     const crop = slabLabelCrop(identitySource);
@@ -14638,6 +14654,7 @@ async function prepareVisionImage(file, options = {}) {
     side: options.side || "front",
     researchBlob: blob,
     identityDataUrl,
+    savedCertRead,
     slabLabel,
   };
 }
@@ -16112,6 +16129,19 @@ async function analyzeCardImages(mode, preparedImages, options = {}) {
         scanSessionId,
         "analyzing",
       );
+    const front = preparedImages[0];
+    if (mode === "identify" && state.visionDestination !== "trade" && (front.savedCertRead || front.slabLabel) &&
+        state.items.some(item => item.gradingCompany === "PSA" && item.certificationNumber)) {
+      const [qr, label] = await Promise.all([front.savedCertRead, front.slabLabel]);
+      if (!accountRequestIsCurrent(identificationOwner, identificationLoadVersion) || $("#bottomSheet").dataset.visionOperation !== requestId) return;
+      const saved = savedPsaCopy(state.items, qr, label);
+      if (saved) {
+        closeSheet({force:true, discardHistory:true});
+        openCardDetail(saved, true);
+        toast("Opened your saved PSA copy");
+        return;
+      }
+    }
     const payload = applyDeterministicCaptureMeasurements(
       await requestVisionAnalysis(mode, preparedImages, [], {
         owner: identificationOwner, loadVersion: identificationLoadVersion, requestId,
