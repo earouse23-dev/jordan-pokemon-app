@@ -2115,7 +2115,8 @@ test('latest slab comp and full-width recorded history stay legible in light and
  });
  expect(hover).toEqual({title:'$5,000.00',date:'Aug 31, 2026'});
  await expect(page.locator('.exact-sold-value > .sold-summary')).not.toContainText('Unverified');
- await expect(page.locator('.exact-sold-value > .sold-actions > .inline-source-link')).toHaveText('eBay · Aug 31');
+ await expect(page.locator('.exact-sold-value > .sold-actions > .inline-source-link')).toHaveText('View on eBay');
+ await expect(page.locator('.sold-summary')).toContainText('Aug 31, 2026');
 
  await page.locator('.history-values > summary').click();
  await expect(page.locator('.history-values tbody tr')).toHaveCount(3);
