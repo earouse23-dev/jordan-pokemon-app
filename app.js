@@ -14297,8 +14297,7 @@ function canvasFromDocumentPixels(result) {
   return canvas;
 }
 
-function sourceEvidenceCanvas(decoded, width, height, bounds = null) {
-  const maximum = 3072;
+function sourceEvidenceCanvas(decoded, width, height, bounds = null, maximum = 3072) {
   const crop = bounds || { x: 0, y: 0, width: 1, height: 1 };
   const sourceWidth = Math.max(1, Math.round(crop.width * width));
   const sourceHeight = Math.max(1, Math.round(crop.height * height));
@@ -14502,6 +14501,8 @@ async function prepareVisionImage(file, options = {}) {
     detectedBounds,
   );
   const canvas = correctedCanvas || evidenceCanvas;
+  const labelSource = identitySource && Math.max(originalWidth, originalHeight) > 1800
+    ? sourceEvidenceCanvas(decoded, originalWidth, originalHeight, null, 1800) : identitySource;
   decoded.close?.();
   const qualityContext = evidenceCanvas.getContext("2d", { alpha: false });
   const qualityCheck = sampledImageQuality(
@@ -14573,7 +14574,7 @@ async function prepareVisionImage(file, options = {}) {
   }
   if (identitySource && !qualityCheck.blockers.length && !identifiedPhotos.has(photoKey)) {
     const { slabLabelCrop, readModernSlabLabel } = await import("./lib/card-ocr.js");
-    const crop = slabLabelCrop(identitySource);
+    const crop = slabLabelCrop(labelSource);
     if (crop) slabLabel = readModernSlabLabel(crop).catch(() => null);
   }
   const identityDataUrl = await identityEvidenceDataUrl(

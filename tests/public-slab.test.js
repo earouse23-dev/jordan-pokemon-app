@@ -20,3 +20,14 @@ test("one French print requires matching localized name, number, set and explici
   card.variants.reverse=true;
   assert.equal(await frenchGradedPrinting(identity),null);
 });
+
+test("printing-specific Japanese comp aliases preserve campaign and set boundaries", async () => {
+  const {saleMatchesCanonicalIdentity}=await import("../lib/providers/pkmnprices.js");
+  const ho={id:128475,name:"Ho-Oh",number:null,set:{name:"Awakening Legends"}};
+  const check=(title,c,number)=>saleMatchesCanonicalIdentity({title},c,{name:c.name,set:c.set.name,number,language:"ja"});
+  assert.equal(check("Ho-Oh Pokemon 2000 Holo Neo 3 Revelation Japanese #250 PSA 9",ho,""),true);
+  assert.equal(check("Ho-Oh Japanese Neo Premium File 3 #250 PSA 9",ho,""),false);
+  const umbreon={id:60642,name:"Umbreon",number:"067",total_set_number:"SV-P",set:{name:"SV-P Promotional Cards"}};
+  assert.equal(check("Umbreon 2023 JP SV-P Promo Yu Nagaba Holo 067/SV-P Pokemon TCG PSA 10",umbreon,"067/SV-P"),true);
+  assert.equal(check("Umbreon 2023 JP SV-P Promo Yu Nagaba Holo #068 Pokemon TCG PSA 10",umbreon,"067/SV-P"),false);
+});
