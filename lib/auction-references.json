@@ -1,0 +1,529 @@
+{
+  "periodStart": "2024-12-04",
+  "periodEnd": "2026-12-05",
+  "contexts": [
+    {
+      "name": "Charizard",
+      "set": "Base Set",
+      "number": "4",
+      "edition": "first_edition",
+      "finish": "holofoil",
+      "median": 990000.0,
+      "sales": 7,
+      "results": [
+        {
+          "date": "2026-11-20",
+          "amount": 990000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/base/charizard-4"
+        },
+        {
+          "date": "2026-02-16",
+          "amount": 954800.0,
+          "venue": "Goldin",
+          "url": "https://cardtrack.com/data/record-sales"
+        },
+        {
+          "date": "2025-12-12",
+          "amount": 550000.0,
+          "venue": "Heritage Auctions",
+          "url": "https://cardtrack.com/data/record-sales"
+        },
+        {
+          "date": "2022-03",
+          "amount": 420000.0,
+          "venue": "PWCC",
+          "url": "https://cardtrack.com/data/record-sales"
+        }
+      ]
+    },
+    {
+      "name": "Gengar",
+      "set": "Legendary Collection",
+      "number": "11",
+      "edition": "unlimited",
+      "finish": "reverse_holofoil",
+      "median": 556500.0,
+      "sales": 2,
+      "results": [
+        {
+          "date": "2026-09-04",
+          "amount": 705000.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/legendary-collection/gengar-11"
+        }
+      ]
+    },
+    {
+      "name": "Lugia",
+      "set": "Neo Genesis",
+      "number": "9",
+      "edition": "first_edition",
+      "finish": "holofoil",
+      "median": 482732.0,
+      "sales": 4,
+      "results": [
+        {
+          "date": "2026-10-29",
+          "amount": 451385.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/neo-genesis/lugia-9"
+        }
+      ]
+    },
+    {
+      "name": "Charizard",
+      "set": "Legendary Collection",
+      "number": "3",
+      "edition": "unlimited",
+      "finish": "reverse_holofoil",
+      "median": 448400.0,
+      "sales": 9,
+      "results": [
+        {
+          "date": "2026-11-05",
+          "amount": 448400.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/legendary-collection/charizard-3"
+        },
+        {
+          "date": "2026-09-18",
+          "amount": 575000.0,
+          "venue": "Heritage Auctions",
+          "url": "https://cardtrack.com/data/record-sales"
+        }
+      ]
+    },
+    {
+      "name": "Chansey",
+      "set": "Base Set",
+      "number": "3",
+      "edition": "first_edition",
+      "finish": "holofoil",
+      "median": 276001.0,
+      "sales": 3,
+      "results": [
+        {
+          "date": "2026-11-12",
+          "amount": 276001.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/base/chansey-3"
+        }
+      ]
+    },
+    {
+      "name": "Snorlax",
+      "set": "Legendary Collection",
+      "number": "64",
+      "edition": "unlimited",
+      "finish": "reverse_holofoil",
+      "median": 272524.0,
+      "sales": 3,
+      "results": [
+        {
+          "date": "2026-11-05",
+          "amount": 272524.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/legendary-collection/snorlax-64"
+        }
+      ]
+    },
+    {
+      "name": "Pikachu",
+      "set": "Legendary Collection",
+      "number": "86",
+      "edition": "unlimited",
+      "finish": "reverse_holofoil",
+      "median": 264000.0,
+      "sales": 4,
+      "results": [
+        {
+          "date": "2026-11-09",
+          "amount": 264000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/legendary-collection/pikachu-86"
+        }
+      ]
+    },
+    {
+      "name": "Blissey",
+      "set": "Neo Revelation",
+      "number": "2",
+      "edition": "first_edition",
+      "finish": "holofoil",
+      "median": 264000.0,
+      "sales": 2,
+      "results": [
+        {
+          "date": "2026-10-23",
+          "amount": 468000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/neo-revelation/blissey-2"
+        }
+      ]
+    },
+    {
+      "name": "Charizard",
+      "set": "Base Set",
+      "number": "4",
+      "edition": "shadowless",
+      "finish": "holofoil",
+      "median": 237000.0,
+      "sales": 2,
+      "results": [
+        {
+          "date": "2026-11-09",
+          "amount": 264000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/base/charizard-4"
+        }
+      ]
+    },
+    {
+      "name": "Slowking",
+      "set": "Neo Genesis",
+      "number": "14",
+      "edition": "first_edition",
+      "finish": "holofoil",
+      "median": 183000.0,
+      "sales": 2,
+      "results": [
+        {
+          "date": "2026-10-05",
+          "amount": 216000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/neo-genesis/slowking-14"
+        }
+      ]
+    },
+    {
+      "name": "Gyarados",
+      "set": "Legendary Collection",
+      "number": "12",
+      "edition": "unlimited",
+      "finish": "reverse_holofoil",
+      "median": 160178.0,
+      "sales": 6,
+      "results": [
+        {
+          "date": "2026-11-12",
+          "amount": 120257.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/legendary-collection/gyarados-12"
+        }
+      ]
+    },
+    {
+      "name": "Charizard δ",
+      "set": "Crystal Guardians",
+      "number": "4",
+      "edition": "unlimited",
+      "finish": "reverse_holofoil",
+      "median": 156000.0,
+      "sales": 4,
+      "results": [
+        {
+          "date": "2026-11-23",
+          "amount": 96000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/crystal-guardians/charizard-4"
+        }
+      ]
+    },
+    {
+      "name": "Eevee",
+      "set": "Legendary Collection",
+      "number": "74",
+      "edition": "unlimited",
+      "finish": "reverse_holofoil",
+      "median": 149936.0,
+      "sales": 6,
+      "results": [
+        {
+          "date": "2026-11-19",
+          "amount": 233872.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/legendary-collection/eevee-74"
+        }
+      ]
+    },
+    {
+      "name": "Yanma",
+      "set": "Neo Discovery",
+      "number": "17",
+      "edition": "first_edition",
+      "finish": "holofoil",
+      "median": 141000.0,
+      "sales": 4,
+      "results": [
+        {
+          "date": "2026-10-23",
+          "amount": 216000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/neo-discovery/yanma-17"
+        }
+      ]
+    },
+    {
+      "name": "Dark Dragonite",
+      "set": "Legendary Collection",
+      "number": "5",
+      "edition": "unlimited",
+      "finish": "reverse_holofoil",
+      "median": 117567.0,
+      "sales": 10,
+      "results": [
+        {
+          "date": "2026-11-26",
+          "amount": 85380.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/legendary-collection/dark-dragonite-5"
+        }
+      ]
+    },
+    {
+      "name": "Snorlax",
+      "set": "Jungle",
+      "number": "11",
+      "edition": "first_edition",
+      "finish": "holofoil",
+      "median": 106013.0,
+      "sales": 7,
+      "results": [
+        {
+          "date": "2026-11-20",
+          "amount": 87000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/jungle/snorlax-11"
+        }
+      ]
+    },
+    {
+      "name": "Mudkip",
+      "set": "Crystal Guardians",
+      "number": "58",
+      "edition": "unlimited",
+      "finish": "reverse_holofoil",
+      "median": 100680.0,
+      "sales": 2,
+      "results": [
+        {
+          "date": "2026-10-22",
+          "amount": 69360.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/crystal-guardians/mudkip-58"
+        }
+      ]
+    },
+    {
+      "name": "Mewtwo",
+      "set": "Base Set",
+      "number": "10",
+      "edition": "first_edition",
+      "finish": "holofoil",
+      "median": 99000.0,
+      "sales": 10,
+      "results": [
+        {
+          "date": "2026-11-23",
+          "amount": 102000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/base/mewtwo-10"
+        }
+      ]
+    },
+    {
+      "name": "Pichu",
+      "set": "Neo Genesis",
+      "number": "12",
+      "edition": "first_edition",
+      "finish": "holofoil",
+      "median": 87649.0,
+      "sales": 9,
+      "results": [
+        {
+          "date": "2026-11-19",
+          "amount": 87649.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/neo-genesis/pichu-12"
+        }
+      ]
+    },
+    {
+      "name": "Rayquaza",
+      "set": "EX Deoxys",
+      "number": "22",
+      "edition": "unlimited",
+      "finish": "reverse_holofoil",
+      "median": 84000.0,
+      "sales": 3,
+      "results": [
+        {
+          "date": "2026-10-29",
+          "amount": 87750.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/deoxys/rayquaza-22"
+        }
+      ]
+    },
+    {
+      "name": "Sabrina's Gengar",
+      "set": "Gym Heroes",
+      "number": "14",
+      "edition": "first_edition",
+      "finish": "holofoil",
+      "median": 80460.0,
+      "sales": 13,
+      "results": [
+        {
+          "date": "2026-11-23",
+          "amount": 72000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/gym-heroes/sabrina-s-gengar-14"
+        }
+      ]
+    },
+    {
+      "name": "Umbreon",
+      "set": "Neo Discovery",
+      "number": "13",
+      "edition": "first_edition",
+      "finish": "holofoil",
+      "median": 80000.0,
+      "sales": 19,
+      "results": [
+        {
+          "date": "2026-11-26",
+          "amount": 91378.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/neo-discovery/umbreon-13"
+        }
+      ]
+    },
+    {
+      "name": "Shining Gyarados",
+      "set": "Neo Revelation",
+      "number": "65",
+      "edition": "first_edition",
+      "finish": "holofoil",
+      "median": 78000.0,
+      "sales": 19,
+      "results": [
+        {
+          "date": "2026-11-26",
+          "amount": 102000.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/neo-revelation/shining-gyarados-65"
+        }
+      ]
+    },
+    {
+      "name": "Squirtle",
+      "set": "Legendary Collection",
+      "number": "95",
+      "edition": "unlimited",
+      "finish": "reverse_holofoil",
+      "median": 74814.0,
+      "sales": 12,
+      "results": [
+        {
+          "date": "2026-11-23",
+          "amount": 66000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/legendary-collection/squirtle-95"
+        }
+      ]
+    },
+    {
+      "name": "Charizard G",
+      "set": "Supreme Victors",
+      "number": "20",
+      "edition": "unlimited",
+      "finish": "reverse_holofoil",
+      "median": 68500.0,
+      "sales": 2,
+      "results": [
+        {
+          "date": "2026-08-31",
+          "amount": 102000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/supreme-victors/charizard-g-20"
+        }
+      ]
+    },
+    {
+      "name": "Gengar",
+      "set": "Fossil",
+      "number": "5",
+      "edition": "first_edition",
+      "finish": "holofoil",
+      "median": 66000.0,
+      "sales": 16,
+      "results": [
+        {
+          "date": "2026-11-20",
+          "amount": 55200.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/fossil/gengar-5"
+        }
+      ]
+    },
+    {
+      "name": "Clefairy",
+      "set": "Base Set",
+      "number": "5",
+      "edition": "first_edition",
+      "finish": "holofoil",
+      "median": 66000.0,
+      "sales": 7,
+      "results": [
+        {
+          "date": "2026-11-23",
+          "amount": 72000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/base/clefairy-5"
+        }
+      ]
+    },
+    {
+      "name": "Psyduck",
+      "set": "Legendary Collection",
+      "number": "88",
+      "edition": "unlimited",
+      "finish": "reverse_holofoil",
+      "median": 60000.0,
+      "sales": 11,
+      "results": [
+        {
+          "date": "2026-11-20",
+          "amount": 38400.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/legendary-collection/psyduck-88"
+        },
+        {
+          "date": "2026-09-18",
+          "amount": 200000.0,
+          "venue": "Heritage Auctions",
+          "url": "https://cardtrack.com/data/record-sales"
+        }
+      ]
+    },
+    {
+      "name": "Charmander",
+      "set": "Legendary Collection",
+      "number": "70",
+      "edition": "unlimited",
+      "finish": "reverse_holofoil",
+      "median": 60000.0,
+      "sales": 10,
+      "results": [
+        {
+          "date": "2026-11-02",
+          "amount": 84000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/legendary-collection/charmander-70"
+        }
+      ]
+    }
+  ]
+}

@@ -66,6 +66,7 @@ const changes = [
   "index.html",
   "themes.css",
   "lib/price-history.js",
+  "lib/auction-references.json",
   "lib/image-source.js",
   "lib/pricing.js",
   "lib/portfolio.js",

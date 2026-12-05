@@ -502,6 +502,7 @@ test('graded preview automatically loads exact sold comps and reuses them for 24
  await page.route('**/api/graded-valuation',route=>{durableLookups++;return route.fulfill({status:503,json:{error:'fixture'}});});
  await page.route('**/api/cards?*',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({cards:[]})}));
  await page.route('**/api/sales?*',route=>{
+  if (new URL(route.request().url()).searchParams.get('phase') === 'population') return route.fulfill({json:{population:{selectedCount:18,grades:[{label:'10',count:7},{label:'9',count:18}],grader:'PSA'}}});
   const lookup=JSON.parse(new URL(route.request().url()).searchParams.get('lookup'));calls.push(lookup);
   return route.fulfill({contentType:'application/json',body:JSON.stringify({retrievedAt:new Date().toISOString(),hasMore:false,salesStatus:'live',validatedContext:{...lookup,providerCardId:'99999',canonicalValidated:true,completedSaleValidated:true},sales:[{provider:'pkmnprices',providerSaleId:'123456789010',source:'ebay',sourceUrl:'https://www.ebay.com/itm/123456789010',attribution:'exact',evidenceKind:'completed_sale',gradingCompany:'PSA',grade:'9',gradeQualifier:'',printing:'Holofoil',language:'English',currency:'USD',amount:1175,soldAt:new Date().toISOString()}]})});
  });
@@ -527,6 +528,10 @@ test('graded preview automatically loads exact sold comps and reuses them for 24
  expect(calls).toHaveLength(1);expect(calls[0].grader).toBe('PSA');expect(calls[0].grade).toBe('9');
  await page.evaluate(()=>{const app=fixtureApp;app.openCardDetail(app.state.detailCard);});
  await expect(page.locator('.exact-sold-value')).toContainText('$1,175.00');expect(calls).toHaveLength(1);
+ await expect(page.locator('.slab-population')).toContainText('PSA 9 population');
+ await expect(page.locator('.slab-population strong')).toHaveText('18');
+ await page.locator('.slab-population summary').click();
+ await expect(page.locator('.slab-population tbody tr')).toHaveCount(2);
  const savedId='44444444-4444-4444-8444-444444444445';
  await page.route('https://mica-detail-test.supabase.co/**',route=>{
   const url=new URL(route.request().url());
@@ -586,4 +591,18 @@ test("raw preview keeps its last checked price through an expired refresh and pr
   } finally { release(); await pending; }
   await expect(hero).toHaveText("$42.00");
   expect(await page.evaluate(() => fixtureApp.state.detailPricing.pricingStatus)).toBe("stale");
+});
+
+test("auction references open only for the matched Charizard printing and grade", async ({ page }) => {
+  await openDetail(page, {cardState:"graded", gradingCompany:"PSA", grade:"10", gradeQualifier:"",
+    variant:"1st Edition Holofoil", edition:"first_edition",
+    variantOptions:[{label:"1st Edition Holofoil",finish:"holofoil",edition:"first_edition",promoType:"none",language:"en",status:"exact"}]});
+  const refs = page.locator('[data-detail-tool="auction-references"]');
+  await refs.locator("summary").click();
+  await expect(refs).toContainText("Fanatics Collect");
+  await expect(refs).toContainText("Mar 2022");
+  await expect(refs.getByRole("link",{name:"CC BY 4.0"})).toBeVisible();
+  await assertFits(page);
+  await page.evaluate(() => { fixtureApp.state.detailValuationContext.grade = "9"; fixtureApp.renderDetail(); });
+  await expect(refs).toHaveCount(0);
 });

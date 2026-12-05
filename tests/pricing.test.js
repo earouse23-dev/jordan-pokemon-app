@@ -3123,3 +3123,37 @@ test("modern Mega Evolution provider prefixes preserve the exact expansion, numb
     assert.equal(matchesPkmnPricesIdentity(card, {...lookup, language: "ja"}), false);
   }
 });
+
+test("population uses one card-wide request, isolates graders and editions, and preserves unreported and zero", async t => {
+  const { fetchGradedPopulation } = await import("../lib/providers/pkmnprices.js");
+  const { requestCreditBound } = await import("../lib/pkmnprices-requests.js");
+  let reads = 0;
+  const report = {card_id:123, variants:[
+    {variant:"Holofoil", grades:{"10":9999}, graders:{PSA:{grades:{"10":81,"9":107,"8.5":0}},
+      CGC:{grades:{"10":11},pristine:3,black_label:2}, BGS:{grades:{"9.5":21},pristine:4,black_label:0}}},
+    {variant:"1st Edition Holofoil", graders:{PSA:{grades:{"10":7}}}}
+  ]};
+  t.mock.method(globalThis, "fetch", async input => {
+    if (new URL(input).pathname.endsWith("/population")) {
+      assert.equal(requestCreditBound(input), 1);
+      reads++;
+      return Response.json(report);
+    }
+    return Response.json({id:123,name:"Pikachu",set:{name:"Sample"},number:"1",total_set_number:"10",language:"English"});
+  });
+  const lookup = {pkmnpricesId:"123",name:"Pikachu",set:"Sample",number:"1/10",language:"en",edition:"unlimited",
+    finish:"holofoil",variant:"Holofoil",promoType:"none",grader:"PSA",grade:"10",gradeQualifier:""};
+  const get = changes => fetchGradedPopulation("test-key", {...lookup,...changes});
+  const [psa,cgc] = await Promise.all([get({}),get({grader:"CGC",gradeQualifier:"Pristine"})]);
+  assert.equal(psa.selectedCount,81);
+  assert.deepEqual(psa.grades.map(row => row.label),["10","9","8.5"]);
+  assert.equal(cgc.selectedCount,3);
+  assert.equal((await get({grader:"BGS",gradeQualifier:"Black Label"})).selectedCount,0);
+  assert.equal((await get({grade:"9.5"})).selectedCount,null);
+  assert.equal((await get({gradeQualifier:"OC"})).selectedCount,null);
+  assert.equal((await get({edition:"first_edition",variant:"1st Edition Holofoil"})).selectedCount,7);
+  assert.equal(await get({finish:"reverse_holofoil"}),null);
+  assert.equal(await get({variant:"Reverse Holofoil",finish:"reverse_holofoil"}),null);
+  assert.equal(await get({grader:"TAG"}),null);
+  assert.equal(reads,1);
+});

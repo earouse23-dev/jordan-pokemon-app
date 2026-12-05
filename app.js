@@ -1,3 +1,4 @@
+import auctionReferences from "./lib/auction-references.json" with { type: "json" };
 import { savedPsaCopy, legacyDeckPrinting, standardLegacyHolo } from "./lib/psa-label.js";
 import { portfolioRangeStart, portfolioPeriodDrivers, portfolioRefreshNote, portfolioPricingKeyMatches, portfolioPricingKey, portfolioPriceIsFresh, portfolioOlderPriceCount, displayPortfolioView, hasPortfolioValue, compactPortfolioView, portfolioDisplayTimeline } from "./lib/portfolio-view.js";
 import {
@@ -71,6 +72,7 @@ import {
 import {
   exactSoldValuation,
   latestEbaySoldValuation,
+  micaSlabPrice,
   finishForVariant,
   mergePriceHistory,
   normalizePriceCapabilityStatus,
@@ -2248,6 +2250,63 @@ function providerRequestHeaders() {
   return { Accept: "application/json", ...(state.session?.access_token ? { Authorization: `Bearer ${state.session.access_token}` } : {}) };
 }
 
+function auctionReferenceMarkup(item, context, printing) {
+  if (context.cardState !== "graded" || context.gradingCompany !== "PSA" || Number(context.grade) !== 10 ||
+      context.gradeQualifier !== "" || printing.status !== "exact" || printing.promoType !== "none" ||
+      !["en", "english"].includes(String(item.language).toLowerCase()) || item.catalogMatchPending) return "";
+  const normalize = value => String(value).toLowerCase().normalize("NFKC").replace(/[’‘]/g, "'").trim();
+  const number = String(item.number).split("/")[0].replace(/^0+(?=\d)/, "");
+  const match = auctionReferences.contexts.find(row => normalize(row.name) === normalize(item.name) &&
+    normalize(row.set) === normalize(item.set) && row.number === number &&
+    row.finish === printing.finish && row.edition === printing.edition);
+  if (!match) return "";
+  const reportDate = date => date.length === 7
+    ? new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(date + "-01T00:00:00Z"))
+    : shortPortfolioDate(date, true);
+  return `<details class="detail-section" data-detail-tool="auction-references"><summary>Auction references · PSA 10</summary>
+    <p>${money(match.median, "USD")} USD median · ${match.sales} sales · ${esc(reportDate(auctionReferences.periodStart))}–${esc(reportDate(auctionReferences.periodEnd))}</p>
+    <ul>${match.results.map(row => `<li><a href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${esc(row.venue)} · ${esc(reportDate(row.date))} · ${money(row.amount, "USD")}</a></li>`).join("")}</ul>
+    <small>Selected auction results from <a href="https://cardtrack.com/data" target="_blank" rel="noopener noreferrer">CardTrack</a>, adapted under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>.</small></details>`;
+}
+
+const gradedPopulationRequests = new Map();
+
+async function showGradedPopulation(slot, lookup, wasOpen, qualifierKnown) {
+  const owner = state.session?.user?.id;
+  if (!owner || !state.session?.access_token) return;
+  const key = JSON.stringify([owner, lookup]);
+  let entry = gradedPopulationRequests.get(key);
+  if (!entry || entry.expires <= Date.now()) {
+    const promise = fetch("/api/sales?phase=population&lookup=" + encodeURIComponent(JSON.stringify(lookup)), {
+      headers: providerRequestHeaders(), signal: AbortSignal.timeout(45_000),
+    }).then(async response => {
+      if (!response.ok) throw new Error("Population request failed");
+      return (await response.json()).population;
+    });
+    entry = { promise, expires: Date.now() + 15 * 60_000 };
+    gradedPopulationRequests.set(key, entry);
+    if (gradedPopulationRequests.size > 100) gradedPopulationRequests.delete(gradedPopulationRequests.keys().next().value);
+  }
+  const current = () => slot.isConnected && state.session?.user?.id === owner;
+  try {
+    const report = await entry.promise;
+    if (!current()) return;
+    const count = qualifierKnown ? report?.selectedCount : null;
+    const label = [lookup.grader, lookup.grade, lookup.gradeQualifier].filter(Boolean).join(" ");
+    const updated = report?.updatedAt ? shortPortfolioDate(report.updatedAt, true) : "";
+    slot.innerHTML = `<div class="detail-section-head"><h2>${esc(label)} population</h2><strong>${Number.isSafeInteger(count) ? count.toLocaleString() : "Unreported"}</strong></div>` +
+      (report?.grades?.length ? `<details data-detail-tool="population" ${wasOpen ? "open" : ""}><summary>All ${esc(lookup.grader)} grades</summary><table><thead><tr><th>Grade</th><th>Population</th></tr></thead><tbody>${report.grades.map(row => `<tr><th scope="row">${esc(row.label)}</th><td>${row.count.toLocaleString()}</td></tr>`).join("")}</tbody></table><small>GemRate via PkmnPrices${updated ? " · " + esc(updated) : ""}</small></details>` : "");
+  } catch {
+    if (!current()) return;
+    slot.innerHTML = '<div class="detail-section-head"><h2>Population</h2><button class="inline-retry" type="button">Retry</button></div>';
+    slot.querySelector("button").onclick = () => {
+      gradedPopulationRequests.delete(key);
+      slot.textContent = "Checking population…";
+      void showGradedPopulation(slot, lookup, wasOpen, qualifierKnown);
+    };
+  }
+}
+
 async function fetchSaleEvidence(lookup, signal = null, quoteFirst = false) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 55_000);
@@ -3298,6 +3357,8 @@ function renderExactSoldValue(item, context, sales) {
         : sales?.salesStatus,
     },
   );
+  const mica = !needsPrinting && micaSlabPrice(sales?.sales, exactContext, { validatedContext: sales?.validatedContext });
+  const marketEstimate = mica ? `<div class="slab-market-estimate"><span>MICA Price</span><strong>${money(mica.amount, mica.currency)} ${esc(mica.currency)}</strong><small>${mica.sales} recent matching sales</small></div>` : "";
   const restoring = Boolean(item.uid && portfolioPricingRequest?.owner === state.session?.user?.id && portfolioPricingRequest?.version === sessionLoadVersion);
   const checked = Boolean(sales?.salesStatus);
   const unresolved = needsPrinting ? [ ...["finish", "edition", "promoType"].filter(key => selectedPrinting(item)[key] === "unknown"),
@@ -3402,7 +3463,7 @@ function renderExactSoldValue(item, context, sales) {
     ? `1 matching ${sampleLabel}`
     : `Last ${recent.count} ${sampleLabel}s · median ${sampleMoney(recent.median)} · ${sampleMoney(recent.low)}–${sampleMoney(recent.high)}`;
   const summary = [saleDate, saleSummary].filter(Boolean).join(" · ");
-  return `<section class="exact-sold-value" data-price-state="${hasEstimate ? "ready" : "empty"}" role="status"><span>${result.amountVerified ? "Last eBay sold" : "eBay comp estimate"} · ${esc(displayCurrency())}</span><strong>${value}</strong>${summary ? `<small class="sold-summary">${esc(summary)}</small>` : ""}${compSummary ? `<small class="recent-comp-summary">${esc(compSummary)}</small>` : ""}<div class="sold-actions">${lastSoldLink}${compList}${!hasEstimate ? button : ""}<details class="sold-price-details" data-detail-tool="sold-price"><summary>Price details</summary><div>${result.estimate !== null && result.currency !== displayCurrency() ? `<small>${esc(displayPriceSource(result.estimate, result.currency))}</small>` : ""}<small>${esc(status)}</small>${hasEstimate && !result.amountVerified ? "<small>Reported amount; final paid price unverified.</small>" : ""}${!hasEstimate ? "" : `<small><meter min="0" max="3" value="${strength}" aria-label="Evidence strength"></meter> ${esc(result.confidence.level)} evidence · ${result.sourceMarketCount} marketplace${result.sourceMarketCount === 1 ? "" : "s"}</small>`}${fxLine}${hasEstimate ? button : ""}${details}${history}</div></details></div></section>`;
+  return `<section class="exact-sold-value" data-price-state="${hasEstimate ? "ready" : "empty"}" role="status"><span>${result.amountVerified ? "Last eBay sold" : "eBay comp estimate"} · ${esc(displayCurrency())}</span><strong>${value}</strong>${summary ? `<small class="sold-summary">${esc(summary)}</small>` : ""}${compSummary ? `<small class="recent-comp-summary">${esc(compSummary)}</small>` : ""}<div class="sold-actions">${lastSoldLink}${compList}${!hasEstimate ? button : ""}<details class="sold-price-details" data-detail-tool="sold-price"><summary>Price details</summary><div>${result.estimate !== null && result.currency !== displayCurrency() ? `<small>${esc(displayPriceSource(result.estimate, result.currency))}</small>` : ""}<small>${esc(status)}</small>${hasEstimate && !result.amountVerified ? "<small>Reported amount; final paid price unverified.</small>" : ""}${!hasEstimate ? "" : `<small><meter min="0" max="3" value="${strength}" aria-label="Evidence strength"></meter> ${esc(result.confidence.level)} evidence · ${result.sourceMarketCount} marketplace${result.sourceMarketCount === 1 ? "" : "s"}</small>`}${fxLine}${hasEstimate ? button : ""}${details}${history}</div></details></div>${marketEstimate}</section>`;
 }
 
 let fxMidnightTimer = null;
@@ -9326,6 +9387,9 @@ function renderDetail() {
   const identityDetails = sealed
     ? `<details class="identity-details"><summary>Product details</summary><div class="detail-meta">${detailMeta}</div></details>`
     : `<details class="identity-details${identityNeedsReview ? " uncertain" : ""}"><summary><span>${identityNeedsReview ? "Printing details incomplete" : "Printing details"}</span></summary><div class="identity-secondary"><div class="detail-meta">${detailMeta}</div><div><span>Year</span><strong>${esc(releaseYear)}</strong></div><div><span>Rarity</span><strong>${esc(item.rarity || "Unknown")}</strong></div><div><span>Finish</span><strong>${esc(identityFieldLabel(printing.finish))}</strong></div><div><span>Edition / stamp</span><strong>${esc(identityFieldLabel(printing.edition))}</strong></div><div><span>Promo type</span><strong>${esc(identityFieldLabel(printing.promoType))}</strong></div><div><span>Printing treatment</span><strong>${esc(identityFieldLabel(item.printingTreatment || item.metadata?.printingTreatment))}</strong></div></div>${identityNeedsReview ? "<p>Confirm the printed version to price this copy accurately.</p>" : ""}</details>${identityNeedsReview && !scanNeedsPrintingReview(baseItem, context) ? '<button class="inline-retry" id="confirmPrintingButton" type="button">Confirm card version</button>' : ""}`;
+  const showPopulation = state.session?.access_token && !sealed && !identityNeedsReview && !item.catalogMatchPending &&
+    context.cardState === "graded" && context.grade &&
+    ["PSA", "BGS", "CGC", "SGC"].includes(context.gradingCompany);
   const listingTitle = sealed ? item.name : cardListingTitle(item, printing, context);
   const nameAt = listingTitle.indexOf(item.name);
   const scan = state.detailScanDraft;
@@ -9343,6 +9407,8 @@ function renderDetail() {
     `<button class="detail-back" id="detailBack" type="button"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>${backLabel}</button>${photo || physicalCopy ? '<button type="button" class="detail-back" id="scanNextFromResult">Scan next</button>' : ""}
     <div class="detail-identity"><div class="detail-image"><img${privateCollectionPhoto(item) ? " data-private-photo" : ""} ${photo ? "" : `src="${esc(privateCollectionPhoto(item) || item.image || item.thumb || "./icons/icon.svg")}"`} data-fallback="${esc(item.thumb || "./icons/icon.svg")}" alt="${esc(item.name)} from ${esc(item.set)}"><span aria-hidden="true">Image unavailable</span></div><div class="detail-identity-content"><p class="eyebrow">${esc(sealed ? "Unopened product" : item.rarity || "Pokémon card")}</p><div class="detail-title-block"><h1 id="detailTitle">${titleMarkup}</h1><button class="detail-copy-title" id="copyCardTitle" type="button" aria-label="Copy full card title"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span class="sr-only" aria-live="polite">Copy title</span></button></div>${sealed ? `<p class="detail-set">${esc(item.set || "Set unknown")}</p>` : ""}${context.cardState === "graded" ? renderExactSoldValue(baseItem, context, sales) : marketHero}</div></div>
     <section class="detail-section">${renderInteractiveHistory(valuationItem, displayPrice, detailHistory)}</section>
+    ${showPopulation ? '<section class="detail-section slab-population" aria-label="Graded population">Checking population…</section>' : ""}
+    ${auctionReferenceMarkup(baseItem, context, printing)}
     ${performanceSummary}
     ${(item.currency || context.currency || "USD") !== displayCurrency() ? `<p class="detail-currency-note">Display preference ${esc(displayCurrency())}. ${esc(usableFxRate(lastValidatedFxRate) ? `ECB rate dated ${lastValidatedFxRate.effectiveDate} · indicative conversion.` : "Currency conversion unavailable; values retain their original currencies.")} Purchase and sale records retain their original currencies.</p>` : ""}
     ${context.cardState === "graded" ? `<details class="provider-index-details" data-detail-tool="provider-index"><summary>Market reference</summary>${marketHero}</details>` : ""}
@@ -9360,6 +9426,8 @@ function renderDetail() {
 
     ${owned ? collectionAttachmentMarkup(item) : ""}</div>
     <p class="legal-copy">Prices are estimates.</p>`;
+  const populationSlot = detailRoot.querySelector(".slab-population");
+  if (populationSlot) void showGradedPopulation(populationSlot, saleLookupForItem(valuationItem), openTools.has("population"), context.gradeQualifier != null);
   if (photo) detailRoot.querySelector(".detail-image img").src = photo;
   const conditionTool = detailRoot.querySelector(".detail-digital-grade");
   $("#copyCardTitle").addEventListener("click", async () => {

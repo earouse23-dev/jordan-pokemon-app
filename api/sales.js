@@ -1,6 +1,6 @@
 import { pkmnPricesRequests } from "../lib/pkmnprices-requests.js";
 import { withNativeCors } from "../lib/native-cors.js";
-import { fetchPkmnPricesSales, fetchPkmnPricesSalesHistory } from "../lib/providers/pkmnprices.js";
+import { fetchGradedPopulation, fetchPkmnPricesSales, fetchPkmnPricesSalesHistory } from "../lib/providers/pkmnprices.js";
 import { serverEnvironment } from "../lib/env.js";
 
 const SAFE_TEXT = /^[\p{L}\p{N} .:'&+\-/()#]{1,120}$/u;
@@ -87,14 +87,16 @@ async function handler(request, response) {
   const lookup = parseLookup(request);
   if (!lookup)
     return send(response, 400, { error: "Provide one valid card lookup." });
+  const populationRequested = requestParameter(request, "phase") === "population";
+  const capability = populationRequested ? "graded_population" : "completed_sales";
   const config = serverEnvironment();
   const apiKey = config.pkmnpricesApiKey;
   if (!apiKey)
     return send(response, 503, {
-      error: "Licensed sold-listing data is not configured.",
+      error: populationRequested ? "Population data is not configured." : "Licensed sold-listing data is not configured.",
       code: "provider_unconfigured",
       provider: "pkmnprices",
-      capability: "completed_sales",
+      capability,
       capabilityStatus: "unsupported",
     });
 
@@ -103,6 +105,10 @@ async function handler(request, response) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 45_000);
   try {
+    if (populationRequested) {
+      const population = await fetchGradedPopulation(apiKey, lookup, controller.signal);
+      return send(response, 200, { population });
+    }
     const result = await (lookup.grader ? fetchPkmnPricesSalesHistory : fetchPkmnPricesSales)(
       apiKey,
       lookup,
@@ -138,7 +144,7 @@ async function handler(request, response) {
               completedSaleValidated: true,
             }
           : null,
-        capability: "completed_sales",
+        capability,
         capabilityStatus: sales.length ? "live" : "missing",
         retrievedAt: result.retrievedAt || new Date().toISOString(),
       },
@@ -162,20 +168,20 @@ async function handler(request, response) {
       providerMessage.includes("api key is invalid");
     if (authenticationRejected) {
       return send(response, 502, {
-        error: "The sold-listing provider connection is unavailable.",
+        error: populationRequested ? "Population data is temporarily unavailable." : "The sold-listing provider connection is unavailable.",
         code: "provider_authentication_failed",
         provider: "pkmnprices",
-        capability: "completed_sales",
+        capability,
         capabilityStatus: "provider_error",
       });
     }
     if (error?.status === 403) {
       return send(response, 403, {
         error:
-          "The current PkmnPrices key does not have access to sold-listing evidence.",
+          populationRequested ? "Population access is unavailable." : "The current PkmnPrices key does not have access to sold-listing evidence.",
         code: "provider_plan_required",
         provider: "pkmnprices",
-        capability: "completed_sales",
+        capability,
         capabilityStatus: "unsupported",
       });
     }
@@ -183,11 +189,11 @@ async function handler(request, response) {
     return send(response, status, {
       error:
         status === 429
-          ? "The sales-provider rate limit was reached."
-          : "Sold-listing data is temporarily unavailable.",
+          ? "The provider rate limit was reached."
+          : populationRequested ? "Population data is temporarily unavailable." : "Sold-listing data is temporarily unavailable.",
       code: status === 429 ? (error?.code === "provider_daily_budget_reached" ? "provider_daily_budget_reached" : "provider_rate_limited") : "provider_unavailable",
       provider: "pkmnprices",
-      capability: "completed_sales",
+      capability,
       capabilityStatus: status === 429 ? "rate_limited" : "provider_error",
     });
   } finally {

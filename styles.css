@@ -11916,3 +11916,11 @@ body button:focus-visible, body .inline-source-link:focus-visible, body select:f
     font-size: 12px;
   }
 }
+
+.slab-population table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.slab-population th, .slab-population td { padding: .45rem 0; text-align: start; }
+.slab-population th:last-child, .slab-population td { text-align: end; }
+.slab-population tbody th { font-weight: normal; }
+
+.slab-market-estimate { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; margin-top: .75rem; font-variant-numeric: tabular-nums; }
+.slab-market-estimate strong { font-size: 1.1rem; }
