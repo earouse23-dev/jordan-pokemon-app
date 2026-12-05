@@ -3358,7 +3358,9 @@ function renderExactSoldValue(item, context, sales) {
     },
   );
   const mica = !needsPrinting && micaSlabPrice(sales?.sales, exactContext, { validatedContext: sales?.validatedContext });
-  const marketEstimate = mica ? `<div class="slab-market-estimate"><span>MICA Price</span><strong>${money(mica.amount, mica.currency)} ${esc(mica.currency)}</strong><small>${mica.sales} recent matching sales</small></div>` : "";
+  const convertedEstimate = mica ? displayCurrencyMoney(mica.amount, mica.currency) : "—";
+  const estimateLabel = mica && (convertedEstimate === "—" ? `${money(mica.amount, mica.currency)} ${mica.currency}` : `${convertedEstimate} ${displayCurrency()}`);
+  const marketEstimate = mica ? `<div class="slab-market-estimate"><span>MICA Price</span><strong>${esc(estimateLabel)}</strong><small>${mica.sales} recent matching sales</small></div>` : "";
   const restoring = Boolean(item.uid && portfolioPricingRequest?.owner === state.session?.user?.id && portfolioPricingRequest?.version === sessionLoadVersion);
   const checked = Boolean(sales?.salesStatus);
   const unresolved = needsPrinting ? [ ...["finish", "edition", "promoType"].filter(key => selectedPrinting(item)[key] === "unknown"),
