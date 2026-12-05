@@ -12,6 +12,7 @@ import { collectibleIdentitySnapshot } from "../../lib/identity.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const appUrl = "/app.js?v=121";
+const soldEvidenceRequest = url => url.pathname === "/api/sales" && url.searchParams.get("phase") !== "population";
 const ownerId = "11111111-1111-4111-8111-111111111111";
 const copyIds = {
   a: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -576,7 +577,7 @@ async function capture(page, testInfo, name) {
 test("opening a graded copy reads exact comps without persisting or inventing its printing", async ({ page }) => {
   await setup(page);
   const reads = [], writes = [];
-  await page.route("**/api/sales?*", route => {
+  await page.route(soldEvidenceRequest, route => {
     reads.push(JSON.parse(new URL(route.request().url()).searchParams.get("lookup")));
     return route.fulfill({ contentType: "application/json", body: JSON.stringify({ sales: [], salesStatus: "live" }) });
   });
@@ -797,7 +798,7 @@ test("CLIENT-05H keeps detailed source selection, unresolved references and late
   let release;
   let requested = false;
   let completed = false;
-  await page.route("**/api/sales?*", async (route) => {
+  await page.route(soldEvidenceRequest, async (route) => {
     requested = true;
     const lookup = JSON.parse(
       new URL(route.request().url()).searchParams.get("lookup"),
@@ -895,7 +896,7 @@ test("dated ECB fixture converts synthetic sales without external traffic", asyn
     )
       writes.push(request.url());
   });
-  await page.route("**/api/sales?*", (route) => {
+  await page.route(soldEvidenceRequest, (route) => {
     saleCalls += 1;
     const lookup = JSON.parse(
       new URL(route.request().url()).searchParams.get("lookup"),
@@ -995,7 +996,7 @@ test("CLIENT-05F displays dated ECB equivalent without changing native sale evid
     )
       writes.push(request.url());
   });
-  await page.route("**/api/sales?*", (route) => {
+  await page.route(soldEvidenceRequest, (route) => {
     saleCalls += 1;
     const lookup = JSON.parse(
       new URL(route.request().url()).searchParams.get("lookup"),
@@ -1111,7 +1112,7 @@ test("CLIENT-05F expires an open equivalent at UTC midnight and guards pending r
   await page.clock.install({ time: new Date("2026-09-29T23:59:58Z") });
   await page.route("https://www.ecb.europa.eu/**", (route) => route.abort());
   await page.route("https://api.pkmnprices.com/**", (route) => route.abort());
-  await page.route("**/api/sales?*", (route) => {
+  await page.route(soldEvidenceRequest, (route) => {
     const lookup = JSON.parse(
       new URL(route.request().url()).searchParams.get("lookup"),
     );
@@ -1182,7 +1183,7 @@ test("CLIENT-05F FX failure, retry and native refresh keep provenance paired", a
   await page.route("https://api.pkmnprices.com/**", (route) => route.abort());
   let salesCalls = 0;
   let fxCalls = 0;
-  await page.route("**/api/sales?*", (route) => {
+  await page.route(soldEvidenceRequest, (route) => {
     salesCalls += 1;
     const lookup = JSON.parse(
       new URL(route.request().url()).searchParams.get("lookup"),
@@ -1256,7 +1257,7 @@ test("CLIENT-05F account and route changes reject delayed FX display", async ({
   await page.clock.install({ time: new Date("2026-09-24T17:00:00Z") });
   await page.route("https://www.ecb.europa.eu/**", (route) => route.abort());
   await page.route("https://api.pkmnprices.com/**", (route) => route.abort());
-  await page.route("**/api/sales?*", (route) => {
+  await page.route(soldEvidenceRequest, (route) => {
     const lookup = JSON.parse(
       new URL(route.request().url()).searchParams.get("lookup"),
     );
@@ -1339,7 +1340,7 @@ test("CLIENT-05B offline UI replay keeps unresolved sample context unavailable",
     renderCollection();
   }, appUrl);
   let requests = 0;
-  await page.route("**/api/sales?*", (route) => {
+  await page.route(soldEvidenceRequest, (route) => {
     requests += 1;
     const lookup = JSON.parse(
       new URL(route.request().url()).searchParams.get("lookup"),
@@ -1384,7 +1385,7 @@ test("exact sold value follows selected copy, currency and grade without invento
       writes.push(request.url());
   });
   const lookups = [];
-  await page.route("**/api/sales?*", (route) => {
+  await page.route(soldEvidenceRequest, (route) => {
     const lookup = JSON.parse(
       new URL(route.request().url()).searchParams.get("lookup"),
     );
@@ -1552,7 +1553,7 @@ test("provider exclusions remain traceable through retry and clear with context"
   await setup(page);
   await page.clock.install({ time: new Date("2026-09-24T12:00:00Z") });
   let calls = 0;
-  await page.route("**/api/sales?*", (route) => {
+  await page.route(soldEvidenceRequest, (route) => {
     const lookup = JSON.parse(
       new URL(route.request().url()).searchParams.get("lookup"),
     );
@@ -1632,7 +1633,7 @@ test("late sale response for a previous physical copy cannot overwrite the selec
     releaseFirst = resolve;
   });
   let calls = 0;
-  await page.route("**/api/sales?*", async (route) => {
+  await page.route(soldEvidenceRequest, async (route) => {
     calls += 1;
     const lookup = JSON.parse(
       new URL(route.request().url()).searchParams.get("lookup"),
@@ -1814,7 +1815,7 @@ test("direct-identity failure stays unavailable without writes or external traff
   });
   await setup(page);
   let salesRequests = 0;
-  await page.route("**/api/sales?*", (route) => {
+  await page.route(soldEvidenceRequest, (route) => {
     salesRequests++;
     return route.fulfill({
       status: 502,
@@ -1855,7 +1856,7 @@ test("retained older reported comps stay labelled and traceable without external
   await page.route("https://api.pkmnprices.com/**", route => { unexpected.push(route.request().url()); return route.abort(); });
   await page.route("https://www.ecb.europa.eu/**", route => { unexpected.push(route.request().url()); return route.abort(); });
   let reads = 0;
-  await page.route("**/api/sales?*", route => {
+  await page.route(soldEvidenceRequest, route => {
     reads++;
     const lookup = JSON.parse(new URL(route.request().url()).searchParams.get("lookup"));
     const sales = soldRows(lookup, [2325, 7300, 2650], "2026-01-25").map(sale => ({...sale, provider:"pkmnprices", saleType:null}));
@@ -2039,7 +2040,7 @@ for (const [prices, estimate] of [[[100,110,120],100],[[225,215,230.2,219,220.46
   let reads=0, valuationWrites=0;
   page.on("request",request=>{if(request.url().includes("/api/graded-valuation"))valuationWrites++;});
   await page.route("**/api/cards?*",async route=>{await new Promise(resolve=>setTimeout(resolve,300));const lookup=JSON.parse(new URL(route.request().url()).searchParams.get("lookups"))[0];if(lookup.clientId==="tcgdex:en:unavailable")return route.fulfill({status:502,contentType:"application/json",body:JSON.stringify({error:"Synthetic unavailable card"})});return route.fulfill({contentType:"application/json",body:JSON.stringify({cards:[{providerCardId:lookup.clientId,quotes:[],history:[],capabilities:{graded:"missing"}}]})});});
-  await page.route("**/api/sales?*",route=>{
+  await page.route(soldEvidenceRequest,route=>{
     reads++; const lookup=JSON.parse(new URL(route.request().url()).searchParams.get("lookup"));
     const sales=soldRows(lookup,prices,new Date(Date.now()-86400000).toISOString().slice(0,10));
     sales.forEach((sale,index)=>sale.soldAt=new Date(Date.now()-(index+1)*86400000).toISOString().slice(0,10));
@@ -2065,7 +2066,7 @@ test('latest slab comp and full-width recorded history stay legible in light and
  await setup(page);
  let reads=0;
  const dates=['2026-07-01','2026-07-01','2026-08-31'];
- await page.route('**/api/sales?*',route=>{
+ await page.route(soldEvidenceRequest,route=>{
   reads++;
   const lookup=JSON.parse(new URL(route.request().url()).searchParams.get('lookup'));
   const rows=soldRows(lookup,[1000,1020,5000],dates[0]);
@@ -2230,7 +2231,7 @@ test('retained public Umbreon sales render as a daily trend with every original 
   test.skip(!process.env.MICA_DAILY_HISTORY_REVIEW, 'Optional read-only retained-provider visual review');
   const sales=JSON.parse(await readFile(process.env.MICA_DAILY_HISTORY_REVIEW,'utf8'));
   await setup(page);
-  await page.route('**/api/sales?*',route=>{
+  await page.route(soldEvidenceRequest,route=>{
     const lookup=JSON.parse(new URL(route.request().url()).searchParams.get('lookup'));
     return route.fulfill({contentType:'application/json',body:JSON.stringify(soldPayload(lookup,sales))});
   });
@@ -2259,7 +2260,7 @@ test('delayed invalid sales cannot replace a published daily slab price and hist
   let release;
   const held = new Promise(resolve => { release = resolve; });
   let reads=0;
-  await page.route('**/api/sales?*', async route => {
+  await page.route(soldEvidenceRequest, async route => {
     reads++;
     await held;
     const lookup=JSON.parse(new URL(route.request().url()).searchParams.get('lookup'));
@@ -2289,7 +2290,7 @@ test('saved slab evidence is reused for 24 hours across midnight without card or
   await setup(page);
   await page.clock.install({time:new Date('2026-10-23T00:30:00Z')});
   let reads=0;
-  page.on('request',request=>{if(/\/api\/(cards|sales)\?/.test(request.url()))reads++;});
+  page.on('request',request=>{const url=new URL(request.url());if(url.pathname==="/api/cards" || soldEvidenceRequest(url))reads++;});
   const item=gradedCopy('a');
   const lookup={clientId:item.id,name:item.name,set:item.set,number:item.number,language:item.language,variant:item.variant,finish:item.finish,edition:item.edition,promoType:item.promoType,grader:item.gradingCompany,grade:item.grade,gradeQualifier:'',currency:item.currency};
   const evidence={...soldPayload(lookup,soldRows(lookup,[100,110,120],'2026-10-22'),true),salesStatus:'live',retrievedAt:'2026-10-22T23:30:00Z'};
@@ -2332,7 +2333,7 @@ test('saved slab pricing survives partial metadata enrichment during a backgroun
  const view={version:4,updatedAt:'2026-09-24T12:00:00Z',checkedDay:'2026-09-24',complete:true,pricing:[saved],summaries:[{currency:'USD',total:110,knownTotal:110,missingUnits:0,history:[]}]};
  let release,salesRequests=0;
  await page.route('**/api/capabilities?surface=portfolio',async route=>{await new Promise(resolve=>{release=resolve;});await route.fulfill({contentType:'application/json',body:JSON.stringify({view})});});
- await page.route('**/api/sales?*',route=>{salesRequests++;return route.abort();});
+ await page.route(soldEvidenceRequest,route=>{salesRequests++;return route.abort();});
  await page.evaluate(({legacy})=>{const a=globalThis.fixtureCopyApp;a.state.items=[legacy];window.fixtureEnrichmentRefresh=a.refreshLivePricing();a.openCardDetail(legacy,true);},{legacy});
  await expect.poll(()=>Boolean(release)).toBe(true);
  await expect(page.locator('.exact-sold-value > strong')).toHaveText('Loading price…');

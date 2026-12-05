@@ -606,3 +606,33 @@ test("auction references open only for the matched Charizard printing and grade"
   await page.evaluate(() => { fixtureApp.state.detailValuationContext.grade = "9"; fixtureApp.renderDetail(); });
   await expect(refs).toHaveCount(0);
 });
+
+test("graded card detail distinguishes MICA Price from its most recent sale", async ({page}) => {
+  await openDetail(page);
+  await page.route("**/api/sales?*", route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get("phase") === "population") return route.fulfill({json:{population:null}});
+    const lookup = JSON.parse(params.get("lookup"));
+    const sales = [150, 125, 100].map((amount, index) => {
+      const id = String(123456789030 + index);
+      return {provider:"pkmnprices", providerSaleId:id, source:"ebay", sourceUrl:"https://www.ebay.com/itm/"+id,
+        attribution:"exact", evidenceKind:"completed_sale", saleType:"auction", gradingCompany:"PSA", grade:"10",
+        gradeQualifier:"", printing:"Holofoil", language:"English", currency:"USD", amount,
+        soldAt:new Date(Date.now() - index * 86_400_000).toISOString()};
+    });
+    return route.fulfill({json:{retrievedAt:new Date().toISOString(), sales, validatedContext:{
+      ...lookup,providerCardId:"99999",canonicalValidated:true,completedSaleValidated:true}}});
+  });
+  await page.evaluate(() => {
+    const app = fixtureApp;
+    const card = {...app.state.items[0],cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:"",
+      variantOptions:[{label:"Holofoil",finish:"holofoil",edition:"unlimited",promoType:"none",language:"en",status:"exact"}]};
+    delete card.uid;
+    app.state.items = [];
+    app.state.session = {user:{id:"11111111-1111-4111-8111-111111111112"},access_token:"fixture"};
+    app.openCardDetail(card,false,{cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:"",currency:"USD"});
+  });
+  await expect(page.locator(".exact-sold-value > strong")).toHaveText("$150.00");
+  await expect(page.locator(".slab-market-estimate")).toContainText("$125.00 USD");
+  await expect(page.locator(".slab-market-estimate")).toContainText("3 recent matching sales");
+});
