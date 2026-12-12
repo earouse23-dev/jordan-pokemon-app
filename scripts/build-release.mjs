@@ -70,6 +70,7 @@ const changes = [
   "themes.css",
   "lib/price-history.js",
   "lib/market-sales.js",
+  "lib/market-catalog.js",
   "lib/auction-references.json",
   "lib/cardmarket-guide.js",
   ...Array.from({ length: 64 }, (_, i) => `assets/cardmarket/${i.toString(16).padStart(2, "0")}.json`),

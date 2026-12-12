@@ -11,7 +11,7 @@ import { portfolioPricingKey, compactPortfolioView } from "../../lib/portfolio-v
 import { collectibleIdentitySnapshot } from "../../lib/identity.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=123";
+const appUrl = "/app.js?v=124";
 const soldEvidenceRequest = url => url.pathname === "/api/sales" && url.searchParams.get("phase") !== "population";
 const ownerId = "11111111-1111-4111-8111-111111111111";
 const copyIds = {
@@ -176,7 +176,7 @@ test("CLIENT-05I form saves to disposable database and fresh browser login reope
     noncriticalErrors: 0,
   };
   const routePage = async (target) => {
-    await target.route("**/app.js?v=123", (route) =>
+    await target.route("**/app.js?v=124", (route) =>
       route.fulfill({
         contentType: "application/javascript",
         body: instrumentedApp,
@@ -490,7 +490,7 @@ function gradedCopy(key, { sold = false } = {}) {
 }
 
 async function setup(page, { soldB = false, onSale } = {}) {
-  await page.route("**/app.js?v=123", (route) =>
+  await page.route("**/app.js?v=124", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -523,6 +523,15 @@ async function setup(page, { soldB = false, onSale } = {}) {
     async ({ appUrl, ownerId, copies }) => {
       const module = await import(appUrl);
       globalThis.fixtureCopyApp = module;
+      // A pending Promise passed through Chromium's protocol can be collected
+      // during the route change. Observe its completion inside the document.
+      window.startWatchRefresh = () => {
+        window.watchRefreshState = "pending";
+        module.refreshWatchlistPricing().then(
+          () => { window.watchRefreshState = "done"; },
+          error => { window.watchRefreshState = "failed: " + error.message; },
+        );
+      };
       const { state, renderCollection, routeTo, bindEvents } = module;
       state.session = { user: { id: ownerId } };
       state.accountLoading = false;
@@ -2603,12 +2612,12 @@ test("watched slabs keep exact label prices across reload, refresh only expired 
   await page.evaluate(()=>{
     const a=globalThis.fixtureCopyApp;
     a.state.watchlist[0].exactSaleEvidence.retrievedAt = "2026-09-23T12:00:00Z";
-    window.watchRefresh = a.refreshWatchlistPricing();
+    window.startWatchRefresh();
   });
   await expect.poll(()=>Boolean(release)).toBe(true);
   await expect(row(0)).toContainText("$410.00");
   release();
-  await page.evaluate(()=>window.watchRefresh);
+  await expect.poll(() => page.evaluate(() => window.watchRefreshState)).toBe("done");
   expect(calls.slice(2)).toEqual([["CGC","10","Pristine","quote"]]);
   await expect(row(0)).toContainText("$410.00");
   await expect(row(0)).toContainText("Last saved price");
@@ -2642,13 +2651,13 @@ test("watched slab completes an expired archive check without a tap and reuses t
     a.state.session.access_token = "fixture";
     a.state.watchlist = [watch];
     a.state.ledgerView = "watchlist";
-    window.watchRefresh = a.refreshWatchlistPricing();
+    window.startWatchRefresh();
   }, watch);
   const row = page.locator('[data-watch-id="' + uid + '"]');
   await expect.poll(() => Boolean(release)).toBe(true);
   await expect(row.locator(".row-value")).toHaveText("$110.00");
   release();
-  await page.evaluate(() => window.watchRefresh);
+  await expect.poll(() => page.evaluate(() => window.watchRefreshState)).toBe("done");
   await expect(row.locator(".row-value")).toHaveText("$190.00");
   const restored = await page.evaluate(({watch,ownerId}) => {
     const a = globalThis.fixtureCopyApp;
@@ -2685,13 +2694,13 @@ test("opening a watch while its price is loading shares the exact lookup", async
     a.state.session.access_token = "fixture";
     a.state.watchlist = [watch];
     a.state.ledgerView = "watchlist";
-    window.watchRefresh = a.refreshWatchlistPricing();
+    window.startWatchRefresh();
   }, {...card,watchlistId:uid,currentPrice:null});
   await expect.poll(() => reads).toBe(1);
   await page.locator('[data-watch-id="' + uid + '"]').click();
   await expect(page.locator("#detailTitle")).toContainText("PSA 10");
   release();
-  await page.evaluate(() => window.watchRefresh);
+  await expect.poll(() => page.evaluate(() => window.watchRefreshState)).toBe("done");
   await expect(page.locator(".exact-sold-value")).toContainText("$110.00");
   expect(await page.evaluate(() => globalThis.fixtureCopyApp.state.watchlist[0].currentPrice)).toBe(110);
   expect(reads).toBe(1);
@@ -2789,6 +2798,15 @@ test("visible saved and watched slabs share one archive read and keep their own 
   await expect(page.locator('#cardLedger .card-preview-trend.down')).toHaveCount(1);
   await expect(page.locator('#cardLedger .card-preview-trend.up')).toHaveCount(1);
   await expect(page.locator('#cardLedger .card-preview-trend.empty')).toHaveCount(1);
+  const receipts = page.locator("#cardLedger .market-latest");
+  await expect(receipts).toHaveCount(2);
+  await expect(page.locator(`[data-id="${copyIds.a}"] .market-latest strong`)).toHaveText("≈ $10.00");
+  await expect(page.locator(`[data-id="${copyIds.b}"] .market-latest strong`)).toHaveText("≈ $25.00");
+  await expect(page.locator(`[data-id="${copyIds.a}"] .price-cell`)).toBeHidden();
+  await expect(page.locator(`[data-id="${copyIds.c}"] .price-cell`)).toBeVisible();
+  const stored = await page.evaluate(id => localStorage.getItem("mica:market-previews:" + id), ownerId);
+  expect(JSON.parse(stored)).toHaveLength(2);
+  expect(stored).not.toMatch(/certificationNumber|costBasis|purchaseDate|targetPrice|watchlistId|11111111-1111/);
   await page.evaluate(() => {
     const { state,renderCollection } = globalThis.fixtureCopyApp;
     state.watchlist=state.items.map(item=>({...item,watchlistId:item.uid,currentPrice:null, targetPrice:null}));
@@ -2797,5 +2815,41 @@ test("visible saved and watched slabs share one archive read and keep their own 
   });
   await expect(page.locator('#cardLedger .watch-row .card-preview-trend.down')).toHaveCount(1);
   await expect(page.locator('#cardLedger .watch-row .card-preview-trend.up')).toHaveCount(1);
+  await expect(receipts).toHaveCount(2);
+  await expect(page.locator(`[data-watch-id="${copyIds.a}"]`)).toHaveAccessibleName(/Pristine.*Collector Crypt.*Last sale.*10\.00/);
+  await expect(page.locator(`[data-watch-id="${copyIds.c}"]`)).toHaveAccessibleName(/Confirm slab label/);
+  // A verified existing value wins as soon as the primary source resolves.
+  await page.evaluate(() => {
+    const { state, renderCollection } = globalThis.fixtureCopyApp;
+    state.watchlist[0].currentPrice = 42;
+    renderCollection();
+  });
+  await expect(receipts).toHaveCount(1);
+  await expect(page.locator(`[data-watch-id="${copyIds.a}"] .holding-amount`)).toHaveText("$42.00");
   expect(reads).toBe(1);
+
+  // A cold page can display the last receipt even if the archive times out.
+  const reload = async (unavailable) => {
+    await setup(page);
+    await page.route("**/api/market-sales?keys=*", route => route.fulfill(
+      unavailable ? {status:503} : {json:{sales:[]}}));
+    const response = page.waitForResponse(r => r.url().includes("market-sales?keys=en.25.cgc.10"));
+    await page.evaluate(() => {
+      const { state, renderCollection } = globalThis.fixtureCopyApp;
+      state.items = state.items.map((item, i) => ({...item, gradingCompany:"CGC", gradeQualifier:["Pristine","",null][i]}));
+      renderCollection();
+    });
+    await response;
+  };
+  await reload(true);
+  await expect(receipts).toHaveCount(2);
+  await page.evaluate(() => {
+    const { state, renderCollection } = globalThis.fixtureCopyApp;
+    state.session = {user:{id:"different-owner"}};
+    renderCollection();
+  });
+  await expect(receipts).toHaveCount(0);
+  await reload(false);
+  await expect(receipts).toHaveCount(0);
+  await expect.poll(() => page.evaluate(id => localStorage.getItem("mica:market-previews:" + id), ownerId)).toBe("[]");
 });

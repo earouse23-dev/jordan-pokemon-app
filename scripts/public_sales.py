@@ -265,43 +265,68 @@ def traits_for(data):
                                           "Authenticated", "The Grade", "Grading Company", "Gemrate Grade")}
 
 
+# A number never overrides a conflicting printed label. In particular a CGC
+# Perfect, Pristine and Gem Mint slab must be three distinct comparisons.
+# https://www.cgccards.com/card-grading/grading-scale/
+# https://www.psacard.com/gradingstandards
+PRINTED_GRADES = {
+    "10": {"GEM MT", "GEM MINT"}, "9.5": {"MINT+"}, "9": {"MINT"},
+    "8.5": {"NM MT+", "NM/MINT+"}, "8": {"NM MT", "NM/MINT"},
+    "7.5": {"NM+", "NEAR MINT+"}, "7": {"NM", "NEAR MINT"},
+    "6.5": {"EX MT+", "EX/NM+"}, "6": {"EX MT", "EX/NM"},
+    "5.5": {"EX+", "EXCELLENT+"}, "5": {"EX", "EXCELLENT"},
+    "4.5": {"VG EX+", "VG/EX+"}, "4": {"VG EX", "VG/EX"},
+    "3.5": {"VG+", "VERY GOOD+"}, "3": {"VG", "VERY GOOD"},
+    "2.5": {"GOOD+"}, "2": {"GOOD"}, "1.5": {"FAIR"}, "1": {"PR", "POOR"},
+}
+
+
 def grade_of(facts):
     company = facts["Grading Company"].upper()
     company = {"BECKETT": "BGS"}.get(company, company)
     grade = facts["The Grade"].upper().replace("-", " ")
-    if not company and not grade and facts["Authenticated"].lower() == "false":
+    secondary = facts.get("Gemrate Grade", "").lower()
+    if not company and not grade and not secondary and facts["Authenticated"].lower() == "false":
         return "RAW", "0", ""
     if company not in {"PSA", "BGS", "CGC", "TAG", "SGC", "ACE", "GSG", "DSG", "KSA", "PGS"} or facts["Authenticated"].lower() != "true":
         return None
-    match = re.fullmatch(r"([A-Z /+]+? )?(10|[1-9](?:\.5)?)(?:\.0)?", grade)
+    match = re.fullmatch(r"([A-Z /+]+? )?(10|[1-9](?:\.[05])?|10\.0)", grade)
     if not match:
         return None
-    number = match[2]
+    number = match[2].removesuffix(".0")
     label = (match[1] or "").strip()
-    if label not in {"", "GEM MINT", "GEM MT", "MINT", "MINT+", "NM MT", "NM MT+", "NM/MINT", "NM/MINT+",
-                      "NM", "NEAR MINT+", "EX MT", "EX/NM", "EX", "VG EX", "VG/EX+", "VG", "GOOD", "FAIR",
-                      "PR", "POOR", "PRISTINE", "PERFECT", "BLACK LABEL"}:
-        return None
     qualifier = ""
-    if (company == "PSA" and label and label not in {
-            "10": ("GEM MT", "GEM MINT"), "9": ("MINT",), "8.5": ("NM MT+",), "8": ("NM MT",),
-            "7": ("NM",), "6": ("EX MT",), "5": ("EX",), "4": ("VG EX",), "3": ("VG",),
-            "2": ("GOOD",), "1.5": ("FAIR",), "1": ("PR", "POOR")}.get(number, ())):
+    if company == "PSA" and number == "9.5":
         return None
     if number == "10" and company in ("CGC", "BGS"):
-        qualifier = {"GEM MINT": "", "GEM MT": "", "PRISTINE": "pristine", "PERFECT": "perfect",
-                     "BLACK LABEL": "black label"}.get(label)
+        labels = ({"GEM MINT": "", "GEM MT": "", "PRISTINE": "pristine", "PERFECT": "perfect"}
+                  if company == "CGC" else {"PRISTINE": "pristine", "BLACK LABEL": "black label"})
+        qualifier = labels.get(label)
         if qualifier is None:
             return None
-    elif label in ("PRISTINE", "PERFECT", "BLACK LABEL"):
+    elif number == "9.5" and company == "BGS":
+        if label and label not in ("GEM MINT", "GEM MT"):
+            return None
+    elif label and label not in PRINTED_GRADES[number]:
         return None
-    secondary = facts.get("Gemrate Grade", "").lower()
     code = "g" + number.replace(".", "_")
     allowed = {"pristine": {"g10pristine", "g10p"}, "perfect": {"g10perfect"},
                "black label": {"g10black", "g10blacklabel"}}.get(qualifier, {code})
     if secondary and secondary not in allowed:
         return None
     return company, number, qualifier
+
+
+# English releases that never had a First Edition run. In particular, never
+# infer this for the original 1999 Base Set or a Japanese printing.
+# https://www.poke-life.com/research/first-edition-pokemon-cards/
+SINGLE_EDITION = {
+    "game base ii": ("2000", "Base Set 2", 130),
+    "base set 2": ("2000", "Base Set 2", 130),
+    "legendary collection": ("2002", "Legendary Collection", 110),
+    "expedition": ("2002", "Expedition Base Set", 165),
+    "expedition base set": ("2002", "Expedition Base Set", 165),
+}
 
 
 def card_identity(facts):
@@ -326,6 +351,8 @@ def card_identity(facts):
         return None
     if found:
         language = found.pop()
+    elif company == "PSA" and re.fullmatch(r"pok[eé]mon (?:game base ii|legendary collection|expedition)", series, re.I):
+        language = "en"
     elif (company == "PSA" and re.match(r"^pok[eé]mon (?:game$|jungle$|rocket$|fossil$|gym |neo |ex |heartgold & soulsilver |(?:sun (?:&|and) moon|sword (?:&|and) shield|xy|swsh|black (?:&|and) white|celebrations)\b)", tokens.strip())):
         language = "en"
     else:
@@ -334,9 +361,23 @@ def card_identity(facts):
     if re.search(r"\b(?:stamp(?:ed)?|staff|promo[s]?|pok[eé]mon center|misprint|error|jumbo|deck|non tcg|signed|prerelease|metal|world championships?|sample|no rarity|4th print|cosmo[s]?|edition [a-z])\b", detail):
         return None
     edition = "first_edition" if re.search(r"\b(?:1st|first) ed(?:ition)?\b", detail) else "shadowless" if "shadowless" in detail else "unlimited"
-    if edition == "unlimited" and int(facts["Year"]) <= (2016 if language == "ja" else 2002) and "unlimited" not in detail:
+    if "unlimited" in detail and edition != "unlimited":
+        return None
+    title = re.sub(r"^pok[eé]mon |(?: -)? english$", "", series.casefold())
+    single = SINGLE_EDITION.get(title) if language == "en" else None
+    if single:
+        year, series, count = single
+        numerator, _, denominator = number.partition("/")
+        if (facts["Year"] != year or edition != "unlimited" or not numerator.isdecimal()
+                or not 1 <= int(numerator) <= count or (denominator and denominator != str(count))):
+            return None
+    elif edition == "unlimited" and int(facts["Year"]) <= (2016 if language == "ja" else 2002) and "unlimited" not in detail:
         return None
     parallel = re.sub(r"\s+", " ", facts["Parallel"].casefold().replace("(", "").replace(")", "")).strip()
+    if edition == "shadowless" and language == "en" and facts["Year"] == "1999" and title in ("game", "base set (shadowless)"):
+        series = "Base Set"
+        if parallel == "shadowless":
+            parallel = "base"
     special = ""
     if re.fullmatch(r"(?:master|pok[eé]) ?ball(?: reverse holo(?:foil)?)?", parallel):
         special = "master ball" if "master" in parallel else "poke ball"
@@ -347,9 +388,12 @@ def card_identity(facts):
     elif parallel in ("holo", "holofoil", "holo rare", "special illustration rare holo", "special illustration rare",
                       "illustration rare", "illustration rare holo", "art rare", "art rare holo", "special art rare", "character rare holo",
                       "super rare", "super rare holo", "special art rare holo", "ultra rare holo", "full art holo",
-                      "double rare holo", "mega attack rare", "mega attack rare holo", "rare holo"):
+                      "double rare holo", "mega attack rare", "mega attack rare holo", "rare holo", "holo-1st edition",
+                      "rainbow rare holo", "hyper rare holo", "secret rare holo", "trainer gallery holo", "galarian gallery holo"):
         finish = "holofoil"
-    elif re.match(r"^(full art|fa)/", name, re.I) and parallel in ("base", "secret", "full art"):
+    elif re.match(r"^(full art|fa)/", name, re.I) and parallel in ("base", "secret", "full art", "ultra rare"):
+        finish = "holofoil"
+    elif parallel == "ultra rare" and int(facts["Year"]) >= 2017 and re.search(r" (?:v|vmax|vstar|gx|ex)$", name, re.I):
         finish = "holofoil"
     elif parallel in ("", "base", "1st edition", "unlimited"):
         if re.search(r"[- ]holo$", name, re.I) or (int(facts["Year"]) >= 2017 and
@@ -443,7 +487,7 @@ create table if not exists sales (
 """
 
 
-def discover(db, net, backfill):
+def discover(db, net, backfill, queue_target=None):
     """Persist candidate pages before moving cursors. A busy day may span multiple pages."""
     state = dict(db.execute("select name, signature from cursors"))
     head, tail = state.get("head"), state.get("tail")
@@ -488,6 +532,12 @@ def discover(db, net, backfill):
             save("catchup", cursor)
             save("next_head", newest)
     for _ in range(backfill):
+        # Always scan forward first. Don't keep growing the historical queue
+        # when it already covers the next two runs. Deferred rows don't count.
+        if queue_target and db.execute(
+                "select count(*) from signatures where status='pending' and retry_at<=?",
+                (int(time.time()),)).fetchone()[0] >= queue_target:
+            break
         rows = page(tail)
         if not rows:
             break
@@ -500,7 +550,7 @@ def discover(db, net, backfill):
 def ingest(db, net, limit, backfill=0):
     counts = Counter()
     now = int(time.time())
-    counts["queued"] = discover(db, net, backfill)
+    counts["queued"] = discover(db, net, backfill, queue_target=2 * limit)
     work = db.execute("select signature, sold_at from signatures where status='pending' and retry_at<=? "
                       "order by sold_at desc limit ?", (now, limit)).fetchall()
     for signature, timestamp in work:
@@ -655,7 +705,10 @@ def publish(db, send=publish_batch):
     return counts
 
 
-def run(db_path, limit=400, backfill=1, publish_sales=False):
+DAILY_LIMIT = 800
+
+
+def run(db_path, limit=DAILY_LIMIT, backfill=1, publish_sales=False):
     os.umask(0o077)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(db_path, timeout=30) as db:
@@ -683,7 +736,7 @@ def run(db_path, limit=400, backfill=1, publish_sales=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=PUBLIC_DB)
-    parser.add_argument("--limit", type=int, default=400, help="Max finalized transactions, 0 to use archive only")
+    parser.add_argument("--limit", type=int, default=DAILY_LIMIT, help="Max finalized transactions, 0 to use archive only")
     parser.add_argument("--backfill", type=int, default=1, help="Older pages to queue after checking for new sales")
     parser.add_argument("--publish", action="store_true", help="Publish verified facts to the linked Mica project")
     args = parser.parse_args()

@@ -39,6 +39,7 @@ const files = [
   "lib/notification-delivery.js",
   "lib/identity.js",
   "lib/market-sales.js",
+  "lib/market-catalog.js",
   "lib/portfolio.js",
   "lib/portfolio-view.js",
   "lib/portfolio-service.js",

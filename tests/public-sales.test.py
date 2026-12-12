@@ -140,6 +140,61 @@ class PublicSalesTest(unittest.TestCase):
         self.assertIsNone(sales.card_identity({**facts, "Set":"VSTAR Universe - Japanese English"}))
         self.assertIsNone(sales.card_identity({**facts, "Parallel":"Master Ball Promo Reverse Holo"}))
 
+    def test_each_grade_label_has_to_agree_with_the_grading_company(self):
+        facts = sales.traits_for(metadata())
+        for label, code, number in (("EX/NM+ 6.5", "g6_5", "6.5"), ("VERY GOOD+ 3.5", "g3_5", "3.5"),
+                                    ("NEAR MINT 7", "g7", "7"), ("MINT 9.0", "g9", "9")):
+            self.assertEqual(sales.grade_of({**facts, "The Grade": label, "Gemrate Grade": code}), ("CGC", number, ""))
+        for grader, label in (("PSA", "9.5"), ("CGC", "BLACK LABEL 10"), ("CGC", "MINT 8"),
+                              ("CGC", "NM/MINT 8.5"), ("Beckett", "PERFECT 10"), ("CGC", "8.5.0")):
+            self.assertIsNone(sales.grade_of({**facts, "Grading Company": grader, "The Grade": label}))
+        self.assertEqual(sales.grade_of({**facts, "Grading Company": "Beckett", "The Grade": "BLACK LABEL 10"}),
+                         ("BGS", "10", "black label"))
+
+    def test_distinct_vintage_printings_and_explicit_foils(self):
+        card = sales.traits_for(metadata(**{"Set": "Pokemon Game Base II", "Year":"2000", "Grading Company":"PSA",
+            "Serial Number":"2", "Card Name":"Blastoise-Holo", "Parallel":"Base"}))
+        key, identity = sales.card_identity(card)
+        self.assertEqual((key, identity["set"], identity["name"], identity["finish"], identity["edition"]),
+                         ("en.2.psa.9", "Base Set 2", "Blastoise", "holofoil", "unlimited"))
+        for edits in ({"Year":"1999"}, {"Serial Number":"2/102"}, {"Set":"Pokemon Game", "Year":"1999"},
+                      {"Parallel":"1st Edition"}, {"Parallel":"Shadowless"}, {"Set":"Pokemon Expedition"}):
+            self.assertIsNone(sales.card_identity({**card, **edits}))
+        for title, name, number, expected, finish in (
+                ("Pokemon Legendary Collection", "Raticate-Reverse Foil", "61", "Legendary Collection", "reverse_holofoil"),
+                ("Pokemon Expedition", "Venusaur-Holo", "30", "Expedition Base Set", "holofoil")):
+            _, identity = sales.card_identity({**card, "Set":title, "Card Name":name, "Serial Number":number, "Year":"2002"})
+            self.assertEqual((identity["set"], identity["finish"]), (expected, finish))
+        _, identity = sales.card_identity({**card, "Set":"Base Set (Shadowless) - English", "Year":"1999",
+            "Card Name":"Abra", "Serial Number":"43", "Parallel":"Shadowless", "Subset":"Common"})
+        self.assertEqual((identity["edition"], identity["finish"], identity["set"]), ("shadowless", "non_holo", "Base Set"))
+        for parallel in ("Secret Rare Holo", "Rainbow Rare Holo", "Hyper Rare Holo"):
+            _, identity = sales.card_identity(sales.traits_for(metadata(Parallel=parallel)))
+            self.assertEqual(identity["finish"], "holofoil")
+
+    def test_forward_discovery_continues_while_history_waits(self):
+        class Feed:
+            def __init__(self):
+                self.calls = []
+
+            def rpc(self, method, params):
+                assert method == "getSignaturesForAddress"
+                self.calls.append(params[1])
+                return [dict(signature=SIG,blockTime=STAMP,err=None,confirmationStatus="finalized")]
+
+        with sqlite3.connect(":memory:") as db:
+            db.executescript(sales.SCHEMA)
+            db.executemany("insert into cursors values (?,?)", [("head","x"*88), ("tail","z"*88)])
+            db.execute("insert into signatures(signature,sold_at) values (?,?)", ("y"*88, STAMP-1))
+            net = Feed()
+            self.assertEqual(sales.discover(db, net, 1, queue_target=2), 1)
+            self.assertEqual(len(net.calls), 1)
+            self.assertEqual(net.calls[0]["until"], "x"*88)
+            self.assertEqual(dict(db.execute("select * from cursors")), {"head":SIG,"tail":"z"*88})
+            db.execute("update signatures set status='settled'")
+            sales.discover(db, net, 1, queue_target=2)
+            self.assertEqual(net.calls[-1]["before"], "z"*88)
+
     def test_ledger_resume_no_duplicates_no_pricing_reads(self):
         class Network:
             def __init__(self):

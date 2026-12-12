@@ -15,6 +15,29 @@ const trade = { venue:"collectorcrypt", id:"a".repeat(87)+":2", mint:"b".repeat(
 const second = { ...trade, id:"e".repeat(87)+":2", mint:"c".repeat(44), venue:"magiceden", micros:undefined,
   lamports:350_000_000, currency:"SOL", usdRate:60, soldAt:"2026-12-10T13:15:22Z" };
 
+test("Japanese catalog titles accept complete translated labels only in the correct release", () => {
+  const ja = {...exact, canonicalId:"tcgdex:ja:S12a-019", name:"エンテイV", set:"VSTARユニバース"};
+  assert.equal(matchingMarketSales(ja, [trade], now).length, 1);
+  assert.equal(matchingMarketSales(ja, [{...trade, set:"High Class Pack VSTAR Universe"}], now).length, 1);
+  for (const difference of [
+    {name:"エンテイ"}, {name:"エンテイVSTAR"}, {name:"かがやくエンテイV"}, {canonicalId:"tcgdex:ja:SV2a-019"},
+    {number:"19/175"}, {set:"ポケモンカード151"}, {language:"en"}, {qualifier:"Pristine"}, {finish:"reverse_holofoil"},
+  ]) assert.equal(matchingMarketSales({...ja, ...difference}, [trade], now).length, 0, JSON.stringify(difference));
+  assert.equal(matchingMarketSales(ja, [{...trade, year:2021}], now).length, 0);
+  for (const [code, year, set, local, number, name, translated] of [
+    ["SV2a", 2023, "Pokemon 151", "ポケモンカード151", "168", "Charmander", "ヒトカゲ"],
+    ["SV1a", 2023, "Triplet Beat", "トリプレットビート", "100", "Boss's Orders", "ボスの指令（ゲーチス）"],
+    ["M3", 2026, "Nullifying Zero", "ムニキスゼロ", "088", "Probopass", "ダイノーズ"],
+    ["M2a", 2025, "Mega Dream EX", "MEGAドリームex", "246", "Mega Dragonite ex", "メガカイリューex"],
+    ["SM12a", 2019, "Tag Team GX All Stars", "TAG TEAM GX タッグオールスターズ", "177", "Espeon & Deoxys GX", "エーフィ&デオキシスGX"],
+  ]) {
+    const context = {...ja, canonicalId:"tcgdex:ja:" + code + "-" + number, name:translated, set:local, number};
+    const row = {...trade, name, number, set, year};
+    assert.equal(matchingMarketSales(context, [row], now).length, 1, code);
+    assert.equal(matchingMarketSales(context, [{...row, name:"N's "+name}], now).length, 0);
+  }
+});
+
 test("the market key only selects a bucket, never the comparable", () => {
   assert.equal(marketBucket(exact), "ja.19.cgc.9");
   assert.equal(marketBucket({...exact, qualifier:null}), null);
