@@ -1,0 +1,100 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import archive from "../api/market-sales.js";
+import { responseCache } from "../lib/response-cache.js";
+import { marketBucket, matchingMarketSales, combineSaleHistory, settlementUrl } from "../lib/market-sales.js";
+import { micaSlabPrice, safeMarketSourceUrl } from "../lib/pricing.js";
+
+const now = Date.parse("2026-12-12T21:00:00Z");
+const exact = { canonicalId:"ja-s12a-019", identityStatus:"exact", cardState:"graded", language:"ja", name:"Entei V",
+  set:"VSTAR Universe", number:"19/172", finish:"holofoil", edition:"unlimited", promoType:"none", variant:"Holofoil",
+  grader:"CGC", grade:"9", qualifier:"", currency:"USD" };
+const trade = { venue:"collectorcrypt", id:"a".repeat(87)+":2", mint:"b".repeat(44), soldAt:"2026-12-11T13:15:22Z",
+  micros:10_000_000, currency:"USDC", usdRate:0.99945303, saleType:"purchase", name:"Entei V", set:"VSTAR Universe",
+  year:2022, number:"019", language:"ja", finish:"holofoil", edition:"unlimited", special:"", grader:"CGC", grade:"9", qualifier:"" };
+const second = { ...trade, id:"e".repeat(87)+":2", mint:"c".repeat(44), venue:"magiceden", micros:undefined,
+  lamports:350_000_000, currency:"SOL", usdRate:60, soldAt:"2026-12-10T13:15:22Z" };
+
+test("the market key only selects a bucket, never the comparable", () => {
+  assert.equal(marketBucket(exact), "ja.19.cgc.9");
+  assert.equal(marketBucket({...exact, qualifier:null}), null);
+  assert.equal(marketBucket({...exact, identityStatus:"needs_review"}), null);
+  const sales = matchingMarketSales(exact, [trade, trade, second], now);
+  assert.equal(sales.length, 2);
+  assert.deepEqual(sales.map(s => [s.amount,s.settledAmount,s.settledCurrency]), [[9.99,10,"USDC"], [21,0.35,"SOL"]]);
+  for (const changes of [{grade:"9.5"}, {name:"Entei"}, {special:"master ball"}, {number:"19/171"}, {language:"en"},
+    {number:"TG19"}, {year:2021}, {set:"Crown Zenith"}, {grader:"PSA"}, {qualifier:"pristine"}, {edition:"first_edition"},
+    {finish:"non_holo"}, {micros:0}, {micros:1.1}, {soldAt:"2026-12-13T19:00:00Z"}, {saleType:"listing"},
+    {id:"javascript:alert(1)"}, {currency:"USD"}, {venue:"other"}]) {
+    assert.equal(matchingMarketSales({...exact,year:2022}, [{...trade,...changes}],now).length,0,JSON.stringify(changes));
+  }
+  assert.deepEqual(matchingMarketSales(exact,[trade,{...trade,micros:200000}],now),[]);
+  assert.equal(settlementUrl("https://invalid.test"), null);
+  assert.equal(safeMarketSourceUrl("https://explorer.solana.com/tx/bad","magiceden"),null);
+  assert.equal(safeMarketSourceUrl(settlementUrl(second.id),"magiceden"),settlementUrl(second.id));
+  assert.equal(matchingMarketSales(exact,[{...trade, usdRate:null}],now)[0].amount,null);
+});
+
+test("reverse patterns, grader labels and raw condition stay separate", () => {
+  const printed = {...exact,finish:"reverse_holofoil",grade:"10",variant:"Master Ball Reverse Holo",qualifier:"Pristine"};
+  const row = {...trade,grade:"10",finish:"reverse_holofoil",special:"master ball",qualifier:"pristine"};
+  assert.equal(matchingMarketSales(printed,[row],now).length,1);
+  for (const patch of [{variant:"Poke Ball Reverse Holo"},{variant:"Reverse Holofoil"},{qualifier:""},{qualifier:null},
+    {qualifier:"Perfect"},{variant:"Master Ball Reverse Holo Stamped"},{promoType:"unknown"},{cardState:"raw"}])
+    assert.deepEqual(matchingMarketSales({...printed,...patch},[row],now),[]);
+});
+
+test("an extra settled sale reweights a daily median exactly once and retains the receipt",()=>{
+  const observed = [100,150].map((amount, i) => ({amount,recordedAt:"2026-12-11",currency:"USD",providerVariantId:"ebay:"+i}));
+  const primary = [{ currency:"USD", observations:observed, amount:125 }];
+  const days = combineSaleHistory(primary,matchingMarketSales(exact,[trade,trade,second],now));
+  assert.deepEqual(days.map(p=>[p.amount,p.saleCount]), [[21,1],[100,3]]);
+  assert.equal(days[0].observations[0].sourceUrl,settlementUrl(second.id));
+  assert.equal(primary[0].amount,125);
+  assert.equal(combineSaleHistory(primary,matchingMarketSales(exact,[{...trade,usdRate:null}],now)),primary);
+});
+
+test("MICA Price requires three independent recent exact sales and never counts the same token twice",()=>{
+  const third = {...trade,id:"f".repeat(87)+":0",mint:"d".repeat(44),micros:16_000_000};
+  const options = {marketSales:[third,second,trade],now};
+  const mica = micaSlabPrice([],exact,options);
+  assert.equal(mica.sales,3);
+  assert.equal(mica.markets,2);
+  assert.equal(mica.amount,15.99);
+  assert.equal(micaSlabPrice([],{...exact,qualifier:"OC"},options),null);
+  assert.equal(micaSlabPrice([],{...exact,currency:"EUR"},options),null);
+  assert.equal(micaSlabPrice([],exact,{...options,now:now+32*86400000}),null);
+  assert.equal(micaSlabPrice([],exact,{now,marketSales:[third,second,{...trade,mint:second.mint}]}),null);
+});
+
+test("public read is isolated from paid requests on hits, misses, malformed input and errors", async t=>{
+  const read = t.mock.method(responseCache, "read", async keys => {
+    assert.deepEqual(keys, ["public-sales:v1:ja.19.cgc.9"]);
+    return new Map([[keys[0], {body:{[trade.id]:trade, malformed: trade}}]]);
+  });
+  const network = t.mock.method(globalThis,"fetch",()=>{throw new Error("Unexpected network request");});
+  const invoke = async query=>{
+    const res = {headers:{},setHeader(k,v){this.headers[k]=v;},status(n){this.code=n;return this;},json(data){this.body=data;}};
+    await archive({method:"GET",query,headers:{}},res);
+    return res;
+  };
+  const good = {keys:"ja.19.cgc.9"};
+  assert.deepEqual((await invoke(good)).body,{sales:[trade]});
+  read.mock.mockImplementationOnce(async keys => {
+    assert.deepEqual(keys,["public-sales:v1:ja.19.cgc.9","public-sales:v1:en.5.psa.10"]);
+    return new Map([[keys[0], {body:{[trade.id]:trade}}]]);
+  });
+  assert.deepEqual((await invoke({keys:"ja.19.cgc.9,en.5.psa.10"})).body,
+    {buckets:{"ja.19.cgc.9":[trade],"en.5.psa.10":[]}});
+  for (const query of ["ja.19.cgc.9,ja.19.cgc.9","ja.19.cgc.9,en.5.cgc.11",Array.from({length:17},(_,i)=>"en."+i+".psa.9").join(",")])
+    assert.equal((await invoke({keys:query})).code,400);
+  assert.equal(read.mock.callCount(),2);
+  for (const bad of ["..","foo","en.1.psa.11",["en.1.psa.10"],"ja.001.cgc.99"]) assert.equal((await invoke({keys:bad})).code,400);
+  assert.equal((await invoke({...good,lookups:"[]"})).code,400);
+  read.mock.mockImplementation(async()=>new Map());
+  assert.deepEqual((await invoke(good)).body,{sales:[]});
+  read.mock.mockImplementation(async()=>{ throw new Error("Cache unavailable"); });
+  assert.equal((await invoke(good)).code,503);
+  assert.equal(read.mock.callCount(),4);
+  assert.equal(network.mock.callCount(),0);
+});

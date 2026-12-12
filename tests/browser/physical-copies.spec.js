@@ -11,7 +11,7 @@ import { portfolioPricingKey, compactPortfolioView } from "../../lib/portfolio-v
 import { collectibleIdentitySnapshot } from "../../lib/identity.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=121";
+const appUrl = "/app.js?v=122";
 const soldEvidenceRequest = url => url.pathname === "/api/sales" && url.searchParams.get("phase") !== "population";
 const ownerId = "11111111-1111-4111-8111-111111111111";
 const copyIds = {
@@ -176,7 +176,7 @@ test("CLIENT-05I form saves to disposable database and fresh browser login reope
     noncriticalErrors: 0,
   };
   const routePage = async (target) => {
-    await target.route("**/app.js?v=121", (route) =>
+    await target.route("**/app.js?v=122", (route) =>
       route.fulfill({
         contentType: "application/javascript",
         body: instrumentedApp,
@@ -490,7 +490,7 @@ function gradedCopy(key, { sold = false } = {}) {
 }
 
 async function setup(page, { soldB = false, onSale } = {}) {
-  await page.route("**/app.js?v=121", (route) =>
+  await page.route("**/app.js?v=122", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -2762,4 +2762,40 @@ test("slab history drains multiple archive batches behind the quote and stops on
   expect(requests).toEqual(["quote", null, null, null, null]);
   await expect(page.locator(".exact-sold-value > strong")).toHaveText("$110.00");
   await expect(page.locator("#cardPriceHistory tbody tr")).toHaveCount(5);
+});
+
+test("visible saved and watched slabs share one archive read and keep their own label trends", async ({page}) => {
+  await setup(page);
+  let reads = 0;
+  const today = Date.now();
+  const sales = ["a", "b", "c", "d"].map((seed,i) => ({
+    id:seed.repeat(87)+":1", mint:seed.repeat(44), venue:"collectorcrypt", currency:"USDC", usdRate:1,
+    micros:[10,15,25,20][i] * 1000000, saleType:"purchase", name:"Pikachu", set:"Synthetic Violet",
+    number:"025", grader:"CGC", grade:"10", qualifier:i<2?"pristine":"", finish:"holofoil", edition:"unlimited",
+    language:"en", year:2024, special:"", soldAt:new Date(today-((i%2)+1)*86400000).toISOString().replace(/\.\d+Z$/, "Z"),
+  }));
+  await page.route("**/api/market-sales?keys=*", route => {
+    const keys = new URL(route.request().url()).searchParams.get("keys").split(",");
+    if (keys.includes("en.25.cgc.10")) reads++;
+    const get = key => key === "en.25.cgc.10" ? sales : [];
+    return route.fulfill({ json:keys.length===1 ? { sales:get(keys[0]) } :
+      { buckets:Object.fromEntries(keys.map(key=>[key,get(key)])) } });
+  });
+  await page.evaluate(() => {
+    const { state, renderCollection } = globalThis.fixtureCopyApp;
+    state.items=state.items.map((item,i) => ({...item,gradingCompany:"CGC",gradeQualifier:["Pristine","",null][i]}));
+    renderCollection();
+  });
+  await expect(page.locator('#cardLedger .card-preview-trend.down')).toHaveCount(1);
+  await expect(page.locator('#cardLedger .card-preview-trend.up')).toHaveCount(1);
+  await expect(page.locator('#cardLedger .card-preview-trend.empty')).toHaveCount(1);
+  await page.evaluate(() => {
+    const { state,renderCollection } = globalThis.fixtureCopyApp;
+    state.watchlist=state.items.map(item=>({...item,watchlistId:item.uid,currentPrice:null, targetPrice:null}));
+    state.ledgerView="watchlist";
+    renderCollection();
+  });
+  await expect(page.locator('#cardLedger .watch-row .card-preview-trend.down')).toHaveCount(1);
+  await expect(page.locator('#cardLedger .watch-row .card-preview-trend.up')).toHaveCount(1);
+  expect(reads).toBe(1);
 });

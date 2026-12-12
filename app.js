@@ -1,3 +1,4 @@
+import { marketBucket, matchingMarketSales, combineSaleHistory, marketName } from "./lib/market-sales.js";
 import auctionReferences from "./lib/auction-references.json" with { type: "json" };
 import { savedPsaCopy, legacyDeckPrinting, standardLegacyHolo } from "./lib/psa-label.js";
 import { portfolioRangeStart, portfolioPeriodDrivers, portfolioRefreshNote, portfolioPricingKeyMatches, portfolioPricingKey, withSavedPortfolioLabel, portfolioPriceIsFresh, portfolioOlderPriceCount, displayPortfolioView, hasPortfolioValue, compactPortfolioView, portfolioDisplayTimeline } from "./lib/portfolio-view.js";
@@ -2256,6 +2257,167 @@ function providerRequestHeaders() {
   return { Accept: "application/json", ...(state.session?.access_token ? { Authorization: `Bearer ${state.session.access_token}` } : {}) };
 }
 
+// Public receipts are independent of price refreshes. Visible cards share an
+// anonymous database read, including cache misses. No provider fallback.
+const publicMarketBuckets = new Map();
+function loadMarketBuckets(keys) {
+  const now = Date.now();
+  const pending = [...new Set(keys)].filter(key => key && !(publicMarketBuckets.get(key)?.until > now)).sort();
+  for (let i = 0; i < pending.length; i += 16) {
+    const group = pending.slice(i, i + 16);
+    const request = fetch("/api/market-sales?keys=" + group.join(","), {
+      credentials: "omit", redirect: "error", signal: AbortSignal.timeout(8000),
+    }).then(response => response.ok ? response.json() : null, () => null);
+    for (const key of group) {
+      const previous = publicMarketBuckets.get(key);
+      const entry = { until: now + 30 * 60_000 };
+      entry.result = request.then(data => {
+        const sales = group.length === 1 ? data?.sales : data?.buckets?.[key];
+        if (!Array.isArray(sales)) throw new Error("Invalid sales archive");
+        entry.sales = sales;
+        return sales;
+      }).catch(() => {
+        entry.until = Date.now() + 60_000;
+        entry.sales = previous?.sales || [];
+        return entry.sales;
+      });
+      publicMarketBuckets.delete(key);
+      if (publicMarketBuckets.size >= 96) publicMarketBuckets.delete(publicMarketBuckets.keys().next().value);
+      publicMarketBuckets.set(key, entry);
+    }
+  }
+}
+
+function marketContext(item, context) {
+  return { ...exactSaleContext(item, context), cardState: context.cardState, catalogMatchPending: item.catalogMatchPending,
+    year: /^(\d{4})/.exec(item.release || item.releaseYear || "")?.[1] };
+}
+
+let marketPreviewObserver;
+function observeMarketPreviews(items, watched = false) {
+  marketPreviewObserver?.disconnect();
+  if (!("IntersectionObserver" in window) || state.route !== "collection") return;
+  const visible = new Map(items.filter(item => item.cardState === "graded" && item.gradeQualifier != null)
+    .map(item => [String(watched ? item.watchlistId : item.uid), item]));
+  if (!visible.size) return;
+  const observer = marketPreviewObserver = new IntersectionObserver(entries => {
+    if (marketPreviewObserver !== observer || state.route !== "collection") return;
+    const selections = [];
+    for (const {target, isIntersecting} of entries) {
+      if (!isIntersecting) continue;
+      observer.unobserve(target);
+      const item = visible.get(watched ? target.dataset.watchId : target.dataset.id);
+      if (!item) continue;
+      const context = valuationContextForItem(item);
+      if (context.currency !== "USD") continue;
+      const exact = marketContext(item, context), key = marketBucket(exact);
+      if (key && !(publicMarketBuckets.get(key)?.sales && publicMarketBuckets.get(key).until > Date.now()))
+        selections.push({ target, item, exact, key });
+    }
+    loadMarketBuckets(selections.map(row => row.key));
+    for (const { target, item, exact, key } of selections) {
+      void publicMarketBuckets.get(key)?.result.then(rows => {
+        if (marketPreviewObserver !== observer || !target.isConnected || !matchingMarketSales(exact, rows).length) return;
+        const markup = renderCardPreviewTrend(item, { omitEmpty: watched });
+        const trend = target.querySelector(".card-preview-trend");
+        if (trend) trend.outerHTML = markup;
+        else if (markup) target.querySelector(".position-price-grid")?.insertAdjacentHTML("beforeend", markup);
+      });
+    }
+  }, { rootMargin: "120px" });
+  document.querySelectorAll("#cardLedger .ledger-row").forEach(row => observer.observe(row));
+}
+
+function marketTradePrice(sale) {
+  return sale.settledAmount.toLocaleString("en-US", { maximumFractionDigits: 9 }) + " " + sale.settledCurrency;
+}
+
+function marketReceiptMarkup(matches, raw) {
+  const latest = matches[0];
+  const venues = new Set(matches.map(sale => sale.sourceMarket));
+  const label = venues.size === 1 ? marketName(latest.sourceMarket) : "Marketplace sales";
+  return `<details class="direct-sales" data-detail-tool="direct-sales">
+    <summary><span>${esc(label)}${raw ? " · Ungraded" : ""}</span><strong>${esc(marketTradePrice(latest))}</strong>
+      <small>${matches.length === 1 ? esc(shortPortfolioDate(latest.soldAt, true)) : matches.length + " sales"}</small></summary>
+    <ul>${matches.map(sale => `<li><a href="${esc(sale.sourceUrl)}" target="_blank" rel="noopener noreferrer">
+      <span>${esc(shortPortfolioDate(sale.soldAt, true))}${venues.size > 1 ? " · " + esc(marketName(sale.sourceMarket)) : ""}</span>
+      <strong>${esc(marketTradePrice(sale))}</strong>${sale.amount ? `<small>≈ ${money(sale.amount, "USD")} USD</small>` : ""}
+    </a></li>`).join("")}</ul>
+    <small>${raw ? "Condition unknown. " : ""}Settled on Solana. USD estimates use the <a href="https://github.com/fawazahmed0/exchange-api" target="_blank" rel="noopener noreferrer">sale-day rate</a>.</small>
+  </details>`;
+}
+
+function showMarketSales(slot, item, context, sales, recorded, previousHistory, chart, wasOpen) {
+  const exact = marketContext(item, context);
+  const key = marketBucket(exact);
+  if (!key || !slot || scanNeedsPrintingReview(item, context)) return;
+  const apply = rows => {
+    if (!slot.isConnected || !rows.length) return;
+    const matches = matchingMarketSales(exact, rows);
+    if (!matches.length) return;
+    slot.innerHTML = marketReceiptMarkup(matches, context.cardState === "raw");
+    slot.hidden = false;
+    if (wasOpen) slot.firstElementChild.open = true;
+    if (context.cardState !== "graded") return;
+    const root = slot.closest("#detailContent");
+    const price = root.querySelector(".exact-sold-value");
+    if (price?.dataset.priceState === "empty") {
+      const latest = matches[0];
+      const converted = displayCurrencyMoney(latest.amount);
+      const currency = converted !== "—" ? displayCurrency() : latest.amount ? "USD" : latest.settledCurrency;
+      price.dataset.priceState = "market";
+      price.querySelector(":scope > span").textContent = `Last ${marketName(latest.sourceMarket)} sale · ${currency}`;
+      const number = price.querySelector(":scope > strong");
+      number.textContent = latest.amount ? "≈ " + individualPriceMoney(latest.amount)
+        : latest.settledAmount.toLocaleString("en-US", { maximumFractionDigits: 9 });
+      if (latest.amount) {
+        const note = document.createElement("small");
+        note.className = "sold-summary";
+        note.textContent = marketTradePrice(latest) + " at the sale-day USD rate";
+        number.after(note);
+      }
+      const link = document.createElement("a");
+      link.className = "inline-source-link";
+      link.href = matches[0].sourceUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "Receipt · " + shortPortfolioDate(matches[0].soldAt, true);
+      price.querySelector(".sold-actions")?.prepend(link);
+    }
+    const estimate = price?.querySelector("[data-detail-tool=mica-estimate]");
+    const enhanced = marketEstimateMarkup(exact, sales, rows);
+    if (enhanced && price && !estimate?.contains(document.activeElement)) {
+      const open = estimate?.open;
+      if (estimate) estimate.outerHTML = enhanced;
+      else price.insertAdjacentHTML("beforeend", enhanced);
+      if (open) price.querySelector("[data-detail-tool=mica-estimate]").open = true;
+    }
+    if (context.currency !== "USD") return;
+    const history = combineSaleHistory(recorded, matches);
+    if (history !== recorded && (recorded.length || history.length >= 2 || !previousHistory.length)) chart(history);
+  };
+  loadMarketBuckets([key]);
+  const {result, sales: cached} = publicMarketBuckets.get(key);
+  if (cached) apply(cached);
+  else void result.then(apply);
+}
+
+
+function marketEstimateMarkup(exactContext, sales, marketSales) {
+  const mica = micaSlabPrice(sales?.sales, exactContext, { validatedContext: sales?.validatedContext, marketSales });
+  const convertedEstimate = mica ? displayCurrencyMoney(mica.amount, mica.currency) : "—";
+  const estimateLabel = mica && (convertedEstimate === "—" ? `${money(mica.amount, mica.currency)} ${mica.currency}` : `${convertedEstimate} ${displayCurrency()}`);
+  return mica ? `<details class="slab-market-estimate" data-detail-tool="mica-estimate">
+    <summary><span>MICA Price</span> <strong>${esc(estimateLabel)}</strong><small>${mica.sales} recent matching sales</small></summary>
+    <p>Median weighted toward newer sales of this printing and grade. Sale amounts below are in ${esc(mica.currency)}.</p>
+    <ul>${mica.supportingSales.map(row => {
+      const url = safeMarketSourceUrl(row.sourceUrl, row.sourceMarket);
+      const market = marketName(row.sourceMarket);
+      const label = `${esc(shortPortfolioDate(row.soldAt, true))} · ${esc(market)} · ${esc(money(row.amount, row.currency))}`;
+      return `<li>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label}</li>`;
+    }).join("")}</ul></details>` : "";
+}
+
 function auctionReferenceMarkup(item, context, printing) {
   if (context.cardState !== "graded" || typeof context.gradeQualifier !== "string" ||
       printing.status !== "exact" || printing.promoType !== "none" ||
@@ -2791,7 +2953,12 @@ function renderCardPreviewTrend(item, { catalogPreview = false, descriptionId = 
   const context = valuationContextForItem(source);
   const evidence = savedSaleEvidenceForContext(source, context) || (graded && (source.gradedValuations || []).find(row =>
     row.contextValidated && matchingSaleEvidence(source, context, row.saleEvidence))?.saleEvidence);
-  const sold = completedSaleHistory(source, context, evidence);
+  let sold = completedSaleHistory(source, context, evidence);
+  if (graded && context.currency === "USD") {
+    const exact = marketContext(source, context);
+    const rows = publicMarketBuckets.get(marketBucket(exact))?.sales;
+    if (rows?.length) sold = combineSaleHistory(sold, matchingMarketSales(exact, rows));
+  }
   const matched = graded && sold.length >= 2 ? sold : historyForItem(source);
   const shared = reference && item.referenceTrend, printing = selectedPrinting(item);
   const sharedContext = shared?.context;
@@ -3090,7 +3257,7 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
   const rows = (dailySales ? model.observations : points)
     .map(
       (point) =>
-        `<tr><td>${esc(dailySales && point.recordedAt?.length === 10 ? shortPortfolioDate(point.recordedAt, true) : dateLabel(point.x))}</td><td>${esc(point.provider || "Recorded source")}</td><td>${money(point.amount, currency)}${point.nativeCurrency !== currency ? ` · original ${money(point.nativeAmount, point.nativeCurrency)}` : ""}</td></tr>`,
+        `<tr><td>${esc(dailySales && point.recordedAt?.length === 10 ? shortPortfolioDate(point.recordedAt, true) : dateLabel(point.x))}</td><td>${esc(point.provider || "Recorded source")}</td><td>${money(point.amount, currency)}${point.settledAmount ? ` · ${esc(point.settledAmount)} ${esc(point.settledCurrency)}` : ""}${point.nativeCurrency !== currency ? ` · original ${money(point.nativeAmount, point.nativeCurrency)}` : ""}</td></tr>`,
     )
     .join("");
   const purchases = model.purchases.length
@@ -3643,18 +3810,7 @@ function renderExactSoldValue(item, context, sales, confirmSaved = false) {
         : sales?.salesStatus,
     },
   );
-  const mica = !needsPrinting && micaSlabPrice(sales?.sales, exactContext, { validatedContext: sales?.validatedContext });
-  const convertedEstimate = mica ? displayCurrencyMoney(mica.amount, mica.currency) : "—";
-  const estimateLabel = mica && (convertedEstimate === "—" ? `${money(mica.amount, mica.currency)} ${mica.currency}` : `${convertedEstimate} ${displayCurrency()}`);
-  const marketEstimate = mica ? `<details class="slab-market-estimate" data-detail-tool="mica-estimate">
-    <summary><span>MICA Price</span> <strong>${esc(estimateLabel)}</strong><small>${mica.sales} recent matching sales</small></summary>
-    <p>Median weighted toward newer sales of this printing and grade. Sale amounts below are in ${esc(mica.currency)}.</p>
-    <ul>${mica.supportingSales.map(row => {
-      const url = safeMarketSourceUrl(row.sourceUrl, row.sourceMarket);
-      const market = row.sourceMarket === "ebay" ? "eBay" : row.sourceMarket;
-      const label = `${esc(shortPortfolioDate(row.soldAt, true))} · ${esc(market)} · ${esc(money(row.amount, row.currency))}`;
-      return `<li>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label}</li>`;
-    }).join("")}</ul></details>` : "";
+  const marketEstimate = needsPrinting ? "" : marketEstimateMarkup(exactContext, sales);
   const restoring = Boolean(item.uid && portfolioPricingRequest?.owner === state.session?.user?.id && portfolioPricingRequest?.version === sessionLoadVersion);
   const checked = Boolean(sales?.salesStatus);
   const unresolved = needsPrinting || confirmSaved ? [ ...["finish", "edition", "promoType"].filter(key => selectedPrinting(item)[key] === "unknown"),
@@ -5342,6 +5498,7 @@ function renderWatchlistRows() {
     </article>`;
     })
     .join("");
+  observeMarketPreviews(visible, true);
   const trulyEmpty = state.watchlist.length === 0;
   renderGradingAvailability();
   $("#collectionEmpty").classList.toggle("hidden", visible.length > 0);
@@ -8056,6 +8213,7 @@ function renderCollection() {
         `${state.groupBy === "none" ? "" : `<h3 class="collection-group-heading"><span>${esc(group.label)}</span><small>${group.items.length.toLocaleString()} saved entr${group.items.length === 1 ? "y" : "ies"}</small></h3>`}${group.items.map(itemMarkup).join("")}`,
     )
     .join(""));
+  observeMarketPreviews(displayedRows);
   if (state.route === "collection") void loadOwnedCollectionPhotos(displayedRows);
   renderGradingAvailability();
   $("#collectionEmpty").classList.toggle("hidden", visible.length > 0);
@@ -9547,7 +9705,7 @@ function renderDetail() {
     currency: context.currency || baseItem.currency || "USD",
   };
   const recordedSalesHistory = context.cardState === "graded" ? completedSaleHistory(baseItem, context, sales || savedSaleEvidenceForContext(baseItem, context)) : [];
-  const detailHistory = context.cardState !== "graded" ? historyForItem(valuationItem)
+  let detailHistory = context.cardState !== "graded" ? historyForItem(valuationItem)
     : recordedSalesHistory.length ? recordedSalesHistory
     : detailContextKey(valuationContextForItem(baseItem)) === detailContextKey(context)
       ? recordedSlabPrices(baseItem, context) : [];
@@ -9813,7 +9971,9 @@ function renderDetail() {
   $("#detailContent").innerHTML =
     `<div class="detail-navigation"><button class="detail-back" id="detailBack" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>${backLabel}</button>${photo || physicalCopy ? '<button type="button" class="detail-back" id="scanNextFromResult"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M3 12h18"/></svg>Scan next</button>' : ""}</div>
     <div class="detail-identity"><div class="detail-image"><img${privateCollectionPhoto(item) ? " data-private-photo" : ""} ${photo ? "" : `src="${esc(privateCollectionPhoto(item) || item.image || item.thumb || "./icons/icon.svg")}"`} data-fallback="${esc(item.thumb || "./icons/icon.svg")}" alt="${esc(item.name)} from ${esc(item.set)}"><span aria-hidden="true">Image unavailable</span></div><div class="detail-identity-content"><p class="eyebrow">${esc(sealed ? "Unopened product" : item.rarity || "Pokémon card")}</p><div class="detail-title-block"><h1 id="detailTitle">${titleMarkup}</h1><button class="detail-copy-title" id="copyCardTitle" type="button" aria-label="Copy full card title"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span class="sr-only" aria-live="polite">Copy title</span></button></div>${sealed ? `<p class="detail-set">${esc(item.set || "Set unknown")}</p>` : ""}${context.cardState === "graded" ? renderExactSoldValue(baseItem, context, sales, confirmSaved) : marketHero}</div></div>
-    <section class="detail-section">${renderInteractiveHistory(valuationItem, displayPrice, detailHistory)}</section>
+    <section class="detail-section detail-chart">${renderInteractiveHistory(valuationItem, displayPrice, detailHistory)}
+      <div class="direct-sale-slot" hidden></div>
+    </section>
     ${showPopulation ? '<section class="detail-section slab-population" aria-label="Graded population">Checking population…</section>' : ""}
     ${auctionReferenceMarkup(baseItem, context, printing)}
     ${performanceSummary}
@@ -10303,7 +10463,25 @@ function renderDetail() {
     () => void loadOffers(item, true),
   );
   bindPsaGradeEvidence(valuationItem);
-  mountPriceChart(valuationItem, detailHistory);
+  let mountedWithMarket = false;
+  if (!sealed && !confirmSaved) showMarketSales(detailRoot.querySelector(".direct-sale-slot"),
+    baseItem, context, sales || savedSaleEvidenceForContext(baseItem, context), recordedSalesHistory,
+    detailHistory, history => {
+      detailHistory = history;
+      const root = detailRoot.querySelector("#cardPriceHistory");
+      const current = document.activeElement;
+      const rangeFocus = current?.closest("#cardHistoryRange") && current.getAttribute("aria-label");
+      const tableOpen = root.querySelector(".history-values")?.open;
+      root.outerHTML = renderInteractiveHistory(valuationItem, displayPrice, history);
+      if (tableOpen) {
+        const table = detailRoot.querySelector(".history-values");
+        if (table) table.open = true;
+      }
+      if (rangeFocus) detailRoot.querySelector(`#cardHistoryRange [aria-label="${CSS.escape(rangeFocus)}"]`)?.focus({ preventScroll: true });
+      mountedWithMarket = true;
+      void mountPriceChart(valuationItem, history);
+    }, openTools.has("direct-sales"));
+  if (!mountedWithMarket) void mountPriceChart(valuationItem, detailHistory);
   $('[data-detail-tool="prices"]')?.addEventListener("toggle", () => {
     void mountPriceChart(valuationItem, detailHistory);
   });

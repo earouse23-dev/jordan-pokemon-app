@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=121";
+const appUrl = "/app.js?v=122";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -34,7 +34,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=121", (route) =>
+  await page.route("**/app.js?v=122", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -181,7 +181,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=121");
+        const { chartInstance } = await import("/app.js?v=122");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -804,4 +804,60 @@ test("dense daily history stays within each pair of actual prices", async ({page
   });
   expect(curve.values).toEqual(amounts);
   expect(curve.bounded).toBe(true);
+});
+
+test("public receipts fill a graded chart without a provider round trip and stay on the selected grade", async ({ page }) => {
+  const calls = [];
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const today = Date.now();
+  const rows = ["a","b","c","d"].map((letter, i) => ({
+    id: letter.repeat(87) + ":2", mint: letter.repeat(44),
+    soldAt: new Date(today - (1 + 2 * i) * 86400000).toISOString().replace(/\.\d+Z$/, "Z"),
+    name: "Milotic", set: "Black & White Dragons Exalted", year: 2012,
+    language: "en", finish: "holofoil", edition: "unlimited", number: "28", special: "",
+    grade: "6", qualifier: i === 3 ? "OC" : "", grader: "PSA", saleType: "purchase",
+    venue: i === 0 ? "magiceden" : "collectorcrypt", currency: i === 0 ? "SOL" : "USDC",
+    ...(i === 0 ? { lamports:350000000, usdRate:60 } : { micros:(20-i)*1000000, usdRate:1 }),
+  }));
+  await page.route("**/api/market-sales?keys=*", route => {
+    const req = route.request();
+    calls.push([new URL(req.url()).search, req.headers().authorization]);
+    return route.fulfill({ json: { sales: rows } });
+  });
+  const other = [];
+  await page.route("**/api/sales?*", route => {
+    other.push(route.request().url());
+    return route.fulfill({json:{ sales:[] }});
+  });
+  await openDetail(page, { id:"bw6-28", name:"Milotic", number:"28/124", set:"Dragons Exalted",
+    cardState:"graded", grade:"6", gradingCompany:"PSA", gradeQualifier:"", release:"2012-08-15",
+    referencePrice:null, condition:null, pricingStatus:"unavailable" });
+  const receipts = page.locator(".direct-sales");
+  await expect(receipts).toContainText("3 sales");
+  await expect(page.locator(".exact-sold-value > strong")).toHaveText("≈ $21.00");
+  await expect(page.locator(".exact-sold-value > .sold-summary")).toContainText("0.35 SOL");
+  await expect(page.locator(".exact-sold-value > span").first()).toContainText("Magic Eden");
+  await expect(page.locator(".slab-market-estimate > summary")).toContainText("$19.00");
+  await receipts.locator("summary").click();
+  await expect(receipts.locator("li")).toHaveCount(3);
+  await expect(receipts.locator("li").first()).toContainText("≈ $21.00 USD");
+  await expect(receipts.locator("li a").first()).toHaveAttribute("href","https://explorer.solana.com/tx/"+"a".repeat(87));
+  await expect.poll(() => page.evaluate(() => globalThis.fixtureApp.chartInstance?.data.datasets[0]?.data.length)).toBe(3);
+  await page.getByRole("button", {name:"1 month",exact:true}).click();
+  await expect(page.getByRole("button", {name:"1 month",exact:true})).toHaveAttribute("aria-pressed","true");
+  await assertFits(page);
+  await page.evaluate(() => globalThis.fixtureApp.renderDetail());
+  await expect(receipts).toHaveAttribute("open","");
+  expect(calls).toEqual([["?keys=en.28.psa.6", undefined]]);
+  expect(other).toHaveLength(0);
+  await page.evaluate(() => {
+    const {state,renderDetail} = globalThis.fixtureApp;
+    state.detailValuationContext = { ...state.detailValuationContext, grade: "7" };
+    renderDetail();
+  });
+  await expect.poll(() => calls.length).toBe(2);
+  await expect(receipts).toHaveCount(0);
+  await expect(page.locator(".slab-market-estimate")).toHaveCount(0);
+  expect(errors).toEqual([]);
 });

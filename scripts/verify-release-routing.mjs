@@ -48,7 +48,7 @@ async function walk(d) {
   }
 }
 await walk(functionRoot);
-assert.equal(names.length, 9);
+assert.equal(names.length, 10);
 assert(names.length <= 12);
 assert.deepEqual(
   names.sort(),
@@ -62,6 +62,7 @@ assert.deepEqual(
       "catalog",
       "fx",
       "health",
+      "market-sales",
       "set",
     ].map((n) => "api/" + n + ".func"),
   ].sort(),

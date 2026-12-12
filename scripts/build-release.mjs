@@ -68,6 +68,7 @@ const changes = [
   "index.html",
   "themes.css",
   "lib/price-history.js",
+  "lib/market-sales.js",
   "lib/auction-references.json",
   "lib/cardmarket-guide.js",
   ...Array.from({ length: 64 }, (_, i) => `assets/cardmarket/${i.toString(16).padStart(2, "0")}.json`),
@@ -81,11 +82,13 @@ const changes = [
   "lib/providers/pkmnprices.js",
   "lib/providers/tcgdex.js",
   "lib/pkmnprices-requests.js",
+  "lib/response-cache.js",
   "lib/native-cors.js",
   "lib/pkmnprices-readiness.js",
   "scripts/verify-pkmnprices.mjs",
   "scripts/build-release.mjs",
   "api/cards.js",
+  "api/market-sales.js",
   "api/health.js",
   "api/capabilities.js",
   "api/vision.js",
@@ -153,7 +156,7 @@ await write(path.join(shared, ".vc-config.json"), {
 const publicConfig = await json(path.join(source, "docs/evidence/sol-release-activation-04/public-config.json"));
 const releaseCommit = process.env.MICA_RELEASE_COMMIT;
 if (releaseCommit) assert.match(releaseCommit, /^[a-f0-9]{40}$/);
-for (const name of [
+const publicFunctions = [
   "account",
   "capabilities",
   "card-image",
@@ -161,9 +164,10 @@ for (const name of [
   "catalog",
   "fx",
   "health",
+  "market-sales",
   "set",
-])
-  {
+];
+for (const name of publicFunctions) {
     await fs.mkdir(path.join(functions, `api/${name}.func`), { recursive: true });
     await bundle(
       path.join(source, `api/${name}.js`),
@@ -207,7 +211,7 @@ await fs.copyFile(
 const deployedFunctions = (await files(functions)).filter((f) =>
   f.endsWith("/.vc-config.json"),
 );
-assert.equal(deployedFunctions.length, 9);
+assert.equal(deployedFunctions.length, publicFunctions.length + 1);
 assert(deployedFunctions.length <= 12);
 const deployment = await Promise.all(
   [
@@ -276,7 +280,7 @@ const manifest = {
   publicConfigSha256: baseline.publicConfigSha256,
   configuration: { ...baseline.configuration, authReturnOrigin: webConfig.authReturnOrigin },
   configuredPublicAssetSha256: await hash(path.join(output, "static/app-config.js")),
-  functionCount: 9,
+  functionCount: deployedFunctions.length,
   observedFunctionLimit: 12,
   heldRoutes,
   proRoutes,
@@ -303,7 +307,7 @@ for (const [name, root, entries] of [
 console.log(
   JSON.stringify({
     stage,
-    functions: 9,
+    functions: deployedFunctions.length,
     deployEntries: deployment.length,
     sourceEntries: sources.length,
     deploymentZipSha256: await hash(

@@ -8,7 +8,29 @@ python3 scripts/collect-market-data.py --export-guide assets/cardmarket
 
 Keep the database on persistent storage. The default is the git-ignored `benchmarks/private/market-archive.sqlite3`. Use `--db /path/to/market-archive.sqlite3` to choose another location. Keep the same file across runs to build history. The import uses two bulk requests on a fresh day. Repeated runs reuse each feed once its publication date matches the UTC day. If an early run sees yesterday’s data, a later run can check again 15 minutes after the previous publication’s usual time. If the feed is still late, the next retry waits at least six hours. Failed imports roll back their source transaction. A revised same-day guide replaces that day's rows. An older publication cannot roll the guide back.
 
-The existing Mac launch agent `~/Library/LaunchAgents/app.mica.public-market-archive.plist` runs the public import at 08:15 local time in the signed-in session. It updates the private archive only. Check `benchmarks/private/market-archive-run.log` and `benchmarks/private/market-archive-errors.log` for results. No login or provider token is kept in this job. The app reads a cached daily feed and falls back to the reviewed guide shards included with each release. Updating the archive does not publish a release or update customer records.
+## Daily public sales
+
+The existing Mac job `app.mica.public-market-archive` runs at 08:15 local time in the signed-in session. Its only script argument is `--public-sales`. It reads the Cardmarket guide, then independently collects recent completed purchases. It cannot take an inventory, enable provider coverage, or request any paid sales, population or vision data. The normal in-app 24-hour provider refresh stays separate. The guide archive stays local. Verified purchases are published directly to Mica’s existing Supabase project.
+
+The machine must be available with network access, a working Supabase CLI login and the linked project. Check `benchmarks/private/market-archive-run.log` and `benchmarks/private/market-archive-errors.log` for the counters and `launchctl print gui/$(id -u)/app.mica.public-market-archive` for the last exit code. No provider token, database password or customer identifier belongs in the job. Keep both SQLite archives private and backed up.
+
+- Discovery reads finalized [Solana receipts](https://solana.com/docs/rpc/http/getsignaturesforaddress) for the [Collector Crypt](https://docs.collectorcrypt.com/marketplace/program) treasury. A mention alone proves nothing. The importer checks program identifiers, instructions, settled transfers, fees and the transferred collectible. It ignores unsuccessful transactions, listings, insurance amounts and unsupported trades.
+- Coverage includes Collector Crypt USDC purchases and accepted offers, supported Magic Eden Core purchases and [Tensor Core purchases and accepted bids](https://github.com/tensor-foundation/marketplace/blob/main/program/src/event.rs) for this collection. These are sales of tokens representing vaulted physical cards. This covers a subset of each venue. It does not cover every Pokémon card or unrelated collections.
+- [Issuer traits](https://docs.collectorcrypt.com/metadata) retain just printing and grading facts. No owner, certificate number or photo is published. The receipt ID combines transaction signature and instruction position. The mint prevents counting repeat trades of one asset as independent observations in MICA Price. The original amount stays visible. Indicative USD conversions use a matching UTC date in the [public exchange-rate archive](https://github.com/fawazahmed0/exchange-api). A missing or invalid rate excludes the event from dollar medians.
+- The public endpoint `GET /api/market-sales?keys=en.28.psa.6` only reads namespaced, hashed archive buckets. Up to 16 distinct keys share a single read. Set, name, year if supplied, number, language, finish, edition, grader, grade and label are checked again in the app. Unconfirmed variants stay out. Ungraded receipts have no verified wear condition and are kept separate from condition-specific valuations. A receipt cannot overwrite an eBay sale, modify a user's collection or change portfolio accounting.
+- Daily work is bounded and newest first. Older pages are queued incrementally, so heavy activity can leave a backlog. A failed network request preserves the cursor or queues a retry. Publication uses the existing restricted response table and only the `public-sales:v1:` namespace. Acknowledged hashes skip unchanged records. When a parser correction moves or invalidates a receipt, the old assignment is removed. The public route can serve the last record even when an import fails.
+
+For local verification and recovery, run the following from the linked repository.
+
+```sh
+python3 -B tests/public-sales.test.py
+node --test tests/market-sales.test.js
+python3 -B scripts/public_sales.py --limit 0            # assess existing archive
+python3 -B scripts/public_sales.py --limit 0 --publish  # retry outstanding publications
+python3 -B scripts/collect-market-data.py --public-sales # same job as launchd
+```
+
+Only the last two commands publish. The first publication for a new machine needs an authenticated Supabase CLI session. If publication fails, keep the SQLite database. Fix access and rerun the publication command. Each batch can safely be repeated.
 
 ## Owned and watched cards
 

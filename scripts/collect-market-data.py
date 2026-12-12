@@ -785,6 +785,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=ROOT / "benchmarks/private/market-archive.sqlite3")
     inventory_source = parser.add_mutually_exclusive_group()
+    inventory_source.add_argument("--public-sales", action="store_true",
+                                  help="Run the daily public-only guide and finalized marketplace sales import")
     inventory_source.add_argument("--my-inventory", action="store_true", help="Read only signed-in account's public card identities")
     inventory_source.add_argument("--inventory", type=Path, help="Mica account backup or JSON public card identity array")
     parser.add_argument("--export-guide", type=Path, help="Export 64 sharded current raw EUR product-reference files")
@@ -797,6 +799,8 @@ def main():
     parser.add_argument("--resolve-products", action="store_true",
                         help="Look up missing Cardmarket IDs and, for historical imports, TCGplayer product IDs")
     args = parser.parse_args()
+    if args.public_sales and sys.argv[1:] != ["--public-sales"]:
+        parser.error("--public-sales runs alone, without inventory or provider lookups")
     if not 1 <= args.archive_passes <= 50:
         parser.error("--archive-passes must be from 1 to 50")
     if not 0 <= args.coverage_batches <= 100 or (args.coverage_batches and not (args.inventory or args.my_inventory)):
@@ -855,8 +859,12 @@ def main():
         counts["daily_product_snapshots"] = db.execute("SELECT count(*) FROM guide").fetchone()[0]
         counts["completed_sales"] = db.execute("SELECT count(*) FROM sales").fetchone()[0]
         counts["population_snapshots"] = db.execute("SELECT count(*) FROM evidence WHERE source='population'").fetchone()[0]
-        print(json.dumps(counts, sort_keys=True))
-        return int(any("error_" in key or "http_" in key or key.endswith("_rate_limited") for key in counts))
+        print(json.dumps(counts, sort_keys=True), flush=True)
+        status = int(any("error_" in key or "http_" in key or key.endswith("_rate_limited") for key in counts))
+    if args.public_sales:
+        import public_sales
+        status |= public_sales.run(public_sales.PUBLIC_DB, publish_sales=True)
+    return status
 
 
 if __name__ == "__main__":
