@@ -79,6 +79,25 @@ test("guide downloads are bounded and back off after failure while retaining the
   assert.equal((await publicGuideShard(1)).body.products[65].trend,5);
 });
 
+test("an early check expires with the publication and a delayed feed gets a bounded retry", async t => {
+  const {publicGuideShard} = await import("../lib/cardmarket-guide.js?publication-day");
+  let now = instant, count = 0;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "fetch", async () => {
+    count++;
+    return feed(count < 3 ? instant - day + 7_200_000 : now, count < 3 ? 12 : 15);
+  });
+  assert.equal((await publicGuideShard(1)).maxAge, 7200);
+  now += 7_200_000;
+  const delayed = await publicGuideShard(1);
+  assert.equal(delayed.maxAge, 3600);
+  assert.equal(delayed.body.products[65].trend, 12);
+  assert.equal((await publicGuideShard(1)).body.products[65].trend, 12);
+  now += 3_600_000;
+  assert.equal((await publicGuideShard(1)).body.products[65].trend, 15);
+  assert.equal(count, 3);
+});
+
 test("an oversized streamed guide without Content-Length is cancelled", async t => {
   const {publicGuideShard} = await import("../lib/cardmarket-guide.js?stream-limit");
   let cancelled = false;

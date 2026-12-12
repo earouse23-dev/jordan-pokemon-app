@@ -7999,3 +7999,20 @@ body[data-ui-theme="mica"] #appShell #detailContent :is(.slab-market-estimate,[d
 @media (min-width:381px) and (max-width:540px) {
   body[data-ui-theme="mica"] #appShell #detailContent .history-chart-head:has(.history-period-change span) .history-range-buttons { width: 100%; }
 }
+
+/* The lighter stroke covers an interval with no recorded sale. */
+body[data-ui-theme="mica"] #appShell #cardPriceHistory .history-coverage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+.history-interval-key { display: inline-flex; align-items: center; gap: 6px; }
+.history-interval-key::before {
+  content: "";
+  inline-size: 20px;
+  block-size: 2px;
+  border-radius: 1px;
+  background: var(--history-stroke);
+  opacity: .55;
+}

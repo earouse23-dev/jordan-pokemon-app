@@ -766,6 +766,15 @@ test('slab archive checkpoints each cursor and preserves conflicting transaction
   assert.deepEqual(cursors, [null, 'older', 'older']);
   assert.equal(next.sales.length, 2, 'conflicting prices survive ingestion so the valuation layer can exclude both');
   assert.equal(next.hasMore, false);
+  const archive = [...saved.values()].find(entry => entry.body.initialized);
+  archive.body.backfillCursor = 'older';
+  archive.body.hasMore = true;
+  archive.expires = 0;
+  const page = [...saved.entries()].find(([key]) => key.includes('cursor=older'))[1];
+  page.body.pagination = {has_more: true, next_cursor: 'older'};
+  await assert.rejects(fetchPkmnPricesSalesHistory('checkpoint-fixture', lookup), /sales_cursor_repeated/);
+  assert.equal(archive.body.sales.length, 2);
+  assert.equal(archive.body.backfillCursor, 'older');
 });
 
 test("normalization upgrades reuse expired raw sale pages and poll only new ingestions", async (t) => {
@@ -919,4 +928,137 @@ test('daily corrections replace all prior prices, remove regrades, resume short 
   pkmnPricesRequests.cache.clear();
   await fetchPkmnPricesSalesHistory('corrections-fixture',{...lookup,clientId:'another-user'});
   assert.equal(queries.length,4,'same-day reopen and another account reuse corrected archive');
+});
+
+test("retained title review recovers only eligible transactions without a listings fetch or a cursor reset", async t => {
+  const { fetchPkmnPricesSalesHistory, normalizePkmnPricesSale } = await import("../lib/providers/pkmnprices.js");
+  const card = { id: 12933, name: "Blastoise", number: "002", total_set_number: "102", set: { name: "Base Set" }, language: "en" };
+  const lookup = { name: card.name, number: "2/102", set: "Base Set", language: "en",
+    pkmnpricesId: "12933", grader: "PSA", grade: "9", gradeQualifier: "", variant: "Holofoil",
+    finish: "holofoil", edition: "unlimited", promoType: "none", currency: "USD" };
+  const raw = (id, extra) => ({ id, title: "1999 Pokemon Game #2 Blastoise-Holo PSA 9",
+    price: 1000, grader: "PSA", grade: "9", variant: "Holofoil", currency: "USD",
+    listing_url: "https://www.ebay.com/itm/12345678901" + id, attribution: "exact",
+    sold_at: "2026-09-07", ingested_at: "2026-09-08T00:00:00Z", ...extra });
+  const original = {
+    cardId: "12933", initialized: true, retrievedAt: "2026-12-09T02:30:00Z",
+    syncedThrough: "2026-12-06T02:30:00Z", correctionsThrough: "2026-12-09T02:29:00Z",
+    correctedSaleIds: ["3", "4"], sales: [normalizePkmnPricesSale(raw(1))],
+    upstreamExclusions: [2,3,4,5,6,7].map(id => ({ id: "pkmnprices:" + id,
+      reason: id === 7 ? "context_mismatch" : "canonical_identity_mismatch" })),
+    exclusions: { canonicalIdentityMismatch: 5, contextMismatch: 1 },
+    reviewCandidates: [raw(1), raw(2), raw(3), raw(4, { updated_at: "2026-11-16T00:00:00Z" }),
+      raw(5, { title: "PSA 9 Blastoise 2/102 Base Set 1st Edition" }), raw(6, { grade: "10" }), raw(7), raw(8)],
+  };
+  const cache = { body: original, expires: Date.now() + 60000 };
+  t.mock.method(pkmnPricesRequests, "readCache", async key =>
+    key.includes("ebay-archive") ? cache : { body: card, expires: cache.expires });
+  t.mock.method(globalThis, "fetch", async () => assert.fail("No new provider request is needed"));
+  t.mock.method(pkmnPricesRequests, "saveCache", async () => assert.fail("Freshness cannot be extended by a replay"));
+  const quote = await fetchPkmnPricesSalesHistory("review-fixture", lookup, null, { quoteFirst: true });
+  assert.equal(quote.hasMore, true);
+  assert.equal(quote.sales.length, 1);
+  for (let i = 0; i < 2; i++) {
+    const result = await fetchPkmnPricesSalesHistory("review-fixture", lookup);
+    assert.deepEqual(result.sales.map(row => row.providerSaleId), ["1","2","4"]);
+    assert.equal(result.acceptedCount, 3);
+    assert.equal(result.receivedCount, 7);
+    assert.equal(result.excludedCount, 4);
+    assert.equal(result.exclusions.canonicalIdentityMismatch, 3);
+    assert.equal(result.reviewCandidates, undefined);
+    for (const key of ["retrievedAt","syncedThrough","correctionsThrough","correctedSaleIds"])
+      assert.deepEqual(result[key], original[key]);
+  }
+  assert.equal(original.sales.length, 1);
+  original.reviewCandidates = [raw(2, {updated_at: "2026-12-10T00:00:00Z"}),
+    raw(3, {updated_at: "2026-12-09T02:30:01Z"}), raw(4)];
+  const stale = await fetchPkmnPricesSalesHistory("review-fixture", lookup);
+  assert.deepEqual(stale.sales.map(row => row.providerSaleId), ["1"]);
+});
+
+test("one mixed card archive serves raw, half grades and label-specific sales only after completion", async t => {
+  const { fetchPkmnPricesCoverage, fetchPkmnPricesSalesHistory, fetchPkmnPricesSales } =
+    await import("../lib/providers/pkmnprices.js");
+  const cache = new Map(), reads = [], apiKey = "mixed-card-archive";
+  const identity = { name: "Blastoise", number: "2/102", set: "Base Set", language: "en",
+    pkmnpricesId: "12933", variant: "Holofoil", finish: "holofoil", edition: "unlimited",
+    promoType: "none", currency: "USD", grader: "PSA", grade: "9", gradeQualifier: "" };
+  const raw = (id, grader, grade, price, overrides = {}) => ({
+    id, grader, grade, price, currency: "USD", variant: "Holofoil", attribution: "exact",
+    title: "1999 Pokémon Base Set Blastoise #2/102 Holo " + [grader, grade].filter(Boolean).join(" "),
+    listing_url: "https://www.ebay.com/itm/" + (100000000000 + id), sold_at: "2026-01-09",
+    ingested_at: "2026-01-10T00:00:00Z", ...overrides,
+  });
+  t.mock.method(pkmnPricesRequests, "claim", async () => {});
+  t.mock.method(pkmnPricesRequests, "claimCache", async () => true);
+  t.mock.method(pkmnPricesRequests, "readCache", async k => cache.get(k));
+  t.mock.method(pkmnPricesRequests, "saveCache", async (k, body, _, opts) => {
+    cache.set(k, {body: structuredClone(body), fetchedAt: Date.now(), expires: opts.pending ? 0 : Date.now() + 86400000});
+  });
+  let round = 1;
+  t.mock.method(globalThis, "fetch", async input => {
+    const url = new URL(input), query = url.searchParams;
+    if (!url.pathname.endsWith("ebay")) return Response.json({ id: 12933, name: "Blastoise",
+      number: "2", total_set_number: "102", language: "en", set: { name: "Base Set" } });
+    reads.push(query.toString());
+    if (query.has("graded")) {
+      assert.equal(query.get("grader"), "SGC");
+      return Response.json({data: [raw(23, "SGC", "8", 74)], pagination: {has_more: false}});
+    }
+    for (const k of ["grade", "grader", "variant", "grade_qualifier"]) assert.equal(query.has(k), false);
+    if (query.has("updated_since")) return Response.json({data: round === 1 ? [] :
+      [raw(1, "PSA", "8", 70), raw(3,"BGS","9.5", 82, {attribution: "shared"})], pagination: {has_more: false}});
+    if (query.has("since")) return Response.json({data: [raw(14, "PSA", "9", 90)], pagination: {has_more: false}});
+    if (query.has("cursor")) {
+      assert.equal(query.get("cursor"), "later");
+      return Response.json({data: [
+        raw(4, "CGC","10",400), raw(5, "CGC","10",800, {grade_qualifier: "Pristine",
+          title:"1999 Blastoise Base Set 2/102 Holo CGC Pristine 10"}),
+        raw(6,"PSA","9",900, {title:"1st Edition Base Set Blastoise 2/102 PSA 9"}),
+        raw(7,"PSA","9",90,{attribution:"shared"}),
+        raw(8,"PSA","9",100,{listing_url:"https://www.ebay.com/itm/100000000001"}),
+        raw(9,"PSA","9",130,{sold_at:"2025-11-08"}),
+        raw(10,"PSA","9",400,{title:"Blastoise Base Set 2/102 PSA 9 CGC 10"}),
+        raw(11,"PSA","9",250,{sale_type:"listed"}),
+        raw(12,"PSA","9",121,{listing_url:"https://www.ebay.com/itm/100000000013"}),
+        raw(13,"PSA","10",1000), raw(15,"PSA","9",107,{currency:"EUR"}),
+      ], pagination:{has_more:false}});
+    }
+    return Response.json({data:[raw(1,"PSA","9",100),raw(2,null,null,23),raw(3,"BGS","9.5",82)],
+      pagination:{has_more:true,next_cursor:"later"}});
+  });
+  const initial = await fetchPkmnPricesCoverage(apiKey, identity);
+  assert.equal(initial.hasMore, true);
+  assert.equal(initial.pagesRead, 2);
+  assert.equal(initial.sales, undefined);
+  assert.deepEqual((await fetchPkmnPricesSales(apiKey, {...identity, grader:"SGC", grade:"8"})).sales.map(s => s.amount), [74]);
+  const full = await fetchPkmnPricesCoverage(apiKey, {...identity, grader:"CGC",grade:"10"});
+  assert.equal(full.hasMore, false);
+  assert.equal(full.pagesRead, 3);
+  const group = full.groups.find(g => g.grader === "PSA" && g.currency === "USD");
+  assert.deepEqual([group.sales,group.days,group.longestIntervalDays], [2,2,62]);
+  assert.equal(full.groups.length, 6);
+  assert.equal(JSON.stringify(full).includes("listing_url"), false);
+  for (const [grader, grade, gradeQualifier, amounts] of [["PSA","9","",[100,130,107]],["CGC","10","",[400]],
+    ["CGC","10","Pristine",[800]],["BGS","9.5","",[82]],["PSA","10","",[]],["","","",[23]]]) {
+    const out = await fetchPkmnPricesSalesHistory(apiKey, {...identity, grader, grade, gradeQualifier});
+    assert.equal(out.hasMore,false);
+    assert.deepEqual(out.sales.map(s => s.amount), amounts);
+  }
+  const otherEdition = await fetchPkmnPricesSalesHistory(apiKey, {...identity, edition:"first_edition"});
+  assert.deepEqual(otherEdition.sales.map(s => s.amount), [900]);
+  assert.equal(reads.length, 4);
+  // A new day should poll ingestions and revisions only, including regrades.
+  round = 2;
+  const shared = [...cache.values()].find(v => v.body.allGrades);
+  Object.assign(shared.body, {checkedDay:"2026-01-01", correctionsCheckedDay:"2026-01-01",
+    correctionsThrough:"2026-01-01T00:00:00Z"});
+  shared.expires = 0;
+  await fetchPkmnPricesCoverage(apiKey, identity);
+  const updated = await fetchPkmnPricesSalesHistory(apiKey, identity);
+  assert.equal(updated.sales.some(x => x.providerSaleId === "1"), false);
+  assert.equal(updated.sales.some(x => x.providerSaleId === "14"), true);
+  assert.deepEqual((await fetchPkmnPricesSalesHistory(apiKey, {...identity, grade:"8"})).sales.map(s => s.amount), [70]);
+  assert.equal((await fetchPkmnPricesSalesHistory(apiKey, {...identity, grader:"BGS",grade:"9.5"})).sales.length, 0);
+  assert.equal(reads.length, 6);
 });

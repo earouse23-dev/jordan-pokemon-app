@@ -2384,7 +2384,9 @@ function bindCardmarketGuide(details, reference) {
     if (!entry.refresh && Date.now() >= entry.nextCheck) {
       entry.refresh = readCardmarketShard(fetch, `/api/cards?guideShard=${shard}`).then(live => {
         if (live && (!entry.live || Date.parse(live.asOf) >= Date.parse(entry.live.asOf))) entry.live = live;
-        entry.nextCheck = Date.now() + (live ? guideDay : 300_000);
+        entry.nextCheck = live
+          ? Math.max(Date.now() + 3_600_000, Date.parse(entry.live.asOf) + guideDay)
+          : Date.now() + 300_000;
       }).finally(() => { entry.refresh = null; });
     }
     await entry.refresh;
@@ -2642,10 +2644,21 @@ function renderMarketplaceOffers(item) {
   return `<section class="detail-section advanced-workspace"><div class="detail-section-head"><h2>Cards currently for sale</h2><span>Lowest asking prices first</span></div>${item.offersStatus === "loading" ? '<div class="unavailable-panel">Loading prices for this card version…</div>' : item.offersStatus === "unconfigured" ? '<div class="pro-data-empty"><strong>Ready for cards currently for sale</strong><p>Connect PkmnPrices Pro to show matching TCGplayer and Cardmarket listings.</p></div>' : item.offersStatus === "error" ? '<div class="unavailable-panel">Seller prices are temporarily unavailable.<br><button class="inline-retry" id="retryOffersButton" type="button">Try again</button></div>' : `<div class="offer-grid">${groups}</div>`}<p class="offer-disclaimer">${context}</p></section>`;
 }
 
+// A saved observation was validated for the label at the time of recording.
+// Recheck it when the collector edits a slab or compares another grade.
+function recordedSlabPrices(item, context = valuationContextForItem(item)) {
+  const label = gradeLabelKey(context.gradeQualifier);
+  if (context.cardState !== "graded" || !context.gradingCompany || !context.grade || label == null) return [];
+  return (item.gradedValuations || []).filter(point =>
+    point.contextValidated === true && point.verifiedExactSold === true &&
+    point.currency === context.currency &&
+    String(point.gradingCompany || "").toUpperCase() === context.gradingCompany.toUpperCase() &&
+    Number(point.grade) === Number(context.grade) && gradeLabelKey(point.gradeQualifier) === label);
+}
+
 function historySeriesForItem(item) {
   if (item.cardState === "graded" || item.gradingCompany) {
-    const points = (item.gradedValuations || [])
-      .filter(point => point.contextValidated === true && point.verifiedExactSold === true && point.currency === (item.currency || "USD"))
+    const points = recordedSlabPrices(item)
       .sort((a, b) => String(a.recordedAt).localeCompare(String(b.recordedAt)));
     return points.length ? [{ key: "exact-sold", provider: "pkmnprices completed sales", currency: item.currency || "USD", points, isReference: false }] : [];
   }
@@ -2777,11 +2790,7 @@ function renderCardPreviewTrend(item, { catalogPreview = false, descriptionId = 
   const evidence = savedSaleEvidenceForContext(source, context) || (graded && (source.gradedValuations || []).find(row =>
     row.contextValidated && matchingSaleEvidence(source, context, row.saleEvidence))?.saleEvidence);
   const sold = completedSaleHistory(source, context, evidence);
-  const matched = graded && sold.length >= 2 ? sold : historyForItem(source).filter(point => !graded ||
-    (String(point.gradingCompany || "").toUpperCase() === String(source.gradingCompany || "").toUpperCase() &&
-     String(point.grade ?? "") === String(source.grade ?? "") &&
-     typeof source.gradeQualifier === "string" &&
-     gradeLabelKey(point.gradeQualifier ?? "") === gradeLabelKey(source.gradeQualifier)));
+  const matched = graded && sold.length >= 2 ? sold : historyForItem(source);
   const shared = reference && item.referenceTrend, printing = selectedPrinting(item);
   const sharedContext = shared?.context;
   const sharedMatches = sharedContext && sharedContext.language === item.language && sharedContext.variantId === printing.id && sharedContext.finish === printing.finish && sharedContext.edition === printing.edition && sharedContext.promoType === printing.promoType && sharedContext.currency === (source.currency || "USD") && sharedContext.condition === "Near Mint";
@@ -2793,12 +2802,15 @@ function renderCardPreviewTrend(item, { catalogPreview = false, descriptionId = 
   if (!trend) return `<span class="card-preview-trend empty"${description} role="img" aria-label="Insufficient matching price history"><span aria-hidden="true">—</span></span>`;
   const direction = { up: "Up", down: "Down", flat: "Unchanged" }[trend.direction];
   const change = trend.percent === null ? `${trend.change > 0 ? "+" : trend.change < 0 ? "−" : ""}${displayCurrencyMoney(Math.abs(trend.change), source.currency)}` : `${trend.percent > 0 ? "+" : ""}${trend.percent.toFixed(1)}%`;
-  const label = `${reference ? "Near Mint reference. " : ""}${direction}${trend.percent === null ? "" : ` ${Math.abs(trend.percent).toFixed(1)} percent`}, ${trend.weekly ? "weekly median sale prices" : "recorded prices"} ${trend.firstDate} to ${trend.lastDate}`;
-  const strokes = (Array.isArray(trend.segments) ? trend.segments : [trend.line]).map(line => {
+  const label = `${reference ? "Near Mint reference. " : ""}${direction}${trend.percent === null ? "" : ` ${Math.abs(trend.percent).toFixed(1)} percent`}, ${trend.rolling ? "14-day median sale prices" : trend.weekly ? "weekly median sale prices" : "recorded prices"} ${trend.firstDate} to ${trend.lastDate}`;
+  const runs = Array.isArray(trend.segments) ? trend.segments : [trend.line];
+  const strokes = runs.map((line, i) => {
     const path = priceTrendPath(line);
     if (!path) return "";
-    if (!path.stroke) return `<circle cx="${path.x}" cy="${path.y}" r="1.6" fill="currentColor"/>`;
-    return `<path class="trend-area" d="${path.area}"/><path class="trend-line" d="${path.stroke}"/>`;
+    const bridge = i ? priceTrendPath(runs[i - 1].split(" ").at(-1) + " " + line.split(" ")[0]) : null;
+    const join = bridge?.stroke ? `<path class="trend-line trend-interval" opacity=".52" d="${bridge.stroke}"/>` : "";
+    if (!path.stroke) return join + `<circle cx="${path.x}" cy="${path.y}" r="1.6" fill="currentColor"/>`;
+    return join + `<path class="trend-area" d="${path.area}"/><path class="trend-line" d="${path.stroke}"/>`;
   }).join("");
   return `<span class="card-preview-trend ${trend.direction}"${description} role="img" aria-label="${esc(label)}" title="${esc(label)}"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${strokes}</svg><small aria-hidden="true"><span>${change}</span><span class="trend-period">${period}</span></small></span>`;
 }
@@ -3064,14 +3076,19 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
     });
   const dailySales = points.some(point => point.granularity === "daily_median");
   const saleCount = dailySales ? points.reduce((sum, point) => sum + (point.saleCount || 1), 0) : 0;
-  const salesCoverage = saleCount ? `${model.weeklyPoints ? "Weekly median · " : ""}${saleCount} recorded ${saleCount === 1 ? "sale" : "sales"}` : "";
-  const comparisonDates = model.weeklyPoints
-    ? `Weeks of ${shortPortfolioDate(model.weeklyPoints[0].weekOf, true)} → ${shortPortfolioDate(model.weeklyPoints.at(-1).weekOf, true)}`
-    : dailySales && points.length > 1 ? `${shortPortfolioDate(points[0].recordedAt, true)} → ${shortPortfolioDate(points.at(-1).recordedAt, true)}` : "";
+  const trendLabel = model.rollingPoints ? "14-day median" : model.weeklyPoints ? "Weekly median" : "";
+  const historyIncomplete = dailySales ? item.hasMore === true : ["partial", "unavailable", "error"].includes(item.historyStatus);
+  const salesCoverage = saleCount ? `${trendLabel ? trendLabel + " · " : ""}${saleCount} recorded ${saleCount === 1 ? "sale" : "sales"}` : "";
+  const comparisonDates = dailySales && points.length > 1
+    ? `${shortPortfolioDate(points[0].recordedAt, true)} → ${shortPortfolioDate(points.at(-1).recordedAt, true)}` : "";
+  const intervalKey = model.intervals.length
+    ? `<span class="history-interval-key">${model.intervals.length === 1
+      ? `${model.intervals[0].days} days between recorded sales`
+      : `${model.intervals.length} intervals over 30 days`}</span>` : "";
   const rows = (dailySales ? model.observations : points)
     .map(
       (point) =>
-        `<tr><td>${esc(dateLabel(point.x))}</td><td>${esc(point.provider || "Recorded source")}</td><td>${money(point.amount, currency)}${point.nativeCurrency !== currency ? ` · original ${money(point.nativeAmount, point.nativeCurrency)}` : ""}</td></tr>`,
+        `<tr><td>${esc(dailySales && point.recordedAt?.length === 10 ? shortPortfolioDate(point.recordedAt, true) : dateLabel(point.x))}</td><td>${esc(point.provider || "Recorded source")}</td><td>${money(point.amount, currency)}${point.nativeCurrency !== currency ? ` · original ${money(point.nativeAmount, point.nativeCurrency)}` : ""}</td></tr>`,
     )
     .join("");
   const purchases = model.purchases.length
@@ -3079,12 +3096,12 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
     : "";
   const chart = insufficientHistory
     ? '<p class="unavailable-panel" role="status">One price recorded. A trend needs two.</p>'
-    : `<div class="chart-wrap"><canvas id="positionChart" role="img" aria-label="${esc(context)} ${model.weeklyPoints ? "weekly median sale prices" : "recorded prices"} over time. Dated values are available below."></canvas></div>`;
+    : `<div class="chart-wrap"><canvas id="positionChart" role="img" aria-label="${esc(context)} ${trendLabel ? trendLabel.toLowerCase() + " sale prices" : "recorded prices"} over time. Dated values are available below."></canvas></div>`;
   return `<div class="card-price-history" id="cardPriceHistory" data-item="${esc(itemKey)}"><div class="detail-section-head history-chart-head"><div><h2>Price history</h2>${summary.change !== null ? `<div class="history-period-change" data-direction="${summary.change < 0 ? "down" : "up"}"><strong>${change}</strong>${comparisonDates ? `<span>${esc(comparisonDates)}</span>` : ""}</div>` : ""}</div>${controls}</div>${points.length ? chart : `<div class="unavailable-panel" role="status">${emptyCopy}</div>`}
-    ${points.length ? `<small class="history-coverage">${salesCoverage ? (points.length === 1 ? `${salesCoverage} · ${esc(shortPortfolioDate(points[0].recordedAt, true))}` : salesCoverage) : `Available from ${esc(shortPortfolioDate(points[0].recordedAt, true))}`}${["partial", "unavailable", "error"].includes(item.historyStatus) ? " · History incomplete" : ""}</small>
+    ${points.length ? `<small class="history-coverage">${salesCoverage ? (points.length === 1 ? `${salesCoverage} · ${esc(shortPortfolioDate(points[0].recordedAt, true))}` : salesCoverage) : `Available from ${esc(shortPortfolioDate(points[0].recordedAt, true))}`}${historyIncomplete ? " · History incomplete" : ""}${intervalKey ? " " + intervalKey : ""}</small>
     <details class="history-values" data-detail-tool="history-values"><summary>View dated prices</summary>
     <div class="history-summary"><div><span>Change in this range</span><strong>${change}</strong></div><div><span>${dailySales ? "Average daily median" : "Average recorded price"}</span><strong>${money(summary.average, currency)}</strong></div><div><span>Lowest to highest</span><strong>${money(summary.low, currency)}–${money(summary.high, currency)}</strong></div><div><span>Days with prices</span><strong>${summary.days}</strong></div></div>
-    <p class="chart-context">${esc(item.variant || "Matching version")} · ${esc(context)} · ${esc(currency)}. ${dailySales ? `${model.weeklyPoints ? "Each point is the median of recorded sales that week." : "Daily median price of recorded sales."} The line pauses across gaps longer than 30 days.` : "Recorded prices only. The line connects available records."} Dates in UTC.${model.rateRef ? ` Display conversion uses ECB rate ${lastValidatedFxRate.effectiveDate}, not historical exchange rates.` : model.conversionUnavailable ? ` Showing original ${esc(currency)} records; display conversion is unavailable. <button type="button" data-retry-history-fx>Retry conversion</button>` : ""}</p>${purchases}
+    <p class="chart-context">${esc(item.variant || "Matching version")} · ${esc(context)} · ${esc(currency)}. ${dailySales ? `${model.rollingPoints ? "Each point shows the median of sales on that day and the preceding 13 days within this range." : (model.weeklyPoints ? "Weekly" : "Daily") + " median of recorded sales."}${intervalKey ? " Light lines connect sales more than 30 days apart. No prices were recorded in between." : ""}` : "Recorded prices only. The line connects available records."} Dates in UTC.${model.rateRef ? ` Display conversion uses ECB rate ${lastValidatedFxRate.effectiveDate}, not historical exchange rates.` : model.conversionUnavailable ? ` Showing original ${esc(currency)} records; display conversion is unavailable. <button type="button" data-retry-history-fx>Retry conversion</button>` : ""}</p>${purchases}
     <div class="history-table-scroll"><table><caption>Recorded matching prices in ${esc(currency)} · dates in UTC</caption><thead><tr><th scope="col">Date</th><th scope="col">Source</th><th scope="col">Price</th></tr></thead><tbody>${rows}</tbody></table></div>${model.purchases.length ? `<ul class="history-purchases">${model.purchases.map(({ x, y, transaction }) => `<li>${esc(dateLabel(x))} · Bought ${Number(transaction.quantity)} · ${money(y, currency)} each</li>`).join("")}</ul>` : ""}</details>` : ""}</div>`;
 
 }
@@ -3236,22 +3253,45 @@ async function mountPriceChart(item, history = historyForItem(item)) {
   const line = styles.getPropertyValue("--line").trim() || "#ded8cc";
   const paper = styles.getPropertyValue("--paper").trim() || "#faf7ef";
   const dailySales = model.points.some(point => point.granularity === "daily_median");
-  const plot = model.weeklyPoints || model.points;
+  const grouped = model.rollingPoints || model.weeklyPoints;
+  const plot = grouped || model.points;
+  const trendLabel = model.rollingPoints ? "14-day median" : "Weekly median";
   const data = [];
+  const breaks = new Set(model.intervals.map(interval => interval.rightIndex));
   for (const [index, point] of plot.entries()) {
     const previous = plot[index - 1], next = plot[index + 1];
-    const gapBefore = previous && (point.start ?? point.x) - previous.x > MAX_SALE_CHART_GAP;
-    if (model.weeklyPoints && gapBefore) data.push({ x: (previous.x + point.start) / 2, y: null });
-    const isolated = dailySales && (!previous || gapBefore) && (!next || (next.start ?? next.x) - point.x > MAX_SALE_CHART_GAP);
+    const gapBefore = breaks.has(index);
+    if (grouped && gapBefore) data.push({ x: (previous.x + point.start) / 2, y: null });
+    const isolated = dailySales && (!previous || gapBefore) && (!next || breaks.has(index + 1));
     data.push({ x: point.x, y: point.amount, point, isolated });
   }
+  // Keep the data discontinuous. A lighter, straight connector cannot affect
+  // fills, smoothing, hover targets, sale counts, or the accessible price table.
+  const intervals = {
+    id: "saleIntervals",
+    beforeDatasetsDraw({ ctx, scales }) {
+      if (!breaks.size) return;
+      ctx.save();
+      ctx.lineWidth = 1.75;
+      ctx.strokeStyle = accent;
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath();
+      for (const i of breaks) {
+        const a = plot[i - 1], b = plot[i];
+        ctx.moveTo(scales.x.getPixelForValue(a.x), scales.y.getPixelForValue(a.amount));
+        ctx.lineTo(scales.x.getPixelForValue(b.x), scales.y.getPixelForValue(b.amount));
+      }
+      ctx.stroke();
+      ctx.restore();
+    },
+  };
   // Nulls separate runs. Shape each weekly run independently so one gap
   // doesn't turn every other week into a sharp corner.
-  const continuous = model.weeklyPoints
+  const continuous = grouped
     ? plot.length >= 3
     : continuousHistory(plot.map(point => point.x));
   const datasets = [{
-    label: model.weeklyPoints ? "Weekly median" : dailySales ? "Daily median" : "Recorded price",
+    label: grouped ? trendLabel : dailySales ? "Daily median" : "Recorded price",
     data,
     borderColor: accent,
     borderWidth: 2,
@@ -3268,7 +3308,7 @@ async function mountPriceChart(item, history = historyForItem(item)) {
     pointHoverBorderColor: paper,
     pointHoverBorderWidth: 2,
     tension: 0,
-    spanGaps: dailySales && !model.weeklyPoints ? MAX_SALE_CHART_GAP : false,
+    spanGaps: dailySales && !grouped ? MAX_SALE_CHART_GAP : false,
   }];
   const values = plot.map(point => point.amount);
   const low = Math.min(...values), high = Math.max(...values);
@@ -3301,7 +3341,7 @@ async function mountPriceChart(item, history = historyForItem(item)) {
   canvas.dataset.historyRevealKey = `card:${state.session?.user?.id || "preview"}:${detailIdentityKey(item)}:${detailContextKey(valuationContextForItem(item))}`;
   chartInstance = new Chart(canvas, {
     type: "line",
-    plugins: [historyChartReveal, historyChartCursor],
+    plugins: [historyChartReveal, intervals, historyChartCursor],
     data: { datasets },
     options: {
       responsive: true,
@@ -3328,10 +3368,10 @@ async function mountPriceChart(item, history = historyForItem(item)) {
             title: items => items.length ? money(items[0].parsed.y, model.currency) : "",
             label: context => {
               const end = shortPortfolioDate(new Date(context.parsed.x).toISOString(), true);
-              if (!model.weeklyPoints) return end;
+              if (!grouped) return end;
               const point = context.raw.point;
-              const start = shortPortfolioDate(new Date(point.start).toISOString(), true);
-              return [start === end ? end : `${start} – ${end}`, `Weekly median · ${point.saleCount} ${point.saleCount === 1 ? "sale" : "sales"}`];
+              const start = shortPortfolioDate(new Date(point.windowStart ?? point.start).toISOString(), true);
+              return [start === end ? end : `${start} – ${end}`, `${trendLabel} · ${point.saleCount} ${point.saleCount === 1 ? "sale" : "sales"}`];
             },
           },
         },
@@ -3652,9 +3692,7 @@ function renderExactSoldValue(item, context, sales) {
     result.estimate > 0
       ? `<div class="exact-fx"><button class="inline-retry" id="toggleExactFxButton" type="button" aria-pressed="${fx?.enabled ? "true" : "false"}">${fx?.enabled ? "Hide equivalent" : `Show ${target} equivalent`}</button>${fx?.enabled ? (fx?.status === "loading" ? "<small>Checking ECB rate…</small>" : equivalent !== null ? `<small>About ${money(equivalent, target)} · ECB rate dated ${esc(fx.rate.effectiveDate)}</small><details><summary>Conversion details</summary><p>Converted from ${esc(result.currency)} completed-sale evidence. 1 EUR = ${esc(fx.rate.rate)} USD · <a href="https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html" target="_blank" rel="noopener noreferrer">European Central Bank reference rate</a>. Indicative only.</p></details>` : `<small>Equivalent unavailable · ${fx?.status === "stale" ? "ECB rate needs refresh" : "rate could not be checked"}.</small><button class="inline-retry" id="retryExactFxButton" type="button">Try rate again</button>`) : ""}</div>`
       : "";
-  const recorded = (item.gradedValuations || []).filter(
-    (point) => point.contextValidated,
-  );
+  const recorded = recordedSlabPrices(item, context);
   const history = recorded.length
     ? `<details id="recordedSoldValuations"><summary>Recorded estimates</summary><ul>${recorded.map((point) => `<li>${esc(point.recordedAt.slice(0, 10))} · ${money(point.amount, point.currency)} · ${point.contributingEvidenceIds.length} completed sales via PkmnPrices</li>`).join("")}</ul><p>Recorded estimates retain their original evaluation date. They do not fill earlier gaps or establish a current price after becoming stale.</p></details>`
     : "";
@@ -4362,7 +4400,11 @@ function saleLookupForItem(item) {
   };
 }
 
-async function loadSales(item, force = false, continueArchive = false) {
+// Keep the current quote interactive. Each background pass resumes the server's
+// checkpoint and can fetch four pages. Stop at a stalled page or on navigation.
+const MAX_SALE_ARCHIVE_PASSES = 8;
+async function loadSales(item, force = false, archivePass = 0) {
+  const continueArchive = archivePass > 0;
   if (item.gradingCompany && item.gradeQualifier == null) return;
   if (item.catalogMatchPending || scanNeedsPrintingReview(item, valuationContextForItem(item))) return;
   // Opening a graded copy reads comps; only an explicit refresh persists them.
@@ -4419,7 +4461,9 @@ async function loadSales(item, force = false, continueArchive = false) {
   if (!force && !continueArchive && freshSaleEvidence(item, context, previous)) {
     state.detailSales = { ...previous, selectionKey, contextKey, requestId };
     if (state.route === "detail") renderDetail();
-    if (previous.quoteOnly && previous.hasMore) void loadSales(item, false, true);
+    if (previous.hasMore && (previous.quoteOnly || previous.historyScope === "archive" || previous.nextCursor) &&
+        context.cardState === "graded" && state.route === "detail")
+      void loadSales(item, false, 1);
     return;
   }
   state.detailSales = {
@@ -4438,7 +4482,7 @@ async function loadSales(item, force = false, continueArchive = false) {
     upstreamExclusions: previous?.upstreamExclusions || [],
   };
   if (
-    state.route === "detail" &&
+    !continueArchive && state.route === "detail" &&
     state.detailSelectionKey === selectionKey &&
     detailContextKey(state.detailValuationContext) === contextKey
   )
@@ -4446,6 +4490,7 @@ async function loadSales(item, force = false, continueArchive = false) {
   const lookup = saleLookupForItem(item);
   const quoteFirst = Boolean(lookup.grader && !force && !continueArchive);
   let result;
+  let moreHistory = false;
   try {
     // Legacy recoveries have a verified display price, but the original
     // position has no label to sign a new durable observation against.
@@ -4470,6 +4515,11 @@ async function loadSales(item, force = false, continueArchive = false) {
           }
         })()
       : await fetchSaleEvidence(lookup, null, quoteFirst, force ? null : item.watchlistId);
+    const priorCount = previous?.sales?.length ?? 0;
+    const progressed = payload.receivedCount > (previous?.receivedCount ?? priorCount) ||
+      payload.sales?.length > priorCount;
+    moreHistory = lookup.grader && response.ok && payload.hasMore === true &&
+      (quoteFirst || (payload.historyScope === "archive" && (!continueArchive || progressed)));
     result =
       response.status === 503
         ? {
@@ -4513,6 +4563,7 @@ async function loadSales(item, force = false, continueArchive = false) {
             : {
                 salesStatus: "live",
                 quoteOnly: quoteFirst && payload.hasMore === true,
+                historyScope: payload.historyScope,
                 sales: Array.isArray(payload.sales) ? payload.sales : [],
                 correctedSaleIds: Array.isArray(payload.correctedSaleIds) ? payload.correctedSaleIds : [],
                 correctionsThrough: payload.correctionsThrough || null,
@@ -4574,7 +4625,8 @@ async function loadSales(item, force = false, continueArchive = false) {
   }
   if (state.route === "detail") {
     renderDetail();
-    if (quoteFirst && result.salesStatus === "live" && result.hasMore) void loadSales(item, false, true);
+    if (moreHistory && result.salesStatus === "live" && result.hasMore && archivePass < MAX_SALE_ARCHIVE_PASSES)
+      void loadSales(item, false, archivePass + 1);
   }
 }
 
@@ -9435,13 +9487,10 @@ function renderDetail() {
     currency: context.currency || baseItem.currency || "USD",
   };
   const recordedSalesHistory = context.cardState === "graded" ? completedSaleHistory(baseItem, context, sales || savedSaleEvidenceForContext(baseItem, context)) : [];
-  const detailHistory = recordedSalesHistory.length ? recordedSalesHistory : context.cardState === "graded"
-    ? detailContextKey(valuationContextForItem(baseItem)) === detailContextKey(context)
-      ? ((baseItem.gradedValuations || []).filter(point => point.contextValidated && point.currency === context.currency).length
-        ? (baseItem.gradedValuations || []).filter(point => point.contextValidated && point.currency === context.currency)
-        : completedSaleHistory(baseItem, context, sales || savedSaleEvidenceForContext(baseItem, context)))
-      : completedSaleHistory(baseItem, context, sales)
-    : historyForItem(valuationItem);
+  const detailHistory = context.cardState !== "graded" ? historyForItem(valuationItem)
+    : recordedSalesHistory.length ? recordedSalesHistory
+    : detailContextKey(valuationContextForItem(baseItem)) === detailContextKey(context)
+      ? recordedSlabPrices(baseItem, context) : [];
   const detailRoot = $("#detailContent");
   const detailKey = String(item.uid || item.id || state.detailId);
   const openTools =
@@ -18902,8 +18951,8 @@ function saveWatchedSales() {
       const saved = { key: watchPriceKey(item) };
       if (item.cardState === "graded") {
         if (!item.exactSaleEvidence) continue;
-        const { sales, validatedContext, retrievedAt, hasMore, quoteOnly, summaryOnly } = item.exactSaleEvidence;
-        Object.assign(saved, { sales, validatedContext, retrievedAt, hasMore, quoteOnly, summaryOnly });
+        const { sales, validatedContext, retrievedAt, hasMore, quoteOnly, summaryOnly, historyScope } = item.exactSaleEvidence;
+        Object.assign(saved, { sales, validatedContext, retrievedAt, hasMore, quoteOnly, summaryOnly, historyScope });
       } else {
         const quote = watchReference(item, item.quotes);
         if (!quote || !item.checkedAt) continue;
@@ -19785,7 +19834,7 @@ function renderInsights() {
       const performance = itemPurchasePerformance(item, portfolioUnitPrice(item));
       const graded = item.cardState === "graded" || item.gradingCompany;
       const sold = graded ? soldValuationForItem(item) : null;
-      const observedAt = sold?.evaluatedAt || (item.gradedValuations || []).filter(point => point.contextValidated && point.verifiedExactSold).at(-1)?.recordedAt;
+      const observedAt = sold?.evaluatedAt || recordedSlabPrices(item).at(-1)?.recordedAt;
       const provenance = graded ? sold ? `Completed-sale estimate${observedAt ? ` · ${friendlyObservedAt(observedAt)}` : ""}` : "Exact completed-sale value unavailable" : priceProvenanceText(item);
       return { item, provenance, value: itemValue(item), gain: performance?.change ?? null, gainPercent: performance?.percent ?? null };
     })

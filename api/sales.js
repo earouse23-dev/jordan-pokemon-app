@@ -1,6 +1,6 @@
 import { pkmnPricesRequests } from "../lib/pkmnprices-requests.js";
 import { withNativeCors } from "../lib/native-cors.js";
-import { fetchGradedPopulation, fetchPkmnPricesSales, fetchPkmnPricesSalesHistory } from "../lib/providers/pkmnprices.js";
+import { fetchGradedPopulation, fetchPkmnPricesCoverage, fetchPkmnPricesSales, fetchPkmnPricesSalesHistory } from "../lib/providers/pkmnprices.js";
 import { serverEnvironment } from "../lib/env.js";
 
 const SAFE_TEXT = /^[\p{L}\p{N} .:'’&+\-/()#☆★]{1,120}$/u;
@@ -95,10 +95,10 @@ async function handler(request, response) {
   const populationRequested = phase === "population";
   if (!populationRequested && lookup.grader && lookup.gradeQualifier == null)
     return send(response, 400, { error: "Confirm the slab label to see matching sales." });
-  if (phase === "archive" && !lookup.grader &&
+  if ((phase === "coverage" || (phase === "archive" && !lookup.grader)) &&
       [lookup.name, lookup.set, lookup.number, lookup.variant, lookup.finish, lookup.edition, lookup.promoType]
         .some(value => !value || value.toLowerCase() === "unknown")) {
-    return send(response, 400, { error: "A confirmed printing is required for raw sale history." });
+    return send(response, 400, { error: "A confirmed printing is required for sale history." });
   }
   const capability = populationRequested ? "graded_population" : "completed_sales";
   const config = serverEnvironment();
@@ -115,8 +115,12 @@ async function handler(request, response) {
   if (!(await pkmnPricesRequests.authenticate(request, response))) return;
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 45_000);
+  const timeout = setTimeout(() => controller.abort(), 8_200);
   try {
+    if (phase === "coverage") {
+      const coverage = await fetchPkmnPricesCoverage(apiKey, lookup, controller.signal);
+      return send(response, 200, { clientId: lookup.clientId, coverage });
+    }
     if (populationRequested) {
       const population = await fetchGradedPopulation(apiKey, lookup, controller.signal);
       return send(response, 200, { population });

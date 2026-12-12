@@ -399,8 +399,13 @@ for (const scenario of ["success", "metadata failure", "missing photo", "owner m
 });
 
 test("graded detail shows recorded sold-derived chart without using a provider index", async ({page},testInfo)=>{
-  const point=(days,amount,extra={})=>({recordedAt:new Date(Date.now()-days*86400000).toISOString(),amount,currency:"USD",provider:"pkmnprices completed sales",contributingEvidenceIds:["fixture-sale-a","fixture-sale-b","fixture-sale-c"],contextValidated:true,verifiedExactSold:true,...extra});
-  await openDetail(page,{cardState:"graded",gradingCompany:"PSA",grade:"10",certificationNumber:"000123",gradedValuations:[point(2,100),point(1,110),point(1,999,{contextValidated:false}),point(1,888,{currency:"EUR"})],priceHistory:[{recordedAt:new Date().toISOString(),amount:777,finish:"holofoil",currency:"USD",gradingCompany:"PSA",grade:"10"}]});
+  const slab = {cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""};
+  const point=(days,amount,extra={})=>({...slab,recordedAt:new Date(Date.now()-days*86400000).toISOString(),amount,currency:"USD",provider:"pkmnprices completed sales",contributingEvidenceIds:["fixture-sale-a","fixture-sale-b","fixture-sale-c"],contextValidated:true,verifiedExactSold:true,...extra});
+  await openDetail(page,{...slab,certificationNumber:"000123",gradedValuations:[
+    point(2,100),point(1,110),point(1,999,{contextValidated:false}),point(1,888,{currency:"EUR"}),
+    point(1,505,{gradeQualifier:null}),point(1,506,{gradeQualifier:"OC"}),point(1,507,{grade:"9"}),
+    point(1,508,{gradingCompany:"CGC"}),point(1,509,{gradeQualifier:undefined})
+  ],priceHistory:[{recordedAt:new Date().toISOString(),amount:777,finish:"holofoil",currency:"USD",gradingCompany:"PSA",grade:"10"}]});
   await expect(page.locator("#positionChart")).toBeVisible();
   await expect(page.locator("#detailValuationGrade")).not.toBeVisible();
   if (await page.locator('[data-detail-tool="prices"]').getAttribute('open') === null) await page.locator('[data-detail-tool="prices"] > summary').click();
@@ -416,6 +421,7 @@ test("graded detail shows recorded sold-derived chart without using a provider i
   await expect(page.locator(".market-hero")).not.toBeVisible();
   await page.locator(".history-values > summary").click();
   await expect(page.locator(".history-values tbody tr")).toHaveCount(2);
+  await expect(page.locator("#recordedSoldValuations li")).toHaveCount(2);
   await expect(page.locator(".history-values")).toContainText("$100.00");
   await expect(page.locator(".history-values")).not.toContainText("$777.00");
   await page.screenshot({path:testInfo.outputPath("graded-detail-fixture.png"),fullPage:true});

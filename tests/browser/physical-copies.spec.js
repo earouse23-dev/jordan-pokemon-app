@@ -2405,11 +2405,20 @@ test("slab history switches from weekly sale medians to daily prices without ref
   expect(weekly.interpolation).toBe("monotone");
   expect(weekly.radius).toEqual([0, 0, 0, 0, 2.5]);
   expect(weekly.tooltip[1]).toBe("Weekly median · 5 sales");
+  await expect(chart.locator(".history-interval-key")).toHaveText("41 days between recorded sales");
+  await expect.poll(() => page.evaluate(() => {
+    const c = globalThis.fixtureCopyApp.chartInstance;
+    const p = c.getDatasetMeta(0).data, scale = c.currentDevicePixelRatio;
+    const x = (p[2].x + p[4].x) / 2, y = (p[2].y + p[4].y) / 2;
+    const pixels = c.ctx.getImageData(Math.round(scale * x) - 2, Math.round(scale * y) - 2, 5, 5).data;
+    return pixels.some((r, i) => i % 4 === 0 && pixels[i + 1] > r + 18 && pixels[i + 3] > 85);
+  })).toBe(true);
   await chart.locator(".history-values > summary").click();
   await expect(chart.locator("tbody tr")).toHaveCount(14);
   await chart.locator('#cardHistoryRange [data-range="1m"]').click();
   await expect.poll(() => page.evaluate(() => globalThis.fixtureCopyApp.chartInstance?.data.datasets[0].label)).toBe("Daily median");
   await expect(chart.locator("tbody tr")).toHaveCount(5);
+  await expect(chart.locator(".history-interval-key")).toHaveCount(0);
   expect(reads).toBe(1);
 });
 
@@ -2685,4 +2694,38 @@ test("watched raw prices stay in the correct printing and are retained across a 
   await expect(page.locator(".watch-row")).toContainText("$32.00");
   await expect(page.locator(".watch-row")).toContainText("Last saved price");
   expect(calls).toBe(2);
+});
+
+test("slab history drains multiple archive batches behind the quote and stops on a repeat", async ({ page }) => {
+  await setup(page);
+  const requests = [];
+  let releaseArchive;
+  const pending = new Promise(resolve => { releaseArchive = resolve; });
+  await page.route(soldEvidenceRequest, async route => {
+    const params = new URL(route.request().url()).searchParams;
+    const lookup = JSON.parse(params.get("lookup"));
+    requests.push(params.get("phase"));
+    const pass = requests.length;
+    if (pass === 2) await pending;
+    const size = Math.min(pass + 1, 5);
+    const rows = soldRows(lookup, [90, 110, 100, 115, 99].slice(0, size), new Date().toISOString().slice(0,10));
+    await route.fulfill({ json: { ...soldPayload(lookup, rows, true), receivedCount:size,
+      historyScope:"archive", retrievedAt: new Date().toISOString() } });
+  });
+  await page.evaluate(item => {
+    const app = globalThis.fixtureCopyApp;
+    app.state.session.access_token = "fixture";
+    app.state.items = [item];
+    app.openCardDetail(item, true);
+  }, gradedCopy("a"));
+  try {
+    await expect(page.locator(".exact-sold-value > strong")).toHaveText("$110.00");
+    await expect(page.locator("#cardPriceHistory .history-coverage")).toContainText("2 recorded sales");
+  } finally { releaseArchive(); }
+  await expect(page.locator("#cardPriceHistory .history-coverage")).toContainText("5 recorded sales");
+  await expect.poll(() => requests.length).toBe(5);
+  await expect.poll(() => page.evaluate(() => globalThis.fixtureCopyApp.state.detailSales.salesStatus)).toBe("live");
+  expect(requests).toEqual(["quote", null, null, null, null]);
+  await expect(page.locator(".exact-sold-value > strong")).toHaveText("$110.00");
+  await expect(page.locator("#cardPriceHistory tbody tr")).toHaveCount(5);
 });

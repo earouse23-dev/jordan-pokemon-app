@@ -84,6 +84,33 @@ class CollectorTests(unittest.TestCase):
             m.import_feed(self.db, "priceGuides", {**prices, "priceGuides": [{"idProduct": None}]})
         self.assertEqual(self.db.execute("select count(*) from guide").fetchone()[0], 2)
 
+    def test_midnight_check_before_publication_does_not_hide_todays_guide(self):
+        start = m.datetime(2026, 12, 12, tzinfo=m.timezone.utc).timestamp()
+        calls = []
+        def get(url):
+            calls.append(url)
+            if url == m.FEEDS["products"]:
+                return dict(version=1, createdAt="2026-12-11T12:23:23+0000", products=[{"idProduct":65}])
+            fresh = m.time.time() >= start + 3 * 3600
+            return dict(version=1, createdAt="2026-12-12T03:00:00+0000" if fresh else DATE,
+                        priceGuides=[{"idProduct":65, "idCategory":51, "trend":30 if fresh else 24}])
+        def run(hour):
+            with patch.object(m.time, "time", return_value=start + hour * 3600):
+                m.collect_bulk(self.db, get)
+        run(0.5)
+        run(1)
+        self.assertEqual(len(calls), 2)
+        run(2)  # late guide, catalog has a different publishing time
+        run(2.1)
+        self.assertEqual(calls[2:], [m.FEEDS["priceGuides"]])
+        run(8.1)
+        run(8.2)
+        self.assertEqual(calls[3:], [m.FEEDS["priceGuides"]])
+        self.assertEqual(list(self.db.execute("SELECT day,prices FROM guide ORDER BY day")),
+                         [("2026-12-11", '{"trend":24}'), ("2026-12-12", '{"trend":30}')])
+        run(14)
+        self.assertEqual(calls[4:], [m.FEEDS["products"]])
+
     def test_validated_sales_and_all_pops_are_retained_and_corrected(self):
         lookup = m.inventory({"format": "mica-account-backup", "collection": [dict(CARD, notes="secret", quantity=2)],
                               "watchlist": [dict(CARD, positionId="private")]})
@@ -126,6 +153,64 @@ class CollectorTests(unittest.TestCase):
             self.assertEqual(counts["needs_identity"], 1)
         with self.assertRaises(ValueError):
             m.sold(self.db, "x", {"sales": [{"amount": 20}]})
+
+    def test_history_keeps_partial_data_and_stops_repeated_batches(self):
+        cards = m.inventory([CARD])
+        key, card = next(iter(cards.items()))
+        context = dict(card, canonicalValidated=True, completedSaleValidated=True, clientId=key)
+        calls = []
+        def get(url, token):
+            phase = parse_qs(urlparse(url).query)["phase"][0]
+            if phase == "population":
+                return {"population": {"grader": "PSA", "grades": [{"label":"10", "count":1}], "selectedCount":1}}
+            calls.append(phase)
+            n = min(len(calls), 2)
+            sales = [dict(providerSaleId=str(i+1), source="ebay", amount=123, soldAt="2026-02-02",
+                          gradingCompany="PSA", grade="10") for i in range(n)]
+            return dict(sales=sales, validatedContext=context, hasMore=len(calls) < 4, receivedCount=n)
+        outcome = m.collect_history(self.db, cards, "session", get=get, pause=lambda _:None)
+        self.assertEqual(calls, ["archive"] * 3)
+        self.assertEqual(outcome["sales_stalled"], 1)
+        self.assertEqual(self.db.execute("select count(*) from sales").fetchone()[0], 2)
+        outcome = m.collect_history(self.db, cards, "session", get=get, pause=lambda _:None)
+        self.assertEqual(outcome["sales_ok"], 1)
+        self.assertEqual(outcome["cached_population"], 1)
+        self.assertTrue(m.fresh(self.db, key, "sales"))
+
+    def test_all_grades_collector_deduplicates_printings_and_never_uses_coverage_as_a_quote(self):
+        cards = m.inventory([CARD, dict(CARD, grade="9", notes="secret"),
+                             dict(CARD, grader="CGC", gradeQualifier="Pristine"),
+                             dict(CARD, grader="", grade=""), dict(CARD, edition="unknown")])
+        calls = []
+        def get(url, token):
+            args = parse_qs(urlparse(url).query)
+            self.assertEqual(args["phase"], ["coverage"])
+            lookup = json.loads(args["lookup"][0])
+            for field in ("grade", "grader", "gradeQualifier", "condition", "notes"):
+                self.assertNotIn(field, lookup)
+            calls.append(lookup["clientId"])
+            return {"clientId": calls[-1], "coverage": {"cardId":"42", "pagesRead":len(calls),
+                "hasMore":len(calls) < 2, "groups":[{"grader":"CGC", "grade":"10", "gradeQualifier":"pristine"}],
+                "retrievedAt":"2026-12-10T00:00:00Z"}}
+        self.assertEqual(m.collect_coverage(self.db, cards, "x", 1, get, lambda _: None)["coverage_remaining"], 1)
+        self.assertEqual(m.collect_coverage(self.db, cards, "x", 8, get, lambda _: None)["coverage_complete"], 1)
+        self.assertEqual(m.collect_coverage(self.db, cards, "x", 8, get, lambda _: None)["cached_coverage"], 1)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(set(calls)), 1)
+        self.assertEqual(self.db.execute("select count(*) from sales").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("select count(*) from evidence where source='coverage'").fetchone()[0], 1)
+
+    def test_coverage_throttle_and_stale_replies_stop_immediately(self):
+        cards = m.inventory([CARD, dict(CARD, edition="first_edition")])
+        calls = []
+        def get(url, token):
+            calls.append(url)
+            raise m.HTTPError(url, 429, "Rate limited", {}, None)
+        self.assertEqual(m.collect_coverage(self.db, cards, "s", 10, get)["coverage_http_429"], 1)
+        self.assertEqual(len(calls), 1)
+        stale = m.collect_coverage(self.db, cards, "s", 10, lambda *_: {"clientId":"wrong"})
+        self.assertEqual(stale["coverage_error_ValueError"], 1)
+        self.assertEqual(self.db.execute("select count(*) from evidence").fetchone()[0], 0)
 
     def test_rate_limit_checkpoints_other_cards_without_spending_more(self):
         requests = []

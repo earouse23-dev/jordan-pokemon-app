@@ -199,3 +199,50 @@ test("long slab charts and previews use a median of actual sales per UTC week, w
   assert.equal(cardPriceHistoryWindow({currency: "USD"}, history, "1m", now).weeklyPoints, null);
   assert.equal(cardPriceHistoryWindow({currency: "USD"}, history.map(day => ({...day, observations: []})), "all", now).weeklyPoints, null);
 });
+
+test("empty stretches retain their exact transaction dates and never become priced days", () => {
+  const history = ["2026-09-07", "2026-10-09", "2026-11-08"].map((date, index) => ({
+    recordedAt: date, granularity: "daily_median", saleCount: 1, currency: "USD", amount: 100 + 20 * index,
+    observations: [{ recordedAt: date, amount: 100 + 20 * index, currency: "USD" }],
+  }));
+  const model = cardPriceHistoryWindow({ currency: "USD" }, history, "all", Date.parse("2026-11-09"));
+  assert.deepEqual(model.intervals, [{
+    from: Date.parse("2026-09-07"), until: Date.parse("2026-10-09"), days: 32, rightIndex: 1,
+  }]);
+  assert.equal(model.summary.days, 3);
+  assert.equal(model.summary.average, 120);
+  assert.equal(model.observations.length, 3);
+  assert.deepEqual(cardPriceHistoryWindow({}, history, "1m", Date.parse("2026-11-09")).intervals, []);
+  assert.deepEqual(cardPriceHistoryWindow({}, history.map(p => ({ ...p, granularity: "raw" })),
+    "all", Date.parse("2026-11-09")).intervals, []);
+});
+
+test("thin weekly markets use a trailing 14-day transaction median on observed days only", () => {
+  const start = Date.UTC(2026, 5, 1), day = 86400000;
+  const buckets = [[0, 42], [1, 99], [7, 100, 100, 100], [10, 102], [14, 500], [15, 105],
+    [21, 100], [28, 99], [35, 100], [42, 101], [49, 100], [84, 90]];
+  const history = buckets.map(([offset,...prices]) => {
+    const recordedAt = new Date(start + offset * day).toISOString();
+    return { recordedAt, currency:"USD", amount:prices[0], granularity:"daily_median", saleCount:prices.length,
+      observations:prices.map(amount => ({recordedAt, amount, currency:"USD"})) };
+  });
+  const now = start + 85 * day;
+  const model = cardPriceHistoryWindow({currency:"USD"}, history, "all", now);
+  assert.equal(model.weeklyPoints, null);
+  assert.equal(model.rollingPoints.length, 9);
+  assert.deepEqual(model.rollingPoints.map(p => (p.x-start)/day), [1,10,15,21,28,35,42,49,84]);
+  // The 14th day before the current observation is out of range.
+  assert.equal(model.rollingPoints[2].amount, 101);
+  assert.equal(model.rollingPoints[2].saleCount, 6);
+  assert.equal(model.rollingPoints[2].windowStart, start + 7*day);
+  assert.equal(model.rollingPoints.at(-1).amount, 90);
+  assert.equal(model.rollingPoints.at(-1).saleCount, 1);
+  assert.equal(model.intervals[0].days, 35);
+  assert.equal(model.observations.length, 14);
+  assert.ok(model.observations.some(sale => sale.amount === 500));
+  const preview = priceTrendPreview(history, "USD", now);
+  assert.equal(preview.rolling, true);
+  assert.equal(preview.change, model.summary.change);
+  assert.equal(preview.segments.length, 2);
+  assert.equal(cardPriceHistoryWindow({currency:"USD"}, history, "1m", now).rollingPoints, null);
+});

@@ -204,7 +204,7 @@ test('saved preview trends show true direction in collection and both catalog su
   await page.evaluate(()=>{
     const app=polishApp, base=app.state.items[0];
     const rows=(values)=>values.map((amount,index)=>({recordedAt:new Date(Date.now()-(4-index)*86400000).toISOString(),amount,currency:'USD',finish:'holofoil',condition:'Near Mint',provider:'fixture'}));
-    app.state.items=[{...base,name:'Rising card',priceHistory:rows([100,110,120])},{...base,uid:'33333333-3333-4333-8333-333333333333',name:'Falling card',priceHistory:rows([120,110,100])},{...base,uid:'44444444-4444-4444-8444-444444444444',name:'No history',priceHistory:[]},{...base,uid:'55555555-5555-4555-8555-555555555555',name:'PSA 9 card',cardState:'graded',gradingCompany:'PSA',grade:'9',gradedValuations:[...rows([100,110,120]).map(point=>({...point,contextValidated:true,verifiedExactSold:true,gradingCompany:'PSA',grade:'9'})),...rows([900,800,700]).map(point=>({...point,contextValidated:true,verifiedExactSold:true,gradingCompany:'PSA',grade:'10'})),...rows([600,500,400]).map(point=>({...point,contextValidated:true,verifiedExactSold:true,gradingCompany:'PSA',grade:'9',gradeQualifier:'OC'}))]}];
+    app.state.items=[{...base,name:'Rising card',priceHistory:rows([100,110,120])},{...base,uid:'33333333-3333-4333-8333-333333333333',name:'Falling card',priceHistory:rows([120,110,100])},{...base,uid:'44444444-4444-4444-8444-444444444444',name:'No history',priceHistory:[]},{...base,uid:'55555555-5555-4555-8555-555555555555',name:'PSA 9 card',cardState:'graded',gradingCompany:'PSA',grade:'9',gradeQualifier:'',gradedValuations:[...rows([100,110,120]).map(point=>({...point,contextValidated:true,verifiedExactSold:true,gradingCompany:'PSA',grade:'9',gradeQualifier:''})),...rows([900,800,700]).map(point=>({...point,contextValidated:true,verifiedExactSold:true,gradingCompany:'PSA',grade:'10',gradeQualifier:''})),...rows([600,500,400]).map(point=>({...point,contextValidated:true,verifiedExactSold:true,gradingCompany:'PSA',grade:'9',gradeQualifier:'OC'}))]}];
     app.renderCollection(); app.routeTo('collection',{instant:true});
   });
   await expect(page.locator('#cardLedger .card-preview-trend.up svg')).toHaveCount(2);
@@ -244,9 +244,10 @@ test('portfolio rows retain the trend for a slab with only older sales', async (
     card.cardState = "graded";
     card.gradingCompany = "PSA";
     card.grade = "9";
+    card.gradeQualifier = "";
     card.gradedValuations = [220, 120].map((ago,i) => ({
       recordedAt:new Date(Date.now()-ago*86400000).toISOString(), amount:200-i*50, currency:"USD",
-      gradingCompany:"PSA",grade:"9",verifiedExactSold:true,contextValidated:true
+      gradingCompany:"PSA",grade:"9",gradeQualifier:"",verifiedExactSold:true,contextValidated:true
     }));
     app.state.items = [card];
     app.renderCollection();
@@ -257,6 +258,13 @@ test('portfolio rows retain the trend for a slab with only older sales', async (
   await expect(row.locator(".card-preview-trend.down")).toContainText("All");
   await expect(row).toContainText("PSA 9");
   await row.screenshot({path:info.outputPath("portfolio-preview.png")});
+  for (const gradeQualifier of [null, "OC"]) {
+    await page.evaluate(label => {
+      polishApp.state.items[0].gradeQualifier = label;
+      polishApp.renderCollection();
+    },gradeQualifier);
+    await expect(row.locator(".card-preview-trend svg")).toHaveCount(0);
+  }
 });
 
 test('catalog previews use a matching shared cached summary and reject another printing',async({page})=>{

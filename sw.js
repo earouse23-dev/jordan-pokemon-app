@@ -1,11 +1,11 @@
-const SHELL_CACHE = "mica-shell-design-171";
+const SHELL_CACHE = "mica-shell-design-172";
 const RUNTIME_CACHE = "mica-runtime-v2";
 const RUNTIME_LIMIT = 80;
 const CORE_SHELL = [
   "./",
   "./index.html",
   "./styles.css?v=97",
-  "./themes.css?v=124",
+  "./themes.css?v=125",
   "./app-config.js?v=69",
   "./app.js?v=121",
   "./manifest.webmanifest",
@@ -27,10 +27,49 @@ const OPTIONAL_SHELL = [
   "./icons/apple-touch-icon.png",
 ];
 
+// A late response from a retired worker must never open its deleted shell
+// again. Retain the handle across requests and only read from this release.
+let shell;
+function currentShell() {
+  return shell ||= caches.open(SHELL_CACHE).catch(() => {
+    shell = null;
+    return null;
+  });
+}
+
 async function cacheShell() {
-  const cache = await caches.open(SHELL_CACHE);
+  const cache = await currentShell();
+  if (!cache) throw new Error("Application cache unavailable");
   await cache.addAll(CORE_SHELL);
   await Promise.allSettled(OPTIONAL_SHELL.map((asset) => cache.add(asset)));
+}
+
+async function removePreviousShells() {
+  const version = Number(SHELL_CACHE.split("-").at(-1));
+  const keys = await caches.keys();
+  await Promise.all(keys.filter(key => {
+    const match = /^mica-shell-design-(\d+)$/.exec(key);
+    return match && Number(match[1]) < version;
+  }).map(key => caches.delete(key)));
+}
+
+async function fetchShellResource(event, key, navigation = false) {
+  const cache = currentShell();
+  let response;
+  try {
+    response = await fetch(event.request);
+  } catch {
+    const hit = await (await cache)?.match(key).catch(() => null);
+    return hit || new Response(navigation ? "Mica is unavailable offline." : "", {
+      status: 503, headers: { "Content-Type": "text/plain" },
+    });
+  }
+  if (response.ok) {
+    // Clone while the body is still available, before handing it to the page.
+    const copy = response.clone();
+    event.waitUntil(cache.then(store => store?.put(key, copy)).catch(() => {}));
+  }
+  return response;
 }
 
 async function trimRuntimeCache() {
@@ -77,26 +116,9 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (event.request.mode === "navigate") {
-    event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          if (response.ok)
-            caches
-              .open(SHELL_CACHE)
-              .then((cache) => cache.put("./index.html", response.clone()));
-          return response;
-        })
-        .catch(() =>
-          caches.match("./index.html").then(
-            (hit) =>
-              hit ||
-              new Response("Mica is unavailable offline.", {
-                status: 503,
-                headers: { "Content-Type": "text/plain" },
-              }),
-          ),
-        ),
-    );
+    // Older installed versions could reopen a retired cache after activation.
+    event.waitUntil(removePreviousShells().catch(() => {}));
+    event.respondWith(fetchShellResource(event, "./index.html", true));
     return;
   }
   if (url.origin !== self.location.origin) {
@@ -129,7 +151,7 @@ self.addEventListener("fetch", (event) => {
   // These bundled scanner files are identical for the lifetime of this shell version.
   if (url.pathname.startsWith("/assets/ocr/")) {
     event.respondWith((async () => {
-      const cache = await caches.open(SHELL_CACHE).catch(() => null);
+      const cache = await currentShell();
       const saved = await cache?.match(event.request).catch(() => null);
       if (saved) return saved;
       const response = await fetch(event.request);
@@ -138,21 +160,7 @@ self.addEventListener("fetch", (event) => {
     })());
     return;
   }
-  event.respondWith(
-    fetch(event.request)
-      .then((response) => {
-        if (response.ok)
-          caches
-            .open(SHELL_CACHE)
-            .then((cache) => cache.put(event.request, response.clone()));
-        return response;
-      })
-      .catch(() =>
-        caches
-          .match(event.request)
-          .then((hit) => hit || new Response("", { status: 503 })),
-      ),
-  );
+  event.respondWith(fetchShellResource(event, event.request));
 });
 
 // The browser subscription belongs to one signed-in owner on this device. Keep

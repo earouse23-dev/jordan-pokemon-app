@@ -418,10 +418,64 @@ test("offline runtime caching is bounded and APIs remain network-only", () => {
     serviceWorker,
     /pathname\.startsWith\(["']\/api\/["']\)[\s\S]{0,120}respondWith\(fetch\(event\.request\)\)/,
   );
-  assert.match(
-    serviceWorker,
-    /request\.mode\s*===\s*["']navigate["'][\s\S]{0,800}caches[\s\S]+\.match\(["']\.\/index\.html["']\)/,
-  );
+});
+
+test("shell reads stay on the installed version across network delays, upgrade and offline navigation", async () => {
+  const listeners = {};
+  const current = serviceWorker.match(/const SHELL_CACHE = "([^"]+)"/)[1];
+  const previous = current.replace(/\d+$/, n => Number(n) - 1);
+  const future = current.replace(/\d+$/, n => Number(n) + 1);
+  const stores = new Map([[previous, new Map()], [future, new Map()], ["other", new Map()]]);
+  const origin = "https://example.com";
+  let network = async () => new Response("fresh");
+  let denyWrites = false;
+  let opens = 0;
+  runInNewContext(serviceWorker, {
+    self: { location:{origin}, addEventListener(type, fn){listeners[type] = fn;} },
+    caches: {
+      async open(name) {
+        opens++;
+        const store = new Map();
+        stores.set(name,store);
+        return {
+          async match(key){return store.get(key)?.clone();},
+          async put(key, value){if(denyWrites) throw new Error("quota"); store.set(key,value);},
+        };
+      },
+      async keys(){return [...stores.keys()];},
+      async delete(key){return stores.delete(key);},
+    },
+    URL, Response, fetch: request => network(request),
+  });
+  async function navigate() {
+    const jobs = [];
+    let response;
+    listeners.fetch({
+      request:{url:origin + "/collection",mode:"navigate",method:"GET"},
+      respondWith(job){response = job;},waitUntil(job){jobs.push(job);},
+    });
+    const content = await (await response).text();
+    await Promise.all(jobs);
+    return content;
+  }
+  assert.equal(await navigate(), "fresh");
+  assert.equal(stores.has(previous), false);
+  assert(stores.has(future) && stores.has("other"));
+  assert.equal(await stores.get(current).get("./index.html").clone().text(), "fresh");
+  denyWrites = true;
+  network = async () => new Response("online");
+  assert.equal(await navigate(), "online");
+  network = async () => {throw new Error("offline");};
+  assert.equal(await navigate(), "fresh");
+  denyWrites = false;
+  let resolve;
+  network = () => new Promise(done => {resolve = done;});
+  const late = navigate();
+  stores.delete(current);
+  resolve(new Response("late"));
+  assert.equal(await late, "late");
+  assert.equal(opens, 1);
+  assert.equal(stores.has(current), false);
 });
 
 test("optional grading assets cannot block service-worker installation", async () => {
@@ -589,15 +643,15 @@ test("Mica uses one green interface with synchronized light/dark shell assets", 
   assert.match(appShell, /data-software-mode="collector"/);
   assert.match(appShell, /data-software-mode="investor"/);
   assert.match(appShell, /data-software-mode="seller"/);
-  assert.match(appShell, /themes\.css\?v=124/);
+  assert.match(appShell, /themes\.css\?v=125/);
   assert.match(appSource, /let uiTheme = "mica"/);
   assert.match(appSource, /let workspaceMode = "collector"/);
   assert.match(themes, /body\[data-ui-theme="mica"\]/);
   assert.match(themes, /--canvas:\s*#f6f7f4/i);
   assert.match(themes, /--pine:\s*#66785d/i);
   assert.match(vercelConfig, /img-src[^;]*https:\/\/images\.pkmnprices\.com(?: |;)/);
-  assert.match(serviceWorker, /mica-shell-design-171/);
-  assert.match(serviceWorker, /themes\.css\?v=124/);
+  assert.match(serviceWorker, /mica-shell-design-172/);
+  assert.match(serviceWorker, /themes\.css\?v=125/);
 });
 
 test("signup keeps account existence private and supports confirmation resend", () => {

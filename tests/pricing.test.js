@@ -3214,3 +3214,99 @@ test("sales accepts Gold Star names and Black Label aliases, and requires an exp
   for (const fields of [{}, {grader:"CGC"}, {gradeQualifier:null}, {gradeQualifier:"<script>"}, {name:"<img>", gradeQualifier:""}])
     assert.equal((await check(fields)).statusCode, 400);
 });
+
+test("seller language never replaces a Base Set card, version, or slab match", () => {
+  const card = { id: 12933, name: "Blastoise", number: "002", total_set_number: "102",
+    set: { name: "Base Set" }, rarity: "Holo Rare" };
+  const lookup = { name: card.name, number: "2/102", set: "Base Set", language: "en",
+    grader: "PSA", grade: "9", gradeQualifier: "", edition: "unlimited", variant: "Holofoil" };
+  const accepted = title => {
+    const sale = { title, printing: "Holofoil", currency: "USD", gradingCompany: "PSA",
+      grade: "9", attribution: "exact", sourceUrl: "https://www.ebay.com/itm/123456789012" };
+    return saleMatchesCanonicalIdentity(sale, card, lookup) && saleMatchesLookup(sale, lookup);
+  };
+  for (const title of [
+    "Pokemon Cards PSA 9 MINT Blastoise Holo Base Set Unlimited 1999 WotC 2/102",
+    "PSA 9 1999 Pokemon Blastoise Holo 2/102 Base Set Unlimited Vintage NO RESERVE",
+    "Blastoise 002/102 PSA 9 Mint Base Set Holo *NEW CERT",
+    "1999 Pokemon Game #2 Blastoise-Holo PSA MINT 9",
+    "PSA 9 1999 Pokemon Game Base Set 2/102 Blastoise",
+  ]) assert.ok(accepted(title), title);
+  for (const title of [
+    "2000 Pokemon Base Set 2 Blastoise PSA 9 WOTC #2",
+    "1999-2000 Pokemon Game Blastoise 2/102 Base Set PSA 9 4th Print UK",
+    "1999 Pokemon Game #2 Blastoise PSA 9 first ed",
+    "1999 Pokemon Game #2 Blastoise PSA 9 shadowless",
+    "1999 Pokemon Game #2 Blastoise PSA MINT 8",
+    "1999 Pokemon Game #2 Blastoise PSA 9 CGC",
+    "1999 Pokemon Game #2 Blastoise PSA 9 reverse holo",
+    "1999 Pokemon Game #2 Blastoise PSA 9 JP",
+    "Blastoise 002/102 Base Set 2 II Mint Swirl PSA 9",
+    "1999 Pokemon Game Blastoise PSA 9 WOTC",
+    "Blastoise EX XY Base Set 142/146 PSA 9",
+    "Blastoise 2/102 PSA 9 Base Set WOTC No Stage",
+    "Blastoise 2/102 PSA 9 Base Set WOTC lot",
+  ]) assert.equal(accepted(title), false, title);
+  assert.equal(saleMatchesCanonicalIdentity({ title: "Base Set Magneton PSA 9" },
+    { ...card, name: "Magneton", number: "9" }, { ...lookup, name: "Magneton", number: "9/102" }), false);
+});
+
+test("printed set codes and label abbreviations are constrained by the resolved set", () => {
+  const examples = [
+    ["Charizard ex", "SV: Scarlet & Violet 151", "199/165", "Special Illustration Rare", "2023 POKEMON MEW EN-151 SPECIAL ILLUSTRATION RARE #199 CHARIZARD EX PSA 10", "MEW", "SSP"],
+    ["Pikachu ex", "SV08: Surging Sparks", "238/191", "Special Illustration Rare", "2024 Pokemon SSP EN-Surging Sparks Pikachu ex SIR #238 PSA GEM MT 10", "SSP", "OBF"],
+    ["Charizard", "Intense Fight in the Destroyed Sky", "092/092", "Ultra Rare", "2008 Pokemon Japanese Stormfront-1st Ed Charizard Holo #092 PSA 10", "Stormfront", "Evolutions"],
+    ["Ninetales", "Dragon Frontiers", "8/101", "Holo Rare", "2006 Pokemon EX Dragon Frontiers #8 Ninetales-Holo PSA 9", "#8", "#9"],
+    ["Sky's Rayquaza", "Movie Commemoration VS Pack: Sky-Splitting Deoxys", "003/019", "Common", "2004 Pokemon Japanese Movie Comm VS Pack Sky's Rayquaza #003 PSA 10", "#003", "#004"],
+  ];
+  for (const [name, set, number, rarity, title, word, wrong] of examples) {
+    const [no, total] = number.split("/");
+    const card = { name, set: { name: set }, number: no, total_set_number: total, rarity };
+    const lookup = { name, set, number, language: title.includes("Japanese") ? "ja" : "en",
+      edition: title.includes("1st") ? "first_edition" : "unlimited" };
+    assert.ok(saleMatchesCanonicalIdentity({ title }, card, lookup), title);
+    assert.equal(saleMatchesCanonicalIdentity({ title: title.replace(word, wrong) }, card, lookup), false, title);
+  }
+});
+
+test("printed series survive zero padding, tags and subset fractions without cross-series matches", () => {
+  const lookup = { name: "Flareon", set: "Brilliant Stars Trainer Gallery", number: "TG01/TG30", language: "en" };
+  const card = { name: lookup.name, set: { name: lookup.set }, number: "TG1", total_set_number: "30", language: "English" };
+  assert.equal(matchesPkmnPricesIdentity(card, lookup), true);
+  assert.equal(matchesPkmnPricesIdentity({ ...card, total_set_number: "TG030" }, lookup), true);
+  for (const wrong of [{ number: "1" }, { number: "GG01" }, { total_set_number: "GG30" }])
+    assert.equal(matchesPkmnPricesIdentity({ ...card, ...wrong }, lookup), false);
+  const matches = number => saleMatchesCanonicalIdentity({title: "Flareon Brilliant Stars " + number + " PSA 10"}, card, lookup);
+  for (const good of ["TG01/TG30", "TG1/30", "#tg1", "TG01"]) assert.ok(matches(good), good);
+  for (const bad of ["1/30", "#1", "#GG01", "#TG02", "TG01/GG30", "TG01/TG30 #GG01", "TG01/TG31"])
+    assert.equal(matches(bad), false, bad);
+  assert.equal(saleMatchesCanonicalIdentity({ title: "Flareon TG01/TG30" }, card, lookup), false);
+  for (const [name, set, number, titleNumber] of [
+    ["Grookey", "SWSH Black Star Promos", "SWSH001", "SWSH1"],
+    ["Ninetales", "Aquapolis", "H19", "H019"],
+    ["Pikachu", "Base Set", "12a", "012A"],
+  ]) {
+    const promo = {name, set:{name:set}, number};
+    const matches = token => saleMatchesCanonicalIdentity({title: name + " " + set + " #" + token},
+      promo, { name, set, number, language:"en" });
+    assert.equal(matches(titleNumber), true, number);
+    assert.equal(matches(titleNumber.replace(/[a-z]/gi, "")), false);
+  }
+});
+
+test("slab descriptions stay separate from the card name, grade, and number", () => {
+  const card = {name:"Pikachu", number:"25", set:{name:"Base Set"}, total_set_number:"102"};
+  for (const [label, grade] of [["POOR",1],["GOOD",2],["VG",3],["VG-EX",4],["EX",5],["EX-MT",6],["NM",7],["NM-MT",8],["MINT",9],["GEM MT",10]]) {
+    const lookup = {name:card.name, set:"Base Set", number:"25/102", language:"en", variant:"Normal", grade:String(grade), grader:"PSA", gradeQualifier:""};
+    const sale = normalizePkmnPricesSale({ title:"Pikachu Base Set #25 PSA " + label + " " + grade,
+      price:15, sold_at:"2026-11-01", currency:"USD", listing_url:"https://www.ebay.com/itm/123456789010",
+      attribution:"exact", variant:"Normal", grader:"PSA", grade:grade + ".0" });
+    assert.equal(sale.grade,String(grade));
+    assert.equal(saleMatchesLookup(sale,lookup),true,label);
+    assert.equal(saleMatchesCanonicalIdentity(sale,card,lookup),true,label);
+    assert.equal(saleMatchesLookup({...sale,grade:"9.5"},lookup),false);
+    assert.equal(saleMatchesLookup({...sale,title:sale.title+" CGC 10"},lookup),false);
+    assert.equal(saleMatchesCanonicalIdentity({...sale,title:sale.title.replace("#25 ","")},card,lookup),false);
+    assert.equal(saleMatchesCanonicalIdentity(sale,card,{...lookup,name:"Pikachu ex"}),false);
+  }
+});

@@ -126,12 +126,27 @@ def import_feed(db, source, data):
     checkpoint(db, "", source, "ok", observed)
 
 
+def feed_due(last, now):
+    if not last:
+        return True
+    checked, as_of = last
+    start = now // DAY * DAY
+    if checked < start or not as_of:
+        return True
+    published = datetime.fromisoformat(as_of).timestamp()
+    if published >= start:
+        return False
+    # A check just after midnight can still see yesterday's publication.
+    # Each feed has its own publication time. Allow one check after that
+    # time, then back off if the publisher is late. No scheduled polling.
+    expected = start + published % DAY + 15 * 60
+    return now >= expected and (checked < expected or now - checked >= 6 * 3600)
+
+
 def collect_bulk(db, get=fetch):
     for source, url in FEEDS.items():
-        # The public feed is published by calendar day. A run that finishes a
-        # few seconds late must not cause tomorrow's scheduled import to skip.
-        checked = db.execute("SELECT checked FROM checks WHERE context='' AND source=? AND status='ok'", (source,)).fetchone()
-        if not checked or checked[0] // DAY != time.time() // DAY:
+        last = db.execute("SELECT checked,as_of FROM checks WHERE context='' AND source=? AND status='ok'", (source,)).fetchone()
+        if feed_due(last, time.time()):
             body = get(url)
             with db:
                 import_feed(db, source, body)
@@ -366,7 +381,8 @@ def guide_link(db, card, get, pause):
         pause(0.5)
 
 
-def collect_inventory(db, cards, token=None, get=fetch, pause=time.sleep, sales_only=False, resolve_products=False):
+def collect_inventory(db, cards, token=None, get=fetch, pause=time.sleep, sales_only=False, resolve_products=False,
+                      continuations=None):
     counts = Counter()
     auctions = json.loads((ROOT / "lib/auction-references.json").read_text())
     paused = False
@@ -426,6 +442,8 @@ def collect_inventory(db, cards, token=None, get=fetch, pause=time.sleep, sales_
                 with db:
                     status = store_provider(db, key, source, body)
                     checkpoint(db, key, source, status)
+                if source == "sales" and status == "partial" and continuations is not None:
+                    continuations[key] = (body.get("receivedCount", 0), len(body["sales"]))
                 counts[source + "_" + status] += 1
                 if status == "rate_limited":
                     paused = True
@@ -439,6 +457,107 @@ def collect_inventory(db, cards, token=None, get=fetch, pause=time.sleep, sales_
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 counts[source + "_error_" + type(exc).__name__] += 1
             pause(3.1)
+    return counts
+
+
+def collect_history(db, cards, token, *, passes=8, resolve_products=False, get=fetch, pause=time.sleep):
+    """Finish active cursors only. A stalled, failed or throttled run is resumable."""
+    counts, pending = Counter(), {}
+    for n in range(passes):
+        batch = cards if not n else {key: cards[key] for key in pending}
+        following = {}
+        outcome = collect_inventory(db, batch, token, get, pause, sales_only=n > 0,
+                                    resolve_products=resolve_products, continuations=following)
+        counts.update(outcome)
+        if not token or not following or any(k.startswith("http_") or "rate_limited" in k for k in outcome):
+            break
+        for key in list(following):
+            if key in pending and not any(a > b for a, b in zip(following[key], pending[key])):
+                del following[key]
+                counts["sales_stalled"] += 1
+        if not following:
+            break
+        pending = following
+    return counts
+
+
+def coverage_printings(cards):
+    """One key per confirmed printing, shared by every slab label and raw condition."""
+    result = {}
+    for card in cards.values():
+        if not exact(card):
+            continue
+        printing = {k: card[k] for k in ("name", "set", "number", "language", "variant",
+                                         "finish", "edition", "promoType")}
+        key = hashlib.sha256(compact(printing).encode()).hexdigest()
+        for field in ("pkmnpricesId", "tcgplayerId"):
+            if field in card:
+                printing[field] = card[field]
+        if key not in result or "pkmnpricesId" in printing:
+            result[key] = printing
+    return result
+
+
+def collect_coverage(db, cards, token, batches, get=fetch, pause=time.sleep):
+    """Use the app's shared per-product archive. Never send a customer identifier."""
+    counts = Counter()
+    queue = []
+    for key, printing in coverage_printings(cards).items():
+        if fresh(db, key, "coverage"):
+            counts["cached_coverage"] += 1
+            continue
+        last = db.execute("SELECT checked FROM checks WHERE context=? AND source='coverage'", (key,)).fetchone()
+        queue.append((last[0] if last else 0, key, printing))
+    queue.sort()
+    if not token:
+        counts["needs_session_coverage"] = len(queue)
+        return counts
+    progress = {}
+    for _ in range(batches):
+        if not queue:
+            break
+        _, key, printing = queue.pop(0)
+        args = {"phase": "coverage", "lookup": compact({**printing, "clientId": key})}
+        try:
+            result = get(MICA + "/api/sales?" + urlencode(args), token)
+            if result.get("clientId") != key:
+                raise ValueError("Different card returned")
+            report = result["coverage"]
+            if report is None:
+                counts["coverage_unmatched"] += 1
+                with db:
+                    checkpoint(db, key, "coverage", "no_records")
+            else:
+                pages = report["pagesRead"]
+                if (not str(report["cardId"]).isdigit() or type(pages) is not int or pages < 1 or
+                        type(report["hasMore"]) is not bool or not isinstance(report["groups"], list)):
+                    raise ValueError("Unusable market coverage")
+                status = "partial" if report["hasMore"] else "ok"
+                with db:
+                    checkpoint(db, key, "coverage", status, report["retrievedAt"])
+                    # Counts are diagnostics. The shared server archive keeps the actual
+                    # sales and revalidates each label when a user requests a price.
+                    store_snapshot(db, key, "coverage", report["retrievedAt"][:10],
+                                   {"printing": printing, **report})
+                counts["coverage_batches"] += 1
+                if not report["hasMore"]:
+                    counts["coverage_complete"] += 1
+                    counts["coverage_tiers"] += len(report["groups"])
+                elif pages <= progress.get(key, 0):
+                    counts["coverage_stalled"] += 1
+                else:
+                    progress[key] = pages
+                    queue.append((0, key, printing))
+        except HTTPError as exc:
+            counts["coverage_http_" + str(exc.code)] += 1
+            if exc.code in (401, 403, 429) or exc.code >= 500:
+                break
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            counts["coverage_error_" + type(exc).__name__] += 1
+            break
+        if queue:
+            pause(3.1)
+    counts["coverage_remaining"] = len(queue)
     return counts
 
 
@@ -516,13 +635,17 @@ def main():
     parser.add_argument("--export-guide", type=Path, help="Export 64 sharded current raw EUR product-reference files")
     parser.add_argument("--history-from", type=date.fromisoformat, help="Optional first day of TCGplayer USD raw price backfill (from 2024-02-08)")
     parser.add_argument("--history-through", type=date.fromisoformat, help="Last backfill day, inclusive; defaults to --history-from")
-    parser.add_argument("--archive-passes", type=int, default=1, help="Maximum rounds per invocation of resumable sold-history backfill (1 to 50)")
+    parser.add_argument("--archive-passes", type=int, default=8, help="Maximum rounds per invocation of resumable sold-history backfill (1 to 50)")
+    parser.add_argument("--coverage-batches", type=int, default=0,
+                        help="Also collect all grades and raw sales by printing, capped at this many server batches (0 to 100)")
     parser.add_argument("--history-step", type=int, default=1, help="Days between observations; e.g. 7 for weekly samples")
     parser.add_argument("--resolve-products", action="store_true",
                         help="Look up missing Cardmarket IDs for backup rows using the public Mica catalog")
     args = parser.parse_args()
     if not 1 <= args.archive_passes <= 50:
         parser.error("--archive-passes must be from 1 to 50")
+    if not 0 <= args.coverage_batches <= 100 or (args.coverage_batches and not (args.inventory or args.my_inventory)):
+        parser.error("--coverage-batches requires an inventory and a number from 0 to 100")
     if args.history_through and not args.history_from or args.history_step < 1:
         parser.error("Provide --history-from and a positive --history-step")
     if args.history_from and (not (args.inventory or args.my_inventory) or args.history_from < date(2024, 2, 8) or
@@ -544,15 +667,11 @@ def main():
             token = os.environ.get("MICA_ACCESS_TOKEN")
             items = own_inventory(token) if args.my_inventory else json.loads(args.inventory.read_text())
             cards = inventory(items)
-            batch = collect_inventory(db, cards, token, resolve_products=args.my_inventory or args.resolve_products)
+            batch = collect_history(db, cards, token, passes=args.archive_passes,
+                                    resolve_products=args.my_inventory or args.resolve_products)
             counts.update(batch)
-            for _ in range(1, args.archive_passes):
-                if not token or not batch.get("sales_partial") or any(k.startswith("http_") or "rate_limited" in k for k in batch):
-                    break
-                pending = {key: card for key, card in cards.items() if db.execute(
-                    "SELECT 1 FROM checks WHERE context=? AND source='sales' AND status='partial'", (key,)).fetchone()}
-                batch = collect_inventory(db, pending, token, sales_only=True)
-                counts.update(batch)
+            if args.coverage_batches and not any(k.startswith("http_") or "rate_limited" in k for k in batch):
+                counts.update(collect_coverage(db, cards, token, args.coverage_batches))
             counts["inventory_contexts"] = len(cards)
             for key in cards:
                 if db.execute("SELECT 1 FROM sales WHERE context=? LIMIT 1", (key,)).fetchone():

@@ -551,10 +551,13 @@ test("sparse and invalid synthetic rows stay unavailable", async () => {
   });
   assert.equal(result.output.body.receivedCount, 10);
   assert.equal(result.output.body.acceptedCount, 2); // EUR survives API identity checks.
+  // The contradictory non-holo title is rejected with the printing mismatch.
+  assert.ok(result.output.body.upstreamExclusions.some(row =>
+    row.id === "pkmnprices:" + (invalid[3].ebay_listing_id || invalid[3].id) && row.reason === "context_mismatch"));
   assert.deepEqual(result.output.body.exclusions, {
     normalizationRejected: 0,
-    contextMismatch: 4,
-    canonicalIdentityMismatch: 4,
+    contextMismatch: 5,
+    canonicalIdentityMismatch: 3,
   });
   assert.equal(result.valuation.status, "insufficient");
   assert.equal(result.valuation.distinctSaleCount, 1);
