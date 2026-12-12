@@ -68,8 +68,14 @@ The app resolves a missing product ID when the collector opens the ungraded guid
 
 Optional TCGplayer raw snapshots begin on February 8, 2024. Each day is fetched once for the requested inventory, regardless of card count. Only dates with a matching observation are stored. Use step 1 for daily observations or step 7 for a weekly sample. Completed card/date lookups are skipped on reruns.
 
+With a history date, `--my-inventory` and `--resolve-products` also look up missing TCGplayer IDs. The collector reads the public English and Japanese set and product catalogs from [TCGCSV](https://tcgcsv.com/faq). It sends only category and set IDs. Each set is downloaded at most once per run. The local database remembers matches and misses for 24 hours. Throttling and service errors stop further catalog requests for that run without caching a miss.
+
+Resolution requires a unique set, card name and full collector number including denominator. The historical row must also match the language category, finish and edition. Unresolved printings, special stamps and ambiguous products stay out. A missing date remains a gap. The local import preserves the original collection and watchlist entries. These USD observations are ungraded product references for internal review. They never count as individual sales, slab estimates or verified raw-condition comps.
+
+If the Pokémon mirror returns HTTP 404 and the host has `/usr/bin/bsdtar`, the collector tries the [original TCGCSV file for that date](https://tcgcsv.com/faq). It streams only Pokémon prices through the same checks and records the actual source URL. The fallback requires no installation on macOS. A throttle or authorization failure never triggers this fallback. Multiple grades referring to one underlying raw product contribute a single observation per price subtype and date.
+
 ```sh
-python3 scripts/collect-market-data.py --inventory /private/path/mica-collection-backup.json \
+python3 scripts/collect-market-data.py --inventory /private/path/mica-collection-backup.json --resolve-products \
   --history-from 2024-02-08 --history-through 2024-03-08 --history-step 7
 ```
 

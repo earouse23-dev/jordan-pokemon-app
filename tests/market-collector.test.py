@@ -233,10 +233,124 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(self.db.execute("select observed from evidence").fetchone()[0], "2025-11")
         self.assertEqual(m.public_auction_snapshot(self.db, "x", {**card,"gradeQualifier":""}, source), 0)
 
+    def test_tcg_lookup_reuses_one_public_set_across_cards_and_grades_and_preserves_the_input(self):
+        first = {**CARD, "externalIds": {}, "certNumber": "private", "notes": "private"}
+        second = {**first, "name": "Pidgeot ex", "number": "225/197", "grade": "9"}
+        items = m.inventory([first, second, {**first, "grade": "9"}, CARD])
+        calls = []
+        def get(url):
+            calls.append(url)
+            if url == "https://tcgcsv.com/tcgplayer/3/groups":
+                return {"results": [{"name":"SV03: Obsidian Flames", "groupId":23228, "categoryId":3}]}
+            self.assertEqual(url, "https://tcgcsv.com/tcgplayer/3/23228/products")
+            return {"results": [
+                dict(name=name, categoryId=3, groupId=23228, productId=product,
+                     extendedData=[{"name":"Number", "value":number}])
+                for name, product, number in [
+                    ("Charizard ex - 223/197", 509980, "223/197"),
+                    ("Charizard ex - 223/198", 2, "223/197"),
+                    ("Charizard - 223/197", 3, "223/197"),
+                    ("Pidgeot ex", 4, "225/197"),
+                ]
+            ]}
+        c = m.Counter()
+        data = m.resolve_tcg_products(self.db, items, c, get, lambda _: None)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(c["tcg_history_resolved"], 3)
+        self.assertEqual(sorted(d["tcgplayerId"] for d in data.values()), ["1","4","509980","509980"])
+        self.assertEqual(sum("tcgplayerId" in d for d in items.values()), 1)
+        self.assertEqual(m.resolve_tcg_products(self.db, items, c, lambda _: self.fail("cache miss")), data)
+        self.assertFalse(self.db.execute("SELECT 1 FROM sales").fetchone())
+
+    def test_tcg_unknown_or_conflicting_prints_never_resolve_and_ambiguous_products_are_held(self):
+        base = {**CARD, "externalIds": {}}
+        invalid = [dict(base, **patch) for patch in (
+            {"edition":"unknown"}, {"number":"223"}, {"promoType":"prerelease"},
+            {"edition":"unlimited","variant":"1st Edition Holofoil"},
+            {"variant":"Reverse Holofoil"}, {"variant":"Cosmos Holofoil"},
+            {"language":"es"}, {"catalogMatchPending":True})]
+        items = m.inventory(invalid)
+        self.assertEqual(m.resolve_tcg_products(self.db, items, m.Counter(),
+                                               lambda _:self.fail("unexpected request")), items)
+        products = [dict(name="Charizard ex", categoryId=3, groupId=123, productId=n,
+                         extendedData=[{"name":"Number","value":"223/197"}]) for n in (20,21)]
+        def get(url):
+            if url.endswith("/groups"):
+                return {"results":[dict(name=base["set"],categoryId=3,groupId=123),
+                                   dict(name=base["set"]+" Trainer Gallery",categoryId=3,groupId=124)]}
+            return {"results":products}
+        items = m.inventory([base])
+        stats = m.Counter()
+        self.assertEqual(m.resolve_tcg_products(self.db, items, stats, get, lambda _:None), items)
+        self.assertEqual(stats["tcg_history_unmatched"], 1)
+        self.assertEqual(m.resolve_tcg_products(self.db, items, stats, lambda _:self.fail("cache miss")), items)
+
+    def test_tcg_numeric_aliases_require_exact_number_set_and_category(self):
+        def card(name, number, product, group=1434, category=3):
+            return dict(name=name, productId=product, groupId=group, categoryId=category,
+                        extendedData=[{"name":"Number","value":number}])
+        products = [card("Espeon (1)", "01/75", 85316), card("Espeon (17)", "1/75", 42),
+                    card("Espeon","1/75",43,group=100),card("Espeon","1/75",44,category=85),
+                    card("Umbreon VMAX (Alternate Art Secret)", "215/203", 246723)]
+        idx = m.tcg_index(products,3,1434)
+        self.assertEqual(idx[("espeon","1/75")], {85316})
+        self.assertEqual(idx[("umbreon vmax","215/203")], {246723})
+        self.assertEqual(m.tcg_number("TG01/TG30"),"tg1/tg30")
+        self.assertEqual(m.tcg_number("#001 / 075"),"1/75")
+        self.assertNotEqual(m.tcg_set("Base Set"),m.tcg_set("Base Set (Shadowless)"))
+        self.assertEqual(m.tcg_set("SV: Scarlet & Violet 151"),"151")
+
+    def test_tcg_throttle_does_not_cache_a_negative_or_fall_through_to_another_group(self):
+        items = m.inventory([{**CARD,"externalIds":{}},{**CARD,"externalIds":{},"language":"ja"}])
+        def limited(url):
+            raise m.HTTPError(url,429,"rate limit",{},None)
+        counts = m.Counter()
+        self.assertEqual(m.resolve_tcg_products(self.db, items, counts, limited), items)
+        self.assertEqual(counts["tcg_catalog_http_429"], 1)
+        self.assertFalse(self.db.execute("SELECT 1 FROM tcgplayer_links").fetchone())
+
+    def test_only_a_missing_mirror_date_uses_the_original_archive_and_keeps_provenance(self):
+        lookup = m.inventory([CARD])
+        requests = []
+        def download(url, **opts):
+            requests.append(url)
+            if "githubusercontent" in url:
+                raise m.HTTPError(url, 404, "missing", {}, None)
+            return b"fixture"
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w") as archive:
+            payload = json.dumps({"results":[dict(productId=1,subTypeName="Holofoil",marketPrice=99)]}).encode()
+            info = tarfile.TarInfo("2026-10-08/3/23228/prices")
+            info.size = len(payload)
+            archive.addfile(info, io.BytesIO(payload))
+        with patch.object(m, "BSDTAR") as tool, patch.object(m,"pokemon_price_stream",return_value=raw.getvalue()):
+            tool.is_file.return_value = False
+            with self.assertRaises(m.HTTPError):
+                m.import_tcg_day(self.db, lookup, "2026-10-08", download)
+            self.assertEqual(len(requests),1)
+            tool.is_file.return_value = True
+            self.assertEqual(m.import_tcg_day(self.db, lookup, "2026-10-08", download),1)
+            self.assertEqual(len(requests),3)
+            self.assertEqual(requests[-1],"https://tcgcsv.com/archive/tcgplayer/prices-2026-10-08.ppmd.7z")
+            observed, value = self.db.execute("select observed,payload from evidence").fetchone()
+            self.assertEqual((observed,json.loads(value)["archiveUrl"]),("2026-10-08",requests[-1]))
+            def throttle(url, **opts):
+                requests.append(url)
+                raise m.HTTPError(url,429,"limited",{},None)
+            with self.assertRaises(m.HTTPError):
+                m.import_tcg_day(self.db, lookup, "2026-10-09", throttle)
+            self.assertEqual(len(requests),4)
+            self.assertEqual(self.db.execute("SELECT count(*) FROM checks").fetchone()[0],1)
+        with self.assertRaises(ValueError):
+            m.pokemon_price_stream("2026-10-09",b"not an archive")
+
     def test_archive_uses_exact_product_language_and_subtype_and_skips_cached_days(self):
         rows = [{"productId":1,"subTypeName":"Holofoil","marketPrice":48},
                 {"productId":1,"subTypeName":"Reverse Holofoil","marketPrice":2},
-                {"productId":99,"subTypeName":"Holofoil","marketPrice":8}]
+                {"productId":1,"subTypeName":"Unlimited 1st Edition Holofoil","marketPrice":999},
+                {"productId":1,"subTypeName":"1st Edition Holofoil","marketPrice":140},
+                {"productId":99,"subTypeName":"Holofoil","marketPrice":8},
+                {"productId":True,"subTypeName":"Holofoil","marketPrice":500}]
         raw = io.BytesIO()
         with tarfile.open(fileobj=raw, mode="w:gz") as archive:
             for category, data in (("3", rows), ("85", [{**rows[0], "marketPrice":200}])):
@@ -244,11 +358,17 @@ class CollectorTests(unittest.TestCase):
                 info = tarfile.TarInfo("2024-02-08/" + category + "/1337/prices")
                 info.size = len(payload)
                 archive.addfile(info, io.BytesIO(payload))
-        lookup = m.inventory([CARD])
+        # Two different grade lookups share the same ungraded observation.
+        lookup = m.inventory([CARD, dict(CARD, grade="8")])
         self.assertEqual(m.import_tcg_day(self.db, lookup, "2024-02-08", lambda *a, **kw:raw.getvalue()), 1)
         self.assertEqual(m.import_tcg_day(self.db, lookup, "2024-02-08", lambda *_:self.fail("unexpected download")), 0)
         row = json.loads(self.db.execute("select payload from evidence").fetchone()[0])
         self.assertEqual((row["marketPrice"], row["scope"]), (48,"raw_product"))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM evidence").fetchone()[0], 2)
+        first = m.inventory([dict(CARD, edition="first_edition", variant="1st Edition Holofoil")])
+        self.assertEqual(m.import_tcg_day(self.db, first, "2024-02-08", lambda *a, **kw:raw.getvalue()), 1)
+        priced = json.loads(self.db.execute("SELECT payload FROM evidence WHERE context=?", (next(iter(first)),)).fetchone()[0])
+        self.assertEqual(priced["marketPrice"], 140)
 
 
 if __name__ == "__main__":

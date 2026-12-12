@@ -7,9 +7,11 @@ import math
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import tarfile
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryFile
+from threading import Timer
 import time
 import unicodedata
 from collections import Counter
@@ -63,6 +65,7 @@ CREATE TABLE IF NOT EXISTS guide (
 CREATE INDEX IF NOT EXISTS guide_by_product ON guide(product_id, day);
 CREATE TABLE IF NOT EXISTS inventory (context TEXT PRIMARY KEY, identity TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cardmarket_links (lookup TEXT PRIMARY KEY, product_id INTEGER, checked REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS tcgplayer_links (lookup TEXT PRIMARY KEY, product_id INTEGER, checked REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS sales (
     context TEXT, source TEXT, sale_id TEXT, payload TEXT NOT NULL, PRIMARY KEY(context, source, sale_id)
 );
@@ -563,33 +566,180 @@ def collect_coverage(db, cards, token, batches, get=fetch, pause=time.sleep):
 
 PRINTINGS = {"normal": "normal", "nonholo": "normal", "nonholofoil": "normal",
              "holofoil": "holofoil", "reverseholofoil": "reverseholofoil"}
+TCG_CATEGORIES = {"en": 3, "ja": 85}
 
 
 def tcg_subtype(card):
     finish = PRINTINGS.get(re.sub(r"[ _-]+", "", card["finish"].lower()))
     if not finish or card["promoType"] != "none" or card["edition"] not in ("first_edition", "unlimited"):
         return None
+    variant = re.sub(r"[ _-]+", "", card["variant"].lower())
+    for marker, edition in (("1stedition", "first_edition"), ("firstedition", "first_edition"), ("unlimited", "unlimited")):
+        if variant.startswith(marker):
+            if card["edition"] != edition:
+                return None
+            variant = variant[len(marker):]
+            break
+    if PRINTINGS.get(variant) != finish:
+        return None
     return ("1stedition" if card["edition"] == "first_edition" else "") + finish
 
 
+def tcg_name(value):
+    return " ".join(unicodedata.normalize("NFKC", value).replace("’", "'").casefold().split())
+
+
+def tcg_set(value):
+    # Remove a category code only. Keep qualifiers such as Shadowless, Base Set 2
+    # and Trainer Gallery, even when the card and collector number are identical.
+    name = re.sub(r"^(?:(?:sv|swsh|me)\d*: |ex )", "", tcg_name(value))
+    return "151" if name == "scarlet & violet 151" else name
+
+
+def tcg_number(value):
+    parts = [part.strip() for part in tcg_name(value).removeprefix("#").split("/")]
+    if len(parts) != 2 or not all(re.fullmatch(r"[a-z]{0,5}\d{1,6}[a-z]?", p) for p in parts):
+        return None
+    return "/".join(re.sub(r"^([a-z]*)0+(?=\d)", r"\1", p) for p in parts)
+
+
+def tcg_index(products, category, group):
+    result = {}
+    for item in products:
+        if item.get("categoryId") != category or item.get("groupId") != group or not valid_id(item.get("productId")):
+            continue
+        numbers = {tcg_number(prop["value"]) for prop in item.get("extendedData") or []
+                   if prop.get("name") == "Number" and isinstance(prop.get("value"), str)}
+        if len(numbers) != 1 or None in numbers:
+            continue
+        number = numbers.pop()
+        name = tcg_name(item["name"])
+        aliases = {name, re.sub(r" \((?:alternate (?:full art|art secret)|delta species)\)$", "", name)}
+        base, separator, printed = name.rpartition(" - ")
+        if separator and tcg_number(printed) == number:
+            aliases.add(base)
+        suffix = re.fullmatch(r"(.+) \((\d+)\)", name)
+        if suffix and str(int(suffix[2])) == number.split("/")[0]:
+            aliases.add(suffix[1])
+        for alias in aliases:
+            result.setdefault((alias, number), set()).add(item["productId"])
+    return result
+
+
+def resolve_tcg_products(db, cards, counts, get=fetch, pause=time.sleep):
+    """Resolve missing IDs for raw history only. No user data goes to TCGCSV."""
+    result = dict(cards)
+    catalogs, indexes = {}, {}
+
+    def read(path):
+        response = get("https://tcgcsv.com/tcgplayer/" + path)
+        pause(1)
+        if not isinstance(response.get("results"), list) or not response["results"]:
+            raise ValueError("TCGCSV catalog unavailable")
+        return response["results"]
+
+    for key, card in cards.items():
+        category = TCG_CATEGORIES.get(card["language"])
+        number = tcg_number(card["number"])
+        if card.get("tcgplayerId") or not category or not number or not exact(card) or not tcg_subtype(card):
+            continue
+        name, expansion = tcg_name(card["name"]), tcg_set(card["set"])
+        lookup = compact([category, expansion, name, number])
+        cached = db.execute("SELECT product_id FROM tcgplayer_links WHERE lookup=? AND checked>?",
+                            (lookup, time.time() - DAY)).fetchone()
+        if cached:
+            product = cached[0]
+        else:
+            try:
+                if category not in catalogs:
+                    catalogs[category] = read(f"{category}/groups")
+                groups = {row["groupId"] for row in catalogs[category]
+                          if row.get("categoryId") == category and valid_id(row.get("groupId"))
+                          and tcg_set(row["name"]) == expansion}
+                product = None
+                if len(groups) == 1:
+                    group = groups.pop()
+                    if (category, group) not in indexes:
+                        indexes[category, group] = tcg_index(read(f"{category}/{group}/products"), category, group)
+                    ids = indexes[category, group].get((name, number), set())
+                    if len(ids) == 1:
+                        product = next(iter(ids))
+            except HTTPError as exc:
+                counts["tcg_catalog_http_" + str(exc.code)] += 1
+                break
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                counts["tcg_catalog_error_" + type(exc).__name__] += 1
+                break
+            with db:
+                db.execute("INSERT OR REPLACE INTO tcgplayer_links VALUES(?,?,?)", (lookup, product, time.time()))
+        if product:
+            result[key] = {**card, "tcgplayerId": str(product)}
+            counts["tcg_history_resolved"] += 1
+        else:
+            counts["tcg_history_unmatched"] += 1
+    return result
+
+
+BSDTAR = Path("/usr/bin/bsdtar")
+
+
+def pokemon_price_stream(day, payload):
+    """Repack just the two Pokémon categories. Never extract paths to disk."""
+    if not payload.startswith(b"7z\xbc\xaf'\x1c"):
+        raise ValueError("Invalid original TCGCSV archive")
+    limit = 64 * 1024 * 1024
+    command = [str(BSDTAR), "-cf", "-", "--format=ustar"]
+    for category in TCG_CATEGORIES.values():
+        command.extend(["--include", f"{day}/{category}/*/prices"])
+    # A seekable input lets the system reader handle solid 7z archives.
+    with TemporaryFile() as source:
+        source.write(payload)
+        source.seek(0)
+        with subprocess.Popen([*command, "@-"], stdin=source, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as reader:
+            timer = Timer(60, reader.kill)
+            timer.start()
+            try:
+                data = reader.stdout.read(limit + 1)
+                if len(data) > limit or reader.wait() != 0:
+                    raise ValueError("Failed to read original TCGCSV archive")
+                return data
+            finally:
+                timer.cancel()
+                if reader.poll() is None:
+                    reader.kill()
+
+
 def import_tcg_day(db, cards, day, download=fetch_bytes):
+    if date.fromisoformat(day).isoformat() != day:
+        raise ValueError("Expected a calendar date")
     source = "tcgplayer_raw_history"
     targets = {}
     for key, card in cards.items():
         product, subtype = card.get("tcgplayerId"), tcg_subtype(card)
-        category = {"en": "3", "ja": "85"}.get(card["language"])
+        category = TCG_CATEGORIES.get(card["language"])
         if (not exact(card) or not product or not category or not subtype or
             db.execute("SELECT 1 FROM checks WHERE context=? AND source=?", (key, source + ":" + day)).fetchone()):
             continue
-        targets.setdefault((category, int(product), subtype), []).append(key)
+        targets.setdefault((str(category), int(product), subtype), []).append(key)
     if not targets:
         return 0
     url = ("https://raw.githubusercontent.com/landonrroy/pokefolio-data/main/data/"
            + day[:4] + "/prices-" + day + ".tar.gz")
-    payload = download(url, limit=8 * 1024 * 1024)
+    mode = "r|gz"
+    try:
+        payload = download(url, limit=8 * 1024 * 1024)
+    except HTTPError as exc:
+        # The smaller Pokémon-only mirror occasionally misses entire weeks.
+        # Only a missing day warrants a fallback. Never retry a throttle here.
+        if exc.code != 404 or not BSDTAR.is_file():
+            raise
+        url = f"https://tcgcsv.com/archive/tcgplayer/prices-{day}.ppmd.7z"
+        payload = pokemon_price_stream(day, download(url, limit=16 * 1024 * 1024))
+        mode = "r|"
     matches = {}
     read_bytes = categories = 0
-    with tarfile.open(fileobj=io.BytesIO(payload), mode="r|gz") as archive:
+    with tarfile.open(fileobj=io.BytesIO(payload), mode=mode) as archive:
         for member in archive:
             read_bytes += member.size
             if read_bytes > 64 * 1024 * 1024:
@@ -603,7 +753,11 @@ def import_tcg_day(db, cards, day, download=fetch_bytes):
             for row in json.load(archive.extractfile(member))["results"]:
                 subtype = re.sub(r"[ _-]+", "", str(row.get("subTypeName", "")).lower())
                 # Early TCGplayer releases explicitly name the unlimited edition.
+                if subtype.startswith("unlimited1stedition"):
+                    continue
                 subtype = subtype.removeprefix("unlimited")
+                if not valid_id(row.get("productId")):
+                    continue
                 source_id = (parts[1], row["productId"], subtype)
                 if source_id not in targets:
                     continue
@@ -623,7 +777,8 @@ def import_tcg_day(db, cards, day, download=fetch_bytes):
                 if target in matches:
                     store_snapshot(db, key, source, day, matches[target])
                 checkpoint(db, key, source + ":" + day, "ok" if target in matches else "no_records")
-    return sum(len(targets[target]) for target in matches)
+    # The same underlying observation may be linked to several different slabs.
+    return len(matches)
 
 
 def main():
@@ -640,7 +795,7 @@ def main():
                         help="Also collect all grades and raw sales by printing, capped at this many server batches (0 to 100)")
     parser.add_argument("--history-step", type=int, default=1, help="Days between observations; e.g. 7 for weekly samples")
     parser.add_argument("--resolve-products", action="store_true",
-                        help="Look up missing Cardmarket IDs for backup rows using the public Mica catalog")
+                        help="Look up missing Cardmarket IDs and, for historical imports, TCGplayer product IDs")
     args = parser.parse_args()
     if not 1 <= args.archive_passes <= 50:
         parser.error("--archive-passes must be from 1 to 50")
@@ -681,6 +836,8 @@ def main():
                 if db.execute("SELECT 1 FROM checks WHERE context=? AND source='sales' AND status='partial'", (key,)).fetchone():
                     counts["backfills_to_resume"] += 1
             day = args.history_from
+            if day and (args.my_inventory or args.resolve_products):
+                cards = resolve_tcg_products(db, cards, counts)
             while day and day <= (args.history_through or args.history_from):
                 try:
                     counts["archived_raw_prices_added"] += import_tcg_day(db, cards, day.isoformat())
