@@ -892,3 +892,32 @@ test("saving one confirmed slab prices only that identity with unrelated invento
   expect(untouched.tags).toEqual(["preserved"]); expect(untouched.custom_fields).toEqual({ legacy: "preserved" });
   await expect.poll(() => page.evaluate(async url => (await import(url)).state.items.length, appUrl)).toBe(2);
 });
+
+test("native Cardmarket guide reads the bundled asset locally and refreshes at the configured API origin", async ({page}) => {
+  await setup(page);
+  await login(page);
+  const sources = [];
+  const guide = (age, trend) => ({ currency:"EUR", asOf:new Date(Date.now()-age).toISOString(), products: { "574273":{trend} } });
+  await page.route("**/assets/cardmarket/01.json", route => {
+    sources.push(new URL(route.request().url()).origin);
+    return route.fulfill({json:guide(3*86_400_000, 90)});
+  });
+  await page.route(config.apiOrigin + "/api/cards?guideShard=01", route => {
+    sources.push(new URL(route.request().url()).origin);
+    expect(route.request().headers().authorization).toBeUndefined();
+    return route.fulfill({json:guide(0, 95)});
+  });
+  await page.evaluate(async url => {
+    const app = await import(url);
+    app.openCardDetail({id:"base1-4", name:"Charizard", set:"Base Set", number:"4/102", language:"en",
+      cardState:"graded", gradingCompany:"PSA", grade:"10", gradeQualifier:"", currency:"USD", externalIds:{cardmarket:574273},
+      variant:"Holofoil", finish:"holofoil", edition:"unlimited", promoType:"none", identityStatus:"exact",
+      variantOptions:[{label:"Holofoil",finish:"holofoil",edition:"unlimited",promoType:"none",language:"en",status:"exact"}]},
+      false,{cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:"",currency:"USD"});
+  },appUrl);
+  await page.locator(".sold-price-details > summary").click();
+  const details = page.locator(".cardmarket-guide");
+  await details.locator("summary").click();
+  await expect(details).toContainText("€95.00");
+  expect(sources).toEqual([new URL(page.url()).origin, config.apiOrigin]);
+});

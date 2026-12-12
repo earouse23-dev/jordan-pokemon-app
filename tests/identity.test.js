@@ -235,6 +235,10 @@ test("listing titles distinguish finish, edition, language and exact slab grade 
  assert.equal(cardListingTitle(item, printing, { cardState: "graded", gradingCompany: "PSA", grade: "9" }), "1999 · Blastoise · Base Set · #2/102 · Holofoil · Unlimited · English · PSA 9");
  assert.match(cardListingTitle(item, { ...printing, finish: "non_holo", edition: "first_edition" }), /Non-Holo · 1st Edition/);
  assert.match(cardListingTitle(item, {}), /Finish unconfirmed · Edition unconfirmed/);
+ const saved = { ...item, gradingCompany: "CGC", grade: "10", gradeQualifier: "Pristine" };
+ assert.match(cardListingTitle(saved, printing), /CGC 10 Pristine$/);
+ assert.match(cardListingTitle(saved, printing, {cardState:"graded", gradeQualifier:""}), /CGC 10$/);
+ assert.doesNotMatch(cardListingTitle(saved, printing, {cardState:"raw"}), /CGC|Pristine/);
 });
 
 

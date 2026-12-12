@@ -1,7 +1,29 @@
 {
-  "periodStart": "2024-12-04",
-  "periodEnd": "2026-12-05",
+  "periodStart": "2024-12-10",
+  "periodEnd": "2026-12-11",
   "contexts": [
+    {
+      "name": "Rayquaza ☆",
+      "set": "EX Deoxys",
+      "number": "107",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 1186100.0,
+      "sales": 2,
+      "catalogId": "ex8-107",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-11-30",
+          "amount": 1689700.0,
+          "venue": "Goldin",
+          "url": "https://cardtrack.com/card/deoxys/rayquaza-107"
+        }
+      ]
+    },
     {
       "name": "Charizard",
       "set": "Base Set",
@@ -38,6 +60,34 @@
       ]
     },
     {
+      "name": "Mudkip ☆",
+      "set": "Team Rocket Returns",
+      "number": "107",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 815000.0,
+      "sales": 4,
+      "catalogId": "ex7-107",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-11-30",
+          "amount": 436488.0,
+          "venue": "Goldin",
+          "url": "https://cardtrack.com/pokemon/card/team-rocket-returns/mudkip-107"
+        },
+        {
+          "date": "2026-09-21",
+          "amount": 1020000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://www.fanaticscollect.com/weekly/b40f5a24-ad27-11f1-87d6-06d19b0b9c59/2004-pokemon-ex-team-rocket-returns-holo-mudkip-gold-star-107-psa-10-gem-mint"
+        }
+      ]
+    },
+    {
       "name": "Gengar",
       "set": "Legendary Collection",
       "number": "11",
@@ -51,6 +101,28 @@
           "amount": 705000.0,
           "venue": "Alt",
           "url": "https://cardtrack.com/pokemon/card/legendary-collection/gengar-11"
+        }
+      ]
+    },
+    {
+      "name": "Lugia-EX",
+      "set": "Plasma Storm",
+      "number": "134",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 534000.0,
+      "sales": 2,
+      "catalogId": "bw8-134",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-12-07",
+          "amount": 408000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/plasma-storm/lugia-ex-134"
         }
       ]
     },
@@ -90,7 +162,29 @@
           "date": "2026-09-18",
           "amount": 575000.0,
           "venue": "Heritage Auctions",
-          "url": "https://cardtrack.com/data/record-sales"
+          "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-charizard-3-legendary-collection-psa-trading-card-game-gem-mint-10-wizards-of-the-coast-2002-rare-reverse-holo/p/7459-88005.s"
+        }
+      ]
+    },
+    {
+      "name": "Rayquaza",
+      "set": "Call of Legends",
+      "number": "SL10",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 303353.0,
+      "sales": 4,
+      "catalogId": "col1-SL10",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-11-12",
+          "amount": 368207.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/call-of-legends/rayquaza-sl10"
         }
       ]
     },
@@ -180,6 +274,94 @@
       ]
     },
     {
+      "name": "Pikachu",
+      "set": "Rising Rivals",
+      "number": "112",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 210000.0,
+      "sales": 3,
+      "catalogId": "pl2-112",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-12-03",
+          "amount": 210000.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/rising-rivals/pikachu-112"
+        }
+      ]
+    },
+    {
+      "name": "Mewtwo-EX",
+      "set": "Next Destinies",
+      "number": "98",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 203750.0,
+      "sales": 2,
+      "catalogId": "bw4-98",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-10-01",
+          "amount": 292500.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/next-destinies/mewtwo-ex-98"
+        }
+      ]
+    },
+    {
+      "name": "Treecko ☆",
+      "set": "Team Rocket Returns",
+      "number": "109",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 194286.0,
+      "sales": 9,
+      "catalogId": "ex7-109",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-11-20",
+          "amount": 174000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/team-rocket-returns/treecko-109"
+        }
+      ]
+    },
+    {
+      "name": "Surfing Pikachu",
+      "set": "Rising Rivals",
+      "number": "114",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 183000.0,
+      "sales": 2,
+      "catalogId": "pl2-114",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-11-12",
+          "amount": 198000.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/rising-rivals/surfing-pikachu-114"
+        }
+      ]
+    },
+    {
       "name": "Slowking",
       "set": "Neo Genesis",
       "number": "14",
@@ -197,6 +379,28 @@
       ]
     },
     {
+      "name": "Snorlax LV.X",
+      "set": "Rising Rivals",
+      "number": "111",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 180000.0,
+      "sales": 4,
+      "catalogId": "pl2-111",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-10-26",
+          "amount": 103700.0,
+          "venue": "Goldin",
+          "url": "https://cardtrack.com/pokemon/card/rising-rivals/snorlax-lv-x-111"
+        }
+      ]
+    },
+    {
       "name": "Gyarados",
       "set": "Legendary Collection",
       "number": "12",
@@ -210,6 +414,28 @@
           "amount": 120257.0,
           "venue": "Alt",
           "url": "https://cardtrack.com/pokemon/card/legendary-collection/gyarados-12"
+        }
+      ]
+    },
+    {
+      "name": "Kyogre",
+      "set": "Call of Legends",
+      "number": "SL6",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 158250.0,
+      "sales": 4,
+      "catalogId": "col1-SL6",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-11-26",
+          "amount": 280500.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/call-of-legends/kyogre-sl6"
         }
       ]
     },
@@ -248,6 +474,56 @@
       ]
     },
     {
+      "name": "Charizard ☆ δ",
+      "set": "Dragon Frontiers",
+      "number": "100",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 147600.0,
+      "sales": 16,
+      "catalogId": "ex15-100",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-11-30",
+          "amount": 296188.0,
+          "venue": "Goldin",
+          "url": "https://cardtrack.com/card/dragon-frontiers/charizard-100"
+        },
+        {
+          "date": "2026-09-18",
+          "amount": 475000.0,
+          "venue": "Heritage Auctions",
+          "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-gold-star-charizard-100-ex-dragon-frontiers-psa-trading-card-game-gem-mint-10-the-pokemon-company-2006-ultra-rare-holo/p/7459-88001.s"
+        }
+      ]
+    },
+    {
+      "name": "Pikachu ☆",
+      "set": "Holon Phantoms",
+      "number": "104",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 141900.0,
+      "sales": 16,
+      "catalogId": "ex13-104",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-11-30",
+          "amount": 247660.0,
+          "venue": "Goldin",
+          "url": "https://cardtrack.com/card/holon-phantoms/pikachu-104"
+        }
+      ]
+    },
+    {
       "name": "Yanma",
       "set": "Neo Discovery",
       "number": "17",
@@ -261,6 +537,50 @@
           "amount": 216000.0,
           "venue": "Fanatics Collect",
           "url": "https://cardtrack.com/pokemon/card/neo-discovery/yanma-17"
+        }
+      ]
+    },
+    {
+      "name": "Celebi ex",
+      "set": "Unseen Forces",
+      "number": "117",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 120816.0,
+      "sales": 3,
+      "catalogId": "ex10-117",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-12-03",
+          "amount": 126000.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/unseen-forces/celebi-ex-117"
+        }
+      ]
+    },
+    {
+      "name": "Flying Pikachu",
+      "set": "Rising Rivals",
+      "number": "113",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 120000.0,
+      "sales": 3,
+      "catalogId": "pl2-113",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-11-30",
+          "amount": 146400.0,
+          "venue": "Goldin",
+          "url": "https://cardtrack.com/pokemon/card/rising-rivals/flying-pikachu-113"
         }
       ]
     },
@@ -282,6 +602,28 @@
       ]
     },
     {
+      "name": "Gengar LV.X",
+      "set": "Arceus",
+      "number": "97",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 108617.0,
+      "sales": 11,
+      "catalogId": "pl4-97",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-10-26",
+          "amount": 60000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/arceus/gengar-lv-x-97"
+        }
+      ]
+    },
+    {
       "name": "Snorlax",
       "set": "Jungle",
       "number": "11",
@@ -295,6 +637,28 @@
           "amount": 87000.0,
           "venue": "Fanatics Collect",
           "url": "https://cardtrack.com/pokemon/card/jungle/snorlax-11"
+        }
+      ]
+    },
+    {
+      "name": "Arceus LV.X",
+      "set": "Arceus",
+      "number": "95",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 102000.0,
+      "sales": 7,
+      "catalogId": "pl4-95",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-11-12",
+          "amount": 31325.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/arceus/arceus-lv-x-95"
         }
       ]
     },
@@ -316,6 +680,28 @@
       ]
     },
     {
+      "name": "Rayquaza",
+      "set": "Dragons Exalted",
+      "number": "128",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 99586.0,
+      "sales": 7,
+      "catalogId": "bw6-128",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-11-23",
+          "amount": 120000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/dragons-exalted/rayquaza-128"
+        }
+      ]
+    },
+    {
       "name": "Mewtwo",
       "set": "Base Set",
       "number": "10",
@@ -329,6 +715,28 @@
           "amount": 102000.0,
           "venue": "Fanatics Collect",
           "url": "https://cardtrack.com/pokemon/card/base/mewtwo-10"
+        }
+      ]
+    },
+    {
+      "name": "Giratina LV.X",
+      "set": "Platinum",
+      "number": "124",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 90425.0,
+      "sales": 3,
+      "catalogId": "pl1-124",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-10-29",
+          "amount": 90425.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/platinum/giratina-lv-x-124"
         }
       ]
     },
@@ -350,6 +758,100 @@
       ]
     },
     {
+      "name": "Deoxys-EX",
+      "set": "Plasma Freeze",
+      "number": "111",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 87000.0,
+      "sales": 4,
+      "catalogId": "bw9-111",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-12-07",
+          "amount": 66000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://cardtrack.com/pokemon/card/plasma-freeze/deoxys-ex-111"
+        }
+      ]
+    },
+    {
+      "name": "Gyarados ☆ δ",
+      "set": "Holon Phantoms",
+      "number": "102",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 86010.0,
+      "sales": 4,
+      "catalogId": "ex13-102",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-04-20",
+          "amount": 80520.0,
+          "venue": "Goldin",
+          "url": "https://cardtrack.com/card/holon-phantoms/gyarados-102"
+        }
+      ]
+    },
+    {
+      "name": "Mewtwo ☆",
+      "set": "Holon Phantoms",
+      "number": "103",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 85000.0,
+      "sales": 21,
+      "catalogId": "ex13-103",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-11-30",
+          "amount": 152500.0,
+          "venue": "Goldin",
+          "url": "https://cardtrack.com/card/holon-phantoms/mewtwo-103"
+        },
+        {
+          "date": "2026-09-18",
+          "amount": 262500.0,
+          "venue": "Heritage Auctions",
+          "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-gold-star-mewtwo-103-ex-holon-phantoms-psa-trading-card-game-gem-mint-10-the-pokemon-company-2006-ultra-rare-holo/p/7459-88006.s"
+        }
+      ]
+    },
+    {
+      "name": "Mew ex",
+      "set": "Holon Phantoms",
+      "number": "100",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 84000.0,
+      "sales": 11,
+      "catalogId": "ex13-100",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-10-29",
+          "amount": 84000.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/holon-phantoms/mew-ex-100"
+        }
+      ]
+    },
+    {
       "name": "Rayquaza",
       "set": "EX Deoxys",
       "number": "22",
@@ -363,6 +865,28 @@
           "amount": 87750.0,
           "venue": "Alt",
           "url": "https://cardtrack.com/pokemon/card/deoxys/rayquaza-22"
+        }
+      ]
+    },
+    {
+      "name": "Metagross ☆",
+      "set": "Delta Species",
+      "number": "113",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 81000.0,
+      "sales": 9,
+      "catalogId": "ex11-113",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-11-30",
+          "amount": 80249.0,
+          "venue": "Goldin",
+          "url": "https://cardtrack.com/pokemon/card/delta-species/metagross-113"
         }
       ]
     },
@@ -414,6 +938,50 @@
           "amount": 102000.0,
           "venue": "Alt",
           "url": "https://cardtrack.com/pokemon/card/neo-revelation/shining-gyarados-65"
+        }
+      ]
+    },
+    {
+      "name": "Kyogre ☆",
+      "set": "Delta Species",
+      "number": "112",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 76958.0,
+      "sales": 16,
+      "catalogId": "ex11-112",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-11-30",
+          "amount": 79300.0,
+          "venue": "Goldin",
+          "url": "https://cardtrack.com/pokemon/card/delta-species/kyogre-112"
+        }
+      ]
+    },
+    {
+      "name": "Gengar ex",
+      "set": "FireRed & LeafGreen",
+      "number": "108",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 76795.0,
+      "sales": 26,
+      "catalogId": "ex6-108",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-12-03",
+          "amount": 60695.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/firered-leafgreen/gengar-ex-108"
         }
       ]
     },
@@ -486,6 +1054,28 @@
       ]
     },
     {
+      "name": "Rocket's Snorlax ex",
+      "set": "Team Rocket Returns",
+      "number": "104",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "median": 65400.0,
+      "sales": 17,
+      "catalogId": "ex7-104",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-12-03",
+          "amount": 71106.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/team-rocket-returns/rocket-s-snorlax-ex-104"
+        }
+      ]
+    },
+    {
       "name": "Psyduck",
       "set": "Legendary Collection",
       "number": "88",
@@ -504,7 +1094,7 @@
           "date": "2026-09-18",
           "amount": 200000.0,
           "venue": "Heritage Auctions",
-          "url": "https://cardtrack.com/data/record-sales"
+          "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-psyduck-88-legendary-collection-psa-trading-card-game-gem-mint-10-wizards-of-the-coast-2002-reverse-holo/p/7459-88003.s"
         }
       ]
     },
@@ -522,6 +1112,66 @@
           "amount": 84000.0,
           "venue": "Fanatics Collect",
           "url": "https://cardtrack.com/pokemon/card/legendary-collection/charmander-70"
+        }
+      ]
+    },
+    {
+      "catalogId": "ex8-107",
+      "name": "Rayquaza ☆",
+      "set": "Deoxys",
+      "number": "107",
+      "finish": "holofoil",
+      "edition": "unlimited",
+      "language": "en",
+      "grader": "CGC",
+      "grade": "10",
+      "qualifier": "pristine",
+      "results": [
+        {
+          "date": "2026-08-28",
+          "amount": 1020000.0,
+          "venue": "Fanatics Collect",
+          "url": "https://www.fanaticscollect.com/premier/2e2a0268-92b2-11f1-b9c1-0a58a9feac02"
+        }
+      ]
+    },
+    {
+      "catalogId": "lc-9",
+      "name": "Dark Vaporeon",
+      "set": "Legendary Collection",
+      "number": "9",
+      "finish": "reverse_holofoil",
+      "edition": "unlimited",
+      "language": "en",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "results": [
+        {
+          "date": "2026-09-18",
+          "amount": 137500.0,
+          "venue": "Heritage Auctions",
+          "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-dark-vaporeon-9-legendary-collection-psa-trading-card-game-gem-mint-10-wizards-of-the-coast-2002-rare-reverse-holo/p/7459-88002.s"
+        }
+      ]
+    },
+    {
+      "catalogId": "ecard2-H29",
+      "name": "Umbreon",
+      "set": "Aquapolis",
+      "number": "H29",
+      "finish": "holofoil",
+      "edition": "unlimited",
+      "language": "en",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "results": [
+        {
+          "date": "2026-09-18",
+          "amount": 100000.0,
+          "venue": "Heritage Auctions",
+          "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-umbreon-h29-aquapolis-psa-trading-card-game-gem-mint-10-wizards-of-the-coast-2003-rare-holo/p/7459-41001.s"
         }
       ]
     }

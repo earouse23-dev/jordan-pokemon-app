@@ -310,6 +310,13 @@ test("stored producer and source facts revalidate historical and current valuati
   const stored = readExactSoldObservation(computed.row, row, at);
   assert.equal(stored.amount, 120);
   assert.equal(stored.current.estimate, 120);
+  for (const gradeQualifier of [null, undefined, "OC"]) {
+    const updated = { ...row, identity_snapshot: { ...row.identity_snapshot, gradeQualifier } };
+    const previous = readExactSoldObservation(computed.row, updated, at);
+    assert.equal(previous.current, null);
+    assert.equal(previous.saleEvidence, null);
+    assert.equal(previous.contextValidated, false);
+  }
   assert.equal(
     readExactSoldObservation({ ...computed.row, amount: 900 }, row, at),
     null,

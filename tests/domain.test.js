@@ -1769,6 +1769,7 @@ test("graded physical copies group by exact printing, grader, grade, and qualifi
       quantity: 0,
     },
     { ...base, uid: "qualified", gradeQualifier: "OC" },
+    { ...base, uid: "unknown-label", gradeQualifier: null },
     { ...base, uid: "other-printing", collectibleId: "printing-2" },
     { ...base, uid: "other-language", language: "ja" },
     { ...base, uid: "other-variant", variant: "Reverse Holo" },
@@ -1801,6 +1802,15 @@ test("graded physical copies group by exact printing, grader, grade, and qualifi
     ),
     ["no-cert-a", "no-cert-b"],
   );
+});
+
+test("saved and watched slabs preserve unknown, ordinary and qualified labels", () => {
+  const base = { card_state: "graded", grader: "PSA", grade: 10, quantity: 1 };
+  for (const qualifier of [undefined, null, "", "OC"]) {
+    const row = { ...base, identity_snapshot: { gradeQualifier: qualifier } };
+    assert.equal(hydratePosition(row).gradeQualifier, qualifier ?? null);
+    assert.equal(hydrateWatchlistEntry(row).gradeQualifier, qualifier ?? null);
+  }
 });
 
 test("graded-copy hydration preserves exact identity and honest per-copy money", () => {

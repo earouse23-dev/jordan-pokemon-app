@@ -620,7 +620,7 @@ test("internal catalog paging applies exact filters before range and stable orde
   assert.equal(result.hasMore, true);
   assert.ok(
     operations.some(
-      (op) => op[0] === "eq" && op[1] === "name_key" && op[2] === "pikachu",
+      (op) => op[0] === "in" && op[1] === "name_key" && op[2].join("|") === "pikachu|pikachu ☆",
     ),
   );
   assert.ok(
@@ -679,4 +679,17 @@ test("structured slab lookup removes only a separately observed duplicate set su
 test("EX-era slab headers retain the card title and its real suffix", () => {
   assert.equal(parseCatalogQuery({name:"2006 POKEMON EX NINETALES-HOLO DRAGON FRONTIERS",setName:"DRAGON FRONTIERS",collectorNumber:"8",language:"en"}).name,"NINETALES");
   assert.equal(parseCatalogQuery({name:"2005 POKEMON EX RAYQUAZA EX",setName:"Deoxys",collectorNumber:"97",language:"en"}).name,"RAYQUAZA EX");
+});
+
+test("catalog search separates collector-number shorthand from sets, years and slab grades", () => {
+  const mudkip = parseCatalogQuery("Mudkip 107");
+  assert.equal(mudkip.name, "Mudkip");
+  assert.equal(mudkip.localId, "107");
+  assert.equal(parseCatalogQuery("Rayquaza Gold Star 107").name, "Rayquaza ☆");
+  assert.equal(parseCatalogQuery("Mudkip Team Rocket Returns").setName, "Team Rocket Returns");
+  assert.equal(parseCatalogQuery("Deoxys").name, "Deoxys");
+  assert.equal(parseCatalogQuery("Pikachu 151").localId, "");
+  assert.equal(parseCatalogQuery("Charizard 1999").localId, "");
+  assert.equal(parseCatalogQuery("Charizard PSA 10").localId, "");
+  assert.equal(parseCatalogQuery("Porygon2").localId, "");
 });

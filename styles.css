@@ -11922,5 +11922,14 @@ body button:focus-visible, body .inline-source-link:focus-visible, body select:f
 .slab-population th:last-child, .slab-population td { text-align: end; }
 .slab-population tbody th { font-weight: normal; }
 
-.slab-market-estimate { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; margin-top: .75rem; font-variant-numeric: tabular-nums; }
+.slab-market-estimate { margin-top: .75rem; font-variant-numeric: tabular-nums; }
+.slab-market-estimate > summary { padding-block: .7rem; cursor: pointer; }
+.slab-market-estimate > summary small { display: inline-block; margin-inline-start: .5rem; }
+.slab-market-estimate ul { padding-inline-start: 1.25rem; }
+.slab-market-estimate li { margin-block: .35rem; }
 .slab-market-estimate strong { font-size: 1.1rem; }
+
+.cardmarket-guide > summary { cursor: pointer; padding-block: .65rem; }
+.cardmarket-guide [data-guide-body] { display: grid; gap: .7rem; margin-block: .35rem; }
+.cardmarket-guide dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2rem 1rem; margin-block: .3rem; }
+.cardmarket-guide dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }

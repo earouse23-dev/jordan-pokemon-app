@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 240" fill="none" preserveAspectRatio="xMaxYMid slice">
+  <defs>
+    <linearGradient id="metal" x1="0" x2="1">
+      <stop stop-color="#bdeacf" stop-opacity="0"/>
+      <stop offset=".27" stop-color="#bdeacf" stop-opacity=".06"/>
+      <stop offset=".64" stop-color="#f0e2ae" stop-opacity=".24"/>
+      <stop offset=".86" stop-color="#a1e3c2" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#a1e3c2" stop-opacity="0"/>
+    </linearGradient>
+    <path id="cut" d="M0 80C150 20 194 196 350 113S520 -55 764 29" stroke="url(#metal)" stroke-width=".8"/>
+    <g id="row">
+      <use href="#cut"/><use href="#cut" y="6"/><use href="#cut" y="12"/><use href="#cut" y="18"/><use href="#cut" y="24"/>
+    </g>
+    <g id="field">
+      <use href="#row"/><use href="#row" y="30"/><use href="#row" y="60"/><use href="#row" y="90"/>
+      <use href="#row" y="120"/><use href="#row" y="150"/><use href="#row" y="180"/>
+    </g>
+  </defs>
+  <use href="#field" transform="translate(0 -124) skewY(14)"/>
+  <use href="#field" transform="translate(0 180) skewY(-14) scale(1 .8)" opacity=".6"/>
+</svg>

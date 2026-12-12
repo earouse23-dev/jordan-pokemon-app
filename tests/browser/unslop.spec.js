@@ -38,6 +38,18 @@ async function boot(page) {
   }, appUrl);
 }
 
+test('desktop Add cards opens search without covering it with the camera', async ({page}) => {
+  await boot(page);
+  await page.setViewportSize({width:1280,height:850});
+  test.skip(!await page.evaluate(()=>matchMedia('(hover: hover) and (pointer: fine)').matches), 'Touch devices start on camera');
+  await page.locator('.desktop-sidebar [data-sidebar-target="add"]').click();
+  await expect(page.locator('#quickCardSearch')).toBeFocused();
+  await page.locator('#quickCardSearch').pressSequentially('Mudkip 107');
+  await expect(page.locator('#quickCardSearch')).toHaveValue('Mudkip 107');
+  await expect(page.locator('#deviceCameraVideo')).toHaveCount(0);
+  await expect(page.locator('#autoCaptureButton')).toBeVisible();
+});
+
 for (const appearance of ['light', 'dark']) {
   test(`${appearance} screen and form matrix`, async ({page}, info) => {
     await boot(page);
@@ -50,6 +62,24 @@ for (const appearance of ['light', 'dark']) {
         await page.waitForFunction(r=>Number(getComputedStyle(document.querySelector(`#view-${r}`)).opacity)===1,route);
         if(route==='dashboard') await expect(page.locator('#portfolioHistoryChart')).toBeVisible();
         expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),`${appearance} ${width} ${route} overflow`).toBeLessThanOrEqual(1);
+        if (width < 1024 && !process.env.MICA_UNSLOP_BASELINE) {
+          const separation = await page.evaluate(route => {
+            const view = document.querySelector('#view-' + route);
+            const title = view.querySelector(route === 'detail' ? '#detailBack' : 'h1');
+            return title.getBoundingClientRect().top - document.querySelector('.app-header').getBoundingClientRect().bottom;
+          }, route);
+          expect(separation, `${width} ${route} title clears the fixed header`).toBeGreaterThanOrEqual(0);
+        }
+        if (route === 'collection' && width < 760 && !process.env.MICA_UNSLOP_BASELINE) {
+          const tabLayout = await page.locator('.view-tabs').evaluate(group => {
+            const children = [...group.querySelectorAll(':scope > button:not([hidden]), :scope > details > summary')];
+            const bounds = children.map(child => child.getBoundingClientRect());
+            return {top: Math.max(...bounds.map(b => b.top)) - Math.min(...bounds.map(b => b.top)),
+              minTarget: Math.min(...bounds.map(b => Math.min(b.width, b.height)))};
+          });
+          expect(tabLayout.top).toBeLessThan(3);
+          expect(tabLayout.minTarget).toBeGreaterThanOrEqual(44);
+        }
         if(route==='scan') {
           const contained = await page.locator('.add-cards-layout').evaluate(el=>{
             const box=el.getBoundingClientRect();
@@ -60,6 +90,9 @@ for (const appearance of ['light', 'dark']) {
           if(width<760) {
             const spare=await page.locator('.add-cards-layout').evaluate(el=>el.clientWidth-parseFloat(getComputedStyle(el).paddingLeft)-parseFloat(getComputedStyle(el).paddingRight)-el.querySelector('.add-search-panel').getBoundingClientRect().width);
             expect(spare, 'empty search results must not create an implicit phone column').toBeLessThanOrEqual(1);
+            const order = await page.locator('#view-scan').evaluate(view =>
+              ['#chooseCardPhoto', '#quickCardSearch', '#addImportButton'].map(id => view.querySelector(id).getBoundingClientRect().top));
+            expect(order).toEqual([...order].sort((a,b) => a-b));
           }
         }
         if(['detail','dashboard'].includes(route)) await page.waitForFunction(r=>{const c=r==='detail'?polishApp.chartInstance:polishApp.portfolioChartInstance; return !c?.$historyReveal || c.$historyReveal.progress>=1;},route);
@@ -129,12 +162,36 @@ test('portfolio change label stays readable in both themes', async ({page}) => {
   await boot(page);
   for(const appearance of ['light','dark']) {
     await page.evaluate(a=>{document.body.dataset.appearance=a;polishApp.routeTo('dashboard',{instant:true});},appearance);
-    await expect.poll(()=>page.locator('.portfolio-pnl-picker summary').evaluate(el=>{
-      const luminance=value=>value.match(/[\d.]+/g).slice(0,3).map(Number).map(c=>{c/=255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;}).reduce((s,c,i)=>s+c*[.2126,.7152,.0722][i],0);
-      const foreground=luminance(getComputedStyle(el).color);
-      const background=luminance(getComputedStyle(document.querySelector('#view-dashboard')).backgroundColor);
-      return (Math.max(foreground,background)+.05)/(Math.min(foreground,background)+.05);
-    })).toBeGreaterThanOrEqual(4.5);
+    const label = page.locator('.portfolio-pnl-picker summary');
+    await expect(label).toBeVisible();
+    const color = await label.evaluate(el => getComputedStyle(el).color);
+    // The label sits over an engraved gradient. Sample its actual backdrop
+    // without the glyphs instead of testing the unrelated page canvas.
+    const backdrop = await label.screenshot({animations:'disabled', scale:'css',
+      style:'.portfolio-pnl-picker summary { opacity: 0 !important; }'});
+    const minimum = await page.evaluate(async ({png, color}) => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,' + png;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(image,0,0);
+      const {data} = ctx.getImageData(0,0,image.width,image.height);
+      const luminance = rgb => rgb.map(c => {
+        c /= 255;
+        return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+      }).reduce((sum,c,i) => sum + c * [.2126,.7152,.0722][i], 0);
+      const foreground = luminance(color.match(/[\d.]+/g).slice(0,3).map(Number));
+      let minimum = 21;
+      for (let i = 0; i < data.length; i += 4) {
+        const background = luminance([data[i],data[i+1],data[i+2]]);
+        minimum = Math.min(minimum, (Math.max(foreground,background)+.05)/(Math.min(foreground,background)+.05));
+      }
+      return minimum;
+    },{png:backdrop.toString('base64'),color});
+    expect(minimum).toBeGreaterThanOrEqual(4.5);
   }
 });
 
@@ -214,6 +271,31 @@ test('catalog previews use a matching shared cached summary and reject another p
   await expect(page.locator('#quickSearchResults .card-preview-trend.up')).toHaveCount(1);
   await expect(page.locator('#quickSearchResults .card-preview-trend.up')).toContainText('+25.0%');
   await expect(page.locator('#quickSearchResults .card-preview-trend.empty')).toHaveCount(1);
+});
+
+test('individual holdings retain native money without FX and communicate favorite state by shape', async ({page}) => {
+  await boot(page);
+  await page.evaluate(() => {
+    const app = window.polishApp;
+    app.state.profile = { displayCurrency: 'EUR' };
+    app.state.displayFxStatus = 'error';
+    app.state.items[0].tags = ['favorites'];
+    app.routeTo('collection', {instant:true});
+    app.renderCollection();
+  });
+  const row = page.locator('.ledger-row').filter({hasText:'Charizard'});
+  await expect(row.locator('.holding-amount strong')).toHaveText('$240.00');
+  await expect(row.locator('.row-move')).toHaveText('Your gain +$115.00');
+  const selected = row.getByRole('button',{name:'Remove from favorites'});
+  const other = page.locator('.ledger-row').filter({hasText:'Blastoise'}).getByRole('button',{name:'Add to favorites'});
+  await expect(selected.locator('svg')).not.toHaveCSS('fill','none');
+  await expect(other.locator('svg')).toHaveCSS('fill','none');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await expect(selected.locator('svg')).toHaveCSS('transition-property','transform');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect(selected.locator('svg')).toHaveCSS('transition-duration','0s');
+  await page.evaluate(() => window.polishApp.routeTo('dashboard', {instant:true}));
+  await expect(page.locator('.dashboard-card-row').filter({hasText:'Charizard'})).toContainText('$240.00');
 });
 
 for(const appearance of ['light','dark'])test(`${appearance} empty, filtered and unusually long identity/value states remain usable`,async({page},info)=>{

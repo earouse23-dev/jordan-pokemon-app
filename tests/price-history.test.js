@@ -155,3 +155,28 @@ test("thin recent trading uses dated saved history and dense previews preserve t
   assert.ok(dense.line.split(" ").length <= 26);
   assert.match(dense.line, /,4.00(?: |$)/);
 });
+
+test("long slab charts and previews use a median of actual sales per UTC week, with short ranges staying daily", () => {
+  const monday = Date.UTC(2026, 9, 5), day = 86400000;
+  const saleDays = [0, 1, 2, 7, 8, 14, 15, 56, 57, 58, 61, 62];
+  const history = saleDays.map(offset => {
+    const prices = offset === 0 ? [100, 100, 100, 100, 100] : [offset < 56 ? 200 : 300];
+    const recordedAt = new Date(monday + offset * day).toISOString();
+    return {
+      recordedAt, amount: prices[0], currency: "USD", granularity: "daily_median", saleCount: prices.length,
+      observations: prices.map(amount => ({ amount, currency: "USD", recordedAt })),
+    };
+  });
+  const now = monday + 63 * day;
+  const model = cardPriceHistoryWindow({currency: "USD"}, history, "all", now);
+  assert.deepEqual(model.weeklyPoints.map(p => [p.amount, p.saleCount]), [[100, 7], [200, 2], [200, 2], [300, 5]]);
+  assert.equal(model.observations.length, 16);
+  assert.equal(model.summary.change, 200);
+  const preview = priceTrendPreview(history, "USD", now);
+  assert.equal(preview.weekly, true);
+  assert.equal(preview.change, model.summary.change);
+  assert.equal(preview.segments.length, 2);
+  assert.equal(preview.firstDate, "2026-10-05");
+  assert.equal(cardPriceHistoryWindow({currency: "USD"}, history, "1m", now).weeklyPoints, null);
+  assert.equal(cardPriceHistoryWindow({currency: "USD"}, history.map(day => ({...day, observations: []})), "all", now).weeklyPoints, null);
+});

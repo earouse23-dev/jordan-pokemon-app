@@ -2227,7 +2227,7 @@ for (const [width,height] of [[320,640],[390,844],[768,1024],[1024,768],[1440,90
   }
 });
 
-test('retained public Umbreon sales render as a daily trend with every original sale', async ({ page }, testInfo) => {
+test('retained public Umbreon sales render as weekly medians with every original sale', async ({ page }, testInfo) => {
   test.skip(!process.env.MICA_DAILY_HISTORY_REVIEW, 'Optional read-only retained-provider visual review');
   const sales=JSON.parse(await readFile(process.env.MICA_DAILY_HISTORY_REVIEW,'utf8'));
   await setup(page);
@@ -2237,19 +2237,40 @@ test('retained public Umbreon sales render as a daily trend with every original 
   });
   const item={...gradedCopy('a'),id:'tcgdex:en:swsh7-215',name:'Umbreon VMAX',set:'Evolving Skies',number:'215/203',costBasis:1500,cost:1500};
   await page.evaluate(item=>{const app=globalThis.fixtureCopyApp;app.state.session={user:{id:'11111111-1111-4111-8111-111111111111'},access_token:'fixture'};app.state.items=[item];document.body.classList.add('authenticated');document.querySelector('#authGate').hidden=true;document.querySelector('#appShell').removeAttribute('aria-hidden');app.openCardDetail(item,true);},item);
-  await expect(page.locator('.exact-sold-value > strong')).toHaveText(sales.length===113?'$3,750.00':'$3,763.00');
+  const lastDate = sales.map(s => s.soldAt).sort().at(-1);
+  const latestAmounts = sales.filter(s => s.soldAt === lastDate).map(s =>
+    new Intl.NumberFormat("en-US", {style:"currency", currency:"USD"}).format(s.amount));
+  await expect.poll(() => page.locator('.exact-sold-value > strong').textContent()).toMatch(/\$/);
+  expect(latestAmounts).toContain(await page.locator('.exact-sold-value > strong').textContent());
   await expect(page.locator('#positionChart')).toBeVisible();
   await expect.poll(()=>page.evaluate(()=>globalThis.fixtureCopyApp.chartInstance?.data.datasets.length)).toBe(1);
-  const plot=await page.evaluate(()=>{const c=globalThis.fixtureCopyApp.chartInstance;return {trend:c.data.datasets[0].data.map(p=>p.y),series:c.data.datasets.length,yMin:c.options.scales.y.min,yMax:c.options.scales.y.max, ticks:c.scales.y.ticks.map(t=>t.value), saleTooltip:c.options.plugins.tooltip.callbacks.label({parsed:c.data.datasets[0].data[0]})};});
-  expect(plot.trend).toHaveLength(sales.length===113?49:51);expect(plot.series).toBe(1);
-  expect(typeof plot.saleTooltip).toBe('string');
-  expect(plot.saleTooltip).not.toContain('unverified');
+  const grouped = new Map();
+  for (const sale of sales) {
+    const monday = new Date(sale.soldAt);
+    monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+    const key = monday.toISOString().slice(0,10);
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(sale.amount);
+  }
+  const medians = [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, prices]) => {
+    prices.sort((a, b) => a - b);
+    return (prices[(prices.length - 1) >> 1] + prices[prices.length >> 1]) / 2;
+  });
+  const plot = await page.evaluate(() => {
+    const c=globalThis.fixtureCopyApp.chartInstance, ds=c.data.datasets[0];
+    return {trend:ds.data.filter(p=>p.y!==null).map(p=>p.y), label:ds.label,
+      shape:ds.cubicInterpolationMode, contiguous:ds.data.every(p=>p.y!==null),
+      ticks:c.scales.y.ticks.map(t=>t.value), tooltip:c.options.plugins.tooltip.callbacks.label({parsed:ds.data[0],raw:ds.data[0]})};
+  });
+  expect(plot.label).toBe("Weekly median");
+  if (plot.contiguous && medians.length >= 3) expect(plot.shape).toBe("monotone");
+  expect(plot.trend).toEqual(medians);
+  expect(plot.tooltip[1]).toContain("Weekly median");
   expect(plot.ticks.length).toBeGreaterThan(1);
-  expect(plot.yMin).toBeGreaterThan(Math.min(...sales.map(row => row.amount)));
-  expect(plot.trend[0]).toBe(4750);expect(plot.trend.at(-1)).toBe(sales.length===113?3825:3763);expect(plot.yMax).toBeLessThan(5500);
-  await expect(page.locator('.history-period-change strong')).toHaveText(sales.length===113?'−$925.00 (-19.5%)':'−$987.00 (-20.8%)');
+  const change = medians.at(-1) - medians[0];
+  await expect(page.locator('.history-period-change strong')).toContainText(new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"}).format(Math.abs(change)));
   await page.locator('#positionChart').scrollIntoViewIfNeeded();
-  await page.screenshot({path:testInfo.outputPath('retained-umbreon-daily-trend.png'),animations:'disabled'});
+  await page.screenshot({path:testInfo.outputPath('retained-umbreon-weekly-trend.png'),animations:'disabled'});
   await page.locator('.history-values > summary').click();
   await expect(page.locator('.history-values tbody tr')).toHaveCount(sales.length);
 });
@@ -2345,4 +2366,84 @@ test('saved slab pricing survives partial metadata enrichment during a backgroun
  await page.evaluate(()=>globalThis.fixtureCopyApp.renderDetail());
  await expect(page.locator('.exact-sold-value > strong')).toHaveText('$110.00');
  expect(salesRequests).toBe(0);
+});
+
+test("slab history switches from weekly sale medians to daily prices without refetching or losing the sale table", async ({page}) => {
+  await setup(page);
+  const day = 86400000;
+  const today = Math.floor(Date.now() / day) * day;
+  const firstMonday = today - (65 + (new Date(today - 65 * day).getUTCDay() + 6) % 7) * day;
+  const offsets = [0, 0, 0, 1, 2, 7, 8, 14, 15, 56, 57, 58, 61, 62];
+  let reads = 0;
+  await page.route(soldEvidenceRequest, route => {
+    reads++;
+    const lookup = JSON.parse(new URL(route.request().url()).searchParams.get("lookup"));
+    const sales = soldRows(lookup, offsets.map(n => n === 0 ? 100 : n < 56 ? 200 : 300));
+    for (const [i, sale] of sales.entries()) sale.soldAt = new Date(firstMonday + offsets[i] * day).toISOString().slice(0, 10);
+    return route.fulfill({json: {...soldPayload(lookup, sales), retrievedAt: new Date().toISOString()}});
+  });
+  await page.evaluate(item => {
+    const app = globalThis.fixtureCopyApp;
+    app.state.session = { user: {id: "11111111-1111-4111-8111-111111111111"}, access_token: "fixture" };
+    app.state.items = [item];
+    document.body.classList.add("authenticated");
+    document.querySelector("#authGate").hidden = true;
+    document.querySelector("#appShell").removeAttribute("aria-hidden");
+    app.openCardDetail(item, true);
+  }, gradedCopy("a"));
+  const chart = page.locator("#cardPriceHistory");
+  await expect(chart.locator(".history-coverage")).toContainText("Weekly median · 14 recorded sales");
+  await expect.poll(() => page.evaluate(() => globalThis.fixtureCopyApp.chartInstance?.data.datasets[0].label)).toBe("Weekly median");
+  const weekly = await page.evaluate(() => {
+    const c = globalThis.fixtureCopyApp.chartInstance, ds = c.data.datasets[0];
+    return { values: ds.data.map(p => p.y), segments: c.getDatasetMeta(0).dataset.segments.map(s => [s.start, s.end]),
+      tooltip: c.options.plugins.tooltip.callbacks.label({raw: ds.data[0], parsed: ds.data[0]}) };
+  });
+  expect(weekly.values).toEqual([100, 200, 200, null, 300]);
+  expect(weekly.segments).toEqual([[0, 2], [4, 4]]);
+  expect(weekly.tooltip[1]).toBe("Weekly median · 5 sales");
+  await chart.locator(".history-values > summary").click();
+  await expect(chart.locator("tbody tr")).toHaveCount(14);
+  await chart.locator('#cardHistoryRange [data-range="1m"]').click();
+  await expect.poll(() => page.evaluate(() => globalThis.fixtureCopyApp.chartInstance?.data.datasets[0].label)).toBe("Daily median");
+  await expect(chart.locator("tbody tr")).toHaveCount(5);
+  expect(reads).toBe(1);
+});
+
+test('saved slabs of one printing keep standard, Pristine and unknown labels separate', async ({page}) => {
+  await setup(page);
+  await page.clock.install({time:new Date('2026-09-24T12:00:00Z')});
+  const requests = [];
+  await page.route(soldEvidenceRequest, route => {
+    const lookup = JSON.parse(new URL(route.request().url()).searchParams.get('lookup'));
+    requests.push([lookup.grader, lookup.grade, lookup.gradeQualifier]);
+    const price = lookup.gradeQualifier === 'Pristine' ? 400 : 150;
+    const rows = soldRows(lookup,[price,price,price]).map(row => ({...row, title:'Pikachu Violet 025/100 CGC 10'}));
+    return route.fulfill({json:soldPayload(lookup,rows)});
+  });
+  const copies = [gradedCopy('a'),gradedCopy('b'),gradedCopy('c')].map((copy,index) => ({
+    ...copy, gradingCompany:'CGC', gradeQualifier:['Pristine','',null][index],
+  }));
+  await page.evaluate(copies => {
+    const {state,renderCollection} = globalThis.fixtureCopyApp;
+    state.items=copies;
+    state.session.access_token='fixture';
+    renderCollection();
+  },copies);
+  const open = index => page.evaluate(index => {
+    const app = globalThis.fixtureCopyApp;
+    app.openCardDetail(app.state.items[index],true);
+  }, index);
+  await open(0);
+  await expect(page.locator('.exact-sold-value > strong')).toHaveText('$400.00');
+  await open(1);
+  await expect(page.locator('.exact-sold-value > strong')).toHaveText('$150.00');
+  await expect(page.locator('#detailTitle')).not.toContainText('Pristine');
+  expect(requests).toEqual([['CGC','10','Pristine'],['CGC','10','']]);
+  await open(2);
+  await expect(page.locator('.exact-sold-value')).toContainText(/Confirm|Label unknown/i);
+  await expect(page.locator('.exact-sold-value')).not.toContainText(/\$(400|150)/);
+  await expect(page.locator('#positionChart')).toHaveCount(0);
+  await expect(page.locator('#marketProofDetails a')).toHaveCount(0);
+  expect(requests).toHaveLength(2);
 });

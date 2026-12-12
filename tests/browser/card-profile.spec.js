@@ -583,6 +583,7 @@ for (const scenario of [
       condition: "Graded",
       gradingCompany: "PSA",
       grade: "10",
+      gradeQualifier: "",
       currency: "EUR",
       currentPrice: 185,
       referencePrice: 185,
@@ -1520,7 +1521,7 @@ test("owned raw value stays separate through graded loading, failure, and retry"
   await expect(page.locator(".market-hero")).toContainText("Checking…");
   await expect(page.locator(".market-hero")).not.toContainText("$10.00");
   await expect(page.locator(".owned-banner")).toContainText(
-    "Current price unavailable",
+    "$10.00 each",
   );
 
   const failedCount = gradedRequests.length;
@@ -1539,7 +1540,7 @@ test("owned raw value stays separate through graded loading, failure, and retry"
   );
   await expect(page.locator(".market-hero")).not.toContainText("$10.00");
   await expect(page.locator(".owned-banner")).toContainText(
-    "Current price unavailable",
+    "$10.00 each",
   );
 
   const priceDetails = page.locator('[data-detail-tool="prices"]');
@@ -1559,7 +1560,7 @@ test("owned raw value stays separate through graded loading, failure, and retry"
   );
   await expect(page.locator(".market-hero")).toContainText("$200.00");
   await expect(page.locator(".owned-banner")).toContainText(
-    "Current price unavailable",
+    "$10.00 each",
   );
   const saved = await page.evaluate(async (appUrl) => {
     const { state } = await import(appUrl);
@@ -1579,7 +1580,7 @@ test("owned raw value stays separate through graded loading, failure, and retry"
     condition: "Near Mint",
     gradingCompany: "",
     grade: "",
-    price: null,
+    price: 10,
   });
   expect(ownershipWrites).toEqual([]);
 });
@@ -2026,11 +2027,10 @@ test("captures owner-safe automatic account setup and resumed Watch viewports", 
 });
 
 async function openValueContext(page) {
-  const prices = page.locator('[data-detail-tool="prices"]');
-  if (await prices.count() && !(await prices.evaluate(element => element.open))) await prices.locator(":scope > summary").click();
   const context = page.locator('[data-detail-tool="valuation-context"]');
-  if (await context.count() && !(await context.evaluate(element => element.open)))
-    await context.locator("summary").click();
+  const prices = page.locator('[data-detail-tool="prices"]').filter({has: context});
+  if (await prices.count() && !(await prices.evaluate(element => element.open))) await prices.locator(":scope > summary").click();
+  if (!(await context.evaluate(element => element.open))) await context.locator(":scope > summary").click();
 }
 
 
@@ -2268,3 +2268,73 @@ test("settings use grouped rows, direct appearance choices and an isolated sign-
   expect(measurements[2].height).toBeGreaterThan(measurements[1].height+25);
   await testInfo.attach('chart-measurements',{body:JSON.stringify(measurements,null,2),contentType:'application/json'});
  });
+
+test("watch label survives save and re-open and an unknown label cannot reuse the previous price", async ({page}) => {
+  const lookups = [];
+  const saleLookups = [];
+  let row;
+  const id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const offers = ["", "Pristine", "Perfect"].map((gradeQualifier, index) =>
+    quote({ gradeQualifier, gradingCompany:"CGC", grade:"10", condition:null, amount:100 + 100 * index,
+      observedAt: new Date().toISOString(), retrievedAt: new Date().toISOString() }));
+  await setup(page, {
+    onSupabase: async route => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (!url.pathname.endsWith("/rest/v1/card_watchlist")) return false;
+      if (req.method() === "POST") row = { ...req.postDataJSON(), id, updated_at:"2026-11-28T01:01:01Z" };
+      if (req.method() === "PATCH") {
+        expect(url.searchParams.get("id")).toBe("eq." + id);
+        expect(url.searchParams.get("updated_at")).toBe("eq." + row.updated_at);
+        row = { ...row, ...req.postDataJSON() };
+      }
+      await route.fulfill({json: row});
+      return true;
+    },
+    onCards: async route => {
+      const [lookup] = JSON.parse(new URL(route.request().url()).searchParams.get("lookups"));
+      if (lookup.grader) lookups.push(lookup);
+      await route.fulfill({json: {cards: [{...pricingPayload(offers).cards[0], providerCardId: lookup.clientId}]}});
+    }
+  });
+  await page.route("**/api/sales?*", async route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get("phase") !== "population") saleLookups.push(JSON.parse(params.get("lookup")));
+    await route.fulfill({json:{sales:[], population:null}});
+  });
+  await openCard(page);
+  await chooseGraded(page,"CGC",10);
+  await expect(page.locator("#detailValuationQualifier")).toHaveValue("");
+  expect(lookups).toEqual([]);
+  await page.locator("#detailValuationQualifier").fill("Pristine");
+  await page.locator("#detailValuationQualifier").dispatchEvent("change");
+  await expect(page.locator(".market-hero")).toContainText("$200.00");
+  await page.locator("#watchCardButton").click();
+  await expect(page.locator("#watchQualifier")).toHaveValue("Pristine");
+  await page.locator("#watchlistForm [type=submit]").click();
+  await expect(page.locator(".watch-row")).toContainText("Pristine");
+  await expect(page.locator(".watch-row .row-value")).toHaveText("$200.00");
+  expect(row.identity_snapshot.gradeQualifier).toBe("Pristine");
+  expect(row.variant_key).toContain("pristine");
+  await page.evaluate(async url => { (await import(url)).state.session.access_token = "fixture"; }, appUrl);
+  await page.locator(".watch-row").click();
+  await expect(page.locator("#detailTitle")).toContainText("CGC 10 Pristine");
+  await expect.poll(()=>saleLookups.length).toBeGreaterThan(0);
+  expect(saleLookups.every(l=>l.gradeQualifier === "Pristine" && l.grader === "CGC" && l.grade === "10")).toBe(true);
+  await page.locator("#watchCardButton").click();
+  await page.locator("#watchQualifier").clear();
+  await page.locator("#watchlistForm [type=submit]").click();
+  await expect(page.locator(".watch-row")).toContainText("Label unknown");
+  expect(row.identity_snapshot.gradeQualifier).toBeNull();
+  expect(row.starting_market_price).toBeNull();
+  const queried = saleLookups.length;
+  await page.locator(".watch-row").click();
+  await expect(page.locator("#detailTitle")).not.toContainText("Pristine");
+  await expect(page.locator(".watch-banner")).not.toContainText("$200.00");
+  await expect(page.locator(".market-hero")).not.toContainText(/\$[123]00\.00/);
+  await openValueContext(page);
+  await page.locator("#detailValuationCurrency").selectOption("EUR");
+  await expect(page.locator("#detailValuationQualifier")).toHaveValue("");
+  expect(saleLookups).toHaveLength(queried);
+  expect(lookups.every(l=>l.gradeQualifier === "Pristine")).toBe(true);
+});

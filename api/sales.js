@@ -3,7 +3,7 @@ import { withNativeCors } from "../lib/native-cors.js";
 import { fetchGradedPopulation, fetchPkmnPricesSales, fetchPkmnPricesSalesHistory } from "../lib/providers/pkmnprices.js";
 import { serverEnvironment } from "../lib/env.js";
 
-const SAFE_TEXT = /^[\p{L}\p{N} .:'&+\-/()#]{1,120}$/u;
+const SAFE_TEXT = /^[\p{L}\p{N} .:'’&+\-/()#☆★]{1,120}$/u;
 const SAFE_CONTEXT_TEXT = /^[\p{L}\p{N} .:'&+\-/()#_]{1,120}$/u;
 
 function send(response, status, body, headers = {}) {
@@ -53,7 +53,8 @@ function parseLookup(request) {
     currency: String(raw?.currency || "")
       .trim()
       .toUpperCase(),
-    gradeQualifier: String(raw?.gradeQualifier || "").trim(),
+    gradeQualifier: !Object.hasOwn(raw || {}, "gradeQualifier") ? "" :
+      typeof raw.gradeQualifier === "string" ? raw.gradeQualifier.trim() : null,
   };
   const direct = /^\d{1,12}$/.test(lookup.pkmnpricesId);
   const search =
@@ -64,7 +65,7 @@ function parseLookup(request) {
     (!lookup.tcgplayerId || /^\d{1,12}$/.test(lookup.tcgplayerId)) &&
     (!lookup.variant ||
       /^[\p{L}\p{N} .:'&+\-/()#_·]{1,120}$/u.test(lookup.variant)) &&
-    (!lookup.gradeQualifier || SAFE_TEXT.test(lookup.gradeQualifier)) &&
+    (!lookup.gradeQualifier || SAFE_CONTEXT_TEXT.test(lookup.gradeQualifier)) &&
     [lookup.finish, lookup.promoType].every(
       (value) => !value || SAFE_CONTEXT_TEXT.test(value),
     ) &&
@@ -76,6 +77,9 @@ function parseLookup(request) {
     (!lookup.grade || /^\d{1,2}(?:\.\d)?$/.test(lookup.grade)) &&
     (!lookup.grade || lookup.grader) &&
     (!lookup.gradeQualifier || lookup.grader);
+  if (!Object.hasOwn(raw || {}, "gradeQualifier") &&
+      ["BGS", "CGC"].includes(lookup.grader) && Number(lookup.grade) === 10)
+    lookup.gradeQualifier = null;
   return lookup.clientId && context && (direct || search) ? lookup : null;
 }
 
@@ -87,7 +91,15 @@ async function handler(request, response) {
   const lookup = parseLookup(request);
   if (!lookup)
     return send(response, 400, { error: "Provide one valid card lookup." });
-  const populationRequested = requestParameter(request, "phase") === "population";
+  const phase = requestParameter(request, "phase");
+  const populationRequested = phase === "population";
+  if (!populationRequested && lookup.grader && lookup.gradeQualifier == null)
+    return send(response, 400, { error: "Confirm the slab label to see matching sales." });
+  if (phase === "archive" && !lookup.grader &&
+      [lookup.name, lookup.set, lookup.number, lookup.variant, lookup.finish, lookup.edition, lookup.promoType]
+        .some(value => !value || value.toLowerCase() === "unknown")) {
+    return send(response, 400, { error: "A confirmed printing is required for raw sale history." });
+  }
   const capability = populationRequested ? "graded_population" : "completed_sales";
   const config = serverEnvironment();
   const apiKey = config.pkmnpricesApiKey;
@@ -109,7 +121,8 @@ async function handler(request, response) {
       const population = await fetchGradedPopulation(apiKey, lookup, controller.signal);
       return send(response, 200, { population });
     }
-    const result = await (lookup.grader ? fetchPkmnPricesSalesHistory : fetchPkmnPricesSales)(
+    const archive = Boolean(lookup.grader) || phase === "archive";
+    const result = await (archive ? fetchPkmnPricesSalesHistory : fetchPkmnPricesSales)(
       apiKey,
       lookup,
       controller.signal,
@@ -135,6 +148,7 @@ async function handler(request, response) {
           canonicalIdentityMismatch: 0,
         },
         hasMore: result.hasMore === true,
+        historyScope: archive ? "archive" : "recent",
         conditionScope: "not_provided",
         validatedContext: result.cardId
           ? {

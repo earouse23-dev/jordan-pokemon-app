@@ -1,6 +1,7 @@
 import { RAW_CONDITIONS } from "../lib/domain.js";
 import { pkmnPricesRequests } from "../lib/pkmnprices-requests.js";
 import { withNativeCors } from "../lib/native-cors.js";
+import { publicGuideShard } from "../lib/cardmarket-guide.js";
 import {
   fetchJustTcgLookup,
   normalizeJustTcgCard,
@@ -15,7 +16,7 @@ import {
 } from "../lib/providers/tcgdex.js";
 
 const windows = new Map();
-const SAFE_TEXT = /^[\p{L}\p{N} .:'&+\-/()#]{1,120}$/u;
+const SAFE_TEXT = /^[\p{L}\p{N} .:'’&+\-/()#☆★]{1,120}$/u;
 const PROVIDER_TIMEOUT_MS = Object.freeze({
   pkmnprices: 45_000,
   justtcg: 2_000,
@@ -117,6 +118,18 @@ export async function retainedHandler(request, response, publicOnly = false, pro
   if (request.method !== "GET") {
     response.setHeader("Allow", "GET");
     return send(response, 405, { error: "Method not allowed" });
+  }
+  if (Object.hasOwn(request.query || {}, "guideShard")) {
+    const shard = request.query.guideShard;
+    if (typeof shard !== "string" || !/^[0-3][0-9a-f]$/.test(shard) || Object.keys(request.query).length !== 1)
+      return send(response, 400, { error: "Invalid guide shard" });
+    const guide = await publicGuideShard(parseInt(shard, 16));
+    if (!guide) return send(response, 503, { error: "Guide unavailable" }, { "Retry-After": "300" });
+    const headers = request.headers?.authorization || request.headers?.cookie ? {} : {
+      "Cache-Control": "public, max-age=300",
+      "CDN-Cache-Control": `public, max-age=${guide.maxAge}, stale-while-revalidate=300`,
+    };
+    return send(response, 200, guide.body, headers);
   }
   if (isRateLimited(request))
     return send(

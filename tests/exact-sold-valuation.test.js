@@ -50,6 +50,14 @@ const options = { now, validatedContext, retrievedAt: "2026-09-24T00:00:00Z" };
 const evaluate = (rows, extra = {}) =>
   exactSoldValuation(rows, context, { ...options, ...extra });
 
+test("stored evidence without a confirmed context label never counts as standard", () => {
+  for (const gradeQualifier of [undefined, null]) {
+    const result = evaluate([sale(1001, 100)], { validatedContext: { ...validatedContext, gradeQualifier } });
+    assert.equal(result.status, "unresolved_context");
+    assert.equal(result.estimate, null);
+  }
+});
+
 test("frozen odd/even medians and sparse threshold keep source amounts intact", () => {
   const rows = [
     sale(1001, 100),
@@ -501,6 +509,8 @@ test("MICA Price needs recent exact transactions and keeps all ties on the seven
     sale(5011, 9000), sale(5012, 10000, "2026-09-22", { grade: "9", saleType: "auction" })];
   const result = micaSlabPrice(rowsWithNoise, context, options);
   assert.equal(result.sales, 8);
+  assert.deepEqual(result.supportingSales.map(row => row.amount), rows.map(row => row.amount));
+  assert.ok(result.supportingSales.every(row => row.soldAt.startsWith("2026-09-20") && row.currency === "USD"));
   assert.ok(result.amount >= 103 && result.amount <= 104);
   assert.deepEqual(result, micaSlabPrice(rowsWithNoise.reverse(), context, options));
   assert.equal(micaSlabPrice([rows[0], rows[0], rows[1]], context, options), null);

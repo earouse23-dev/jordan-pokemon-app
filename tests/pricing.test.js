@@ -914,6 +914,10 @@ test("sold evidence preserves exact context fields and rejects incompatible rows
   assert.equal(normalized.ingestedAt, row.ingested_at);
   assert.equal(normalized.sourceUrl, row.listing_url);
   assert.equal(saleMatchesLookup(normalized, exact), true);
+  assert.equal(saleMatchesLookup({ ...normalized, gradeQualifier: "gold_label" }, exact), true);
+  assert.equal(saleMatchesLookup(normalized, { ...exact, gradeQualifier: null }), false);
+  assert.equal(saleMatchesLookup({ ...normalized, title: "BGS 9.5 Black-Label", gradeQualifier: null },
+    { ...exact, gradeQualifier: "" }), false);
   assert.equal(
     saleMatchesLookup(normalized, { ...exact, finish: "reverseHolofoil" }),
     true,
@@ -1639,6 +1643,7 @@ test("normalizes public TCGdex TCGplayer and Cardmarket price fields", () => {
     "client-base",
   );
   assert.equal(normalized.providerCardId, "client-base");
+  assert.equal(normalized.externalIds.cardmarket, 273699);
   assert.equal(
     normalized.quotes.find(
       (quote) => quote.provider === "tcgplayer" && quote.priceType === "market",
@@ -2437,13 +2442,16 @@ test("sold API passes exact context and validates it even with direct provider I
           set: { name: "Test Set" },
         }),
       );
+    if (url.searchParams.has("updated_since")) return Response.json({ data: [] });
+    const older = url.searchParams.has("cursor");
     assert.equal(url.searchParams.get("variant"), "Reverse Holofoil");
     assert.equal(url.searchParams.get("graded"), "false");
     return new Response(
       JSON.stringify({
+        pagination: { has_more: !older, next_cursor: older ? null : "older" },
         data: [
           {
-            id: 1,
+            id: older ? 2 : 1,
             price: 8,
             title: "Pikachu 1/10 Reverse Holo",
             currency: "USD",
@@ -2473,6 +2481,7 @@ test("sold API passes exact context and validates it even with direct provider I
     assert.equal(response.statusCode, 200);
     assert.equal(body.sales.length, 1);
     assert.equal(body.conditionScope, "not_provided");
+    assert.equal(body.historyScope, "recent");
     assert.equal(body.sales[0].printing, "Reverse Holofoil");
     assert.deepEqual(
       {
@@ -2497,6 +2506,13 @@ test("sold API passes exact context and validates it even with direct provider I
     );
     assert.equal(response.statusCode, 400);
     assert.equal(calls, 2);
+    await salesHandler({ method: "GET", query: { phase: "archive", lookup: JSON.stringify(lookup) } }, response);
+    assert.equal(response.statusCode, 400);
+    await salesHandler({ method: "GET", query: { phase: "archive", lookup: JSON.stringify({ ...lookup, edition: "unlimited", promoType: "none" }) } }, response);
+    assert.equal(response.statusCode, 200);
+    assert.equal(body.historyScope, "archive");
+    assert.equal(body.hasMore, false);
+    assert.deepEqual(body.sales.map(row => row.providerSaleId).sort(), ["1", "2"]);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalKey === undefined) delete process.env.PKMNPRICES_API_KEY;
@@ -3148,6 +3164,8 @@ test("population uses one card-wide request, isolates graders and editions, and 
   assert.equal(psa.selectedCount,81);
   assert.deepEqual(psa.grades.map(row => row.label),["10","9","8.5"]);
   assert.equal(cgc.selectedCount,3);
+  assert.equal((await get({grader:"CGC",gradeQualifier:null})).selectedCount,null);
+  assert.equal((await get({grader:"CGC",gradeQualifier:""})).selectedCount,11);
   assert.equal((await get({grader:"BGS",gradeQualifier:"Black Label"})).selectedCount,0);
   assert.equal((await get({grade:"9.5"})).selectedCount,null);
   assert.equal((await get({gradeQualifier:"OC"})).selectedCount,null);
@@ -3156,4 +3174,43 @@ test("population uses one card-wide request, isolates graders and editions, and 
   assert.equal(await get({variant:"Reverse Holofoil",finish:"reverse_holofoil"}),null);
   assert.equal(await get({grader:"TAG"}),null);
   assert.equal(reads,1);
+});
+test("slab reference prices require matching labels for the selected grade", () => {
+  const context = { gradingCompany: "CGC", grade: "10", finish: "holofoil" };
+  const base = { ...context, currency: "USD" };
+  const quotes = [
+    { ...base, amount: 6000 },
+    { ...base, gradeQualifier: "", amount: 500 },
+    { ...base, gradeQualifier: "Pristine", amount: 900 },
+  ];
+  const select = gradeQualifier => selectReferenceQuote(quotes, "Holofoil", "USD", { ...context, gradeQualifier });
+  assert.equal(select(null), null);
+  assert.equal(select("Black Label"), null);
+  assert.equal(select("pristine").amount, 900);
+  assert.equal(select("").amount, 500);
+});
+
+test("sales accepts Gold Star names and Black Label aliases, and requires an explicit tier for ambiguous 10s", async (t) => {
+  const previous = process.env.PKMNPRICES_API_KEY;
+  delete process.env.PKMNPRICES_API_KEY;
+  t.after(() => {
+    if (previous !== undefined) process.env.PKMNPRICES_API_KEY = previous;
+  });
+  const check = async (fields) => {
+    const lookup = {clientId:"test",name:"Mudkip ☆",set:"Team Rocket Returns",number:"107/109",grader:"BGS",grade:"10",...fields};
+    const response = {
+      setHeader() {},
+      status(code) { this.statusCode = code; return this; },
+      json(body) { this.body = body; },
+    };
+    await salesHandler({method:"GET",query:{lookup:JSON.stringify(lookup)}}, response);
+    return response;
+  };
+  for (const fields of [{gradeQualifier:"black_label"}, {name:"Rayquaza ★",gradeQualifier:""}, {grader:"PSA"}]) {
+    const response = await check(fields);
+    assert.equal(response.statusCode, 503);
+    assert.equal(response.body.code, "provider_unconfigured");
+  }
+  for (const fields of [{}, {grader:"CGC"}, {gradeQualifier:null}, {gradeQualifier:"<script>"}, {name:"<img>", gradeQualifier:""}])
+    assert.equal((await check(fields)).statusCode, 400);
 });

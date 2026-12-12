@@ -20,6 +20,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: python3 -B tests/market-collector.test.py
+      - run: python3 -B tests/auction-references.test.py
       - run: npx playwright install --with-deps chromium webkit
       - run: npm run beta:check
       - uses: actions/upload-artifact@v4

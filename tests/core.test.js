@@ -621,6 +621,11 @@ test("complete account backup includes private ledger, lots, and watchlist witho
         quantity: 1,
         costBasis: 100,
         price: 150,
+        finish: "holofoil",
+        edition: "first_edition",
+        promoType: "none",
+        identityStatus: "exact",
+        gradeQualifier: "",
         pricingStatus: "live",
         referenceProvider: "TCGplayer",
         referenceAggregator: "PkmnPrices",
@@ -671,6 +676,8 @@ test("complete account backup includes private ledger, lots, and watchlist witho
         name: "Mew ex",
         set: "151",
         number: "151/165",
+        externalIds: { cardmarket: 123 },
+        catalogMatchPending: true,
         targetPrice: 25,
         currentPrice: 28,
         notes: "Buy a clean copy",
@@ -680,6 +687,13 @@ test("complete account backup includes private ledger, lots, and watchlist witho
   const backup = JSON.parse(json);
   assert.equal(backup.format, "mica-account-backup");
   assert.equal(backup.account.email, "collector@example.com");
+  assert.equal(backup.collection[0].edition, "first_edition");
+  assert.equal(backup.collection[0].finish, "holofoil");
+  assert.equal(backup.collection[0].promoType, "none");
+  assert.equal(backup.collection[0].gradeQualifier, "");
+  assert.equal(backup.collection[0].identityStatus, "exact");
+  assert.equal(backup.watchlist[0].catalogMatchPending, true);
+  assert.equal(backup.watchlist[0].externalIds.cardmarket, 123);
   assert.equal(backup.collection[0].transactions[1].fifoSoldBasis, 100);
   assert.equal(backup.collection[0].purchaseLots[0].quantityRemaining, 0);
   assert.deepEqual(backup.collection[0].marketReferenceEvidence, {

@@ -21,11 +21,15 @@
       sizes="180x180"
       href="icons/apple-touch-icon.png"
     />
-    <link rel="stylesheet" href="styles.css?v=96" />
-    <link rel="stylesheet" href="themes.css?v=122" />
+    <link rel="stylesheet" href="styles.css?v=97" />
+    <link rel="stylesheet" href="themes.css?v=123" />
     <title>Mica — Pokémon Card Library</title>
   </head>
   <body>
+    <datalist id="slabLabels">
+      <option value="Standard"></option><option value="Pristine"></option>
+      <option value="Black Label"></option><option value="Perfect"></option><option value="OC"></option>
+    </datalist>
     <a class="skip-link" id="skipLink" href="#authGate">Skip to content</a>
     <section
       class="auth-gate"
@@ -115,6 +119,9 @@
         >
           Resend confirmation email
         </button>
+      </div>
+      <div class="auth-edition" aria-hidden="true">
+        <div class="edition-fan"><i></i></div>
       </div>
       <section id="publicCatalog" class="public-catalog" hidden aria-labelledby="publicCatalogTitle">
         <button type="button" class="secondary" id="publicCatalogBack">Back to sign in</button>
@@ -279,8 +286,8 @@
               >
             </div>
             <div class="collection-actions">
-              <button class="quick-add" type="button" data-sidebar-target="add">
-                + Add cards</button
+              <button class="quick-add" type="button" data-sidebar-target="photo">
+                Scan card</button
               ><button
                 class="icon-button"
                 id="moreButton"
@@ -434,8 +441,8 @@
               <p id="firstSaveReceipt" role="status" hidden></p>
             </div>
             <div class="collection-actions">
-              <button class="quick-add" type="button" data-sidebar-target="add">
-                + Add card
+              <button class="quick-add" type="button" data-sidebar-target="photo">
+                Scan card
               </button>
               <button id="firstScanAnother" class="quick-add" type="button" hidden>Scan another</button>
             </div>
@@ -485,7 +492,7 @@
               Watching <span id="watchlistCount">0</span>
             </button>
             <details class="collection-more">
-              <summary>More</summary>
+              <summary aria-label="More">More</summary>
               <div>
                 <button
                   class="view-tab"
@@ -568,7 +575,7 @@
               <input
                 id="collectionSearch"
                 type="search"
-                placeholder="Search your cards"
+                placeholder="Search cards"
                 autocomplete="off"
               />
             </label>
@@ -734,21 +741,6 @@
                   ></button
                 >
               </div>
-              <button class="sealed-search-launch" type="button" id="addImportButton">
-                <span><strong>Import spreadsheet</strong></span><b aria-hidden="true">→</b>
-              </button>
-              <button
-                class="sealed-search-launch"
-                id="sealedSearchButton"
-                type="button"
-              >
-                <span
-                  ><strong>Add unopened products</strong
-                  ><small
-                    >Boxes, tins &amp; bundles</small
-                  ></span
-                ><b>→</b>
-              </button>
             </aside>
             <section class="add-search-panel" aria-labelledby="addSearchTitle">
               <div class="sr-only">
@@ -762,7 +754,7 @@
                   id="quickCardSearch"
                   type="search"
                   enterkeyhint="search"
-                  placeholder="Name, set or card number"
+                  placeholder="Name, set or number"
                   autocomplete="off"
                   aria-label="Search by card name, set, or the card number printed at the bottom"
               /></label>
@@ -819,7 +811,14 @@
               </div>
               <div class="quick-results" id="quickSearchResults"></div>
             </section>
-
+            <div class="add-other-options" role="group" aria-label="Other ways to add">
+              <button class="sealed-search-launch" type="button" id="addImportButton">
+                <span><strong>Import spreadsheet</strong></span><b aria-hidden="true">→</b>
+              </button>
+              <button class="sealed-search-launch" id="sealedSearchButton" type="button">
+                <span><strong>Add unopened products</strong><small>Boxes, tins &amp; bundles</small></span><b aria-hidden="true">→</b>
+              </button>
+            </div>
           </div>
         </section>
 
