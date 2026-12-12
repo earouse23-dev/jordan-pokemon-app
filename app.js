@@ -3209,6 +3209,49 @@ function historyPriceTicks(scale) {
   scale.ticks = Array.from({length: last - first + 1}, (_, i) => ({value: Number(((first + i) * step).toPrecision(12))}));
 }
 
+// Keep a phone chart full width. Try the same position above each price
+// guide first, then the other side of that guide if a line is in the way.
+function priceGuides(color) {
+  return {
+    id: "compactPriceGuides",
+    afterDatasetsDraw(chart) {
+      const { ctx, chartArea: area, scales: { y } } = chart;
+      if (y.options.ticks.display) return;
+      ctx.save();
+      ctx.font = "12px -apple-system, BlinkMacSystemFont, system-ui, sans-serif";
+      ctx.fillStyle = color;
+      ctx.textBaseline = "middle";
+      const lines = chart.getSortedVisibleDatasetMetas().map(meta => meta.data.filter(p => !p.skip));
+      const clear = (left, right, center) => lines.every(points => {
+        for (let i = 0; i < points.length; i++) {
+          const a = points[i], b = points[i + 1] || a;
+          if (a.x > right) break;
+          if (b.x < left) continue;
+          const slope = b.x === a.x ? 0 : (b.y - a.y) / (b.x - a.x);
+          const from = a.y + slope * Math.max(left - a.x, 0);
+          const to = b.y - slope * Math.max(b.x - right, 0);
+          if (center >= Math.min(from, to) - 12 && center <= Math.max(from, to) + 12) return false;
+        }
+        return true;
+      });
+      for (const [index, tick] of y.ticks.entries()) {
+        if (tick.label == null) continue;
+        const width = ctx.measureText(tick.label).width;
+        const guide = y.getPixelForTick(index);
+        const offsets = [guide - 10, guide + 10].filter(c => c >= area.top + 6 && c <= area.bottom - 6);
+        for (const x of [area.right - width - 3, area.left + 3]) {
+          const center = offsets.find(c => clear(x - 4, x + width + 4, c));
+          if (center == null) continue;
+          ctx.textAlign = "left";
+          ctx.fillText(tick.label, x, center);
+          break;
+        }
+      }
+      ctx.restore();
+    },
+  };
+}
+
 function historyChartFill({ chart, dataset }) {
   if (!chart.chartArea) return "transparent";
   const gradient = chart.ctx.createLinearGradient(0, chart.chartArea.top, 0, chart.chartArea.bottom);
@@ -3341,7 +3384,7 @@ async function mountPriceChart(item, history = historyForItem(item)) {
   canvas.dataset.historyRevealKey = `card:${state.session?.user?.id || "preview"}:${detailIdentityKey(item)}:${detailContextKey(valuationContextForItem(item))}`;
   chartInstance = new Chart(canvas, {
     type: "line",
-    plugins: [historyChartReveal, intervals, historyChartCursor],
+    plugins: [historyChartReveal, intervals, priceGuides(muted), historyChartCursor],
     data: { datasets },
     options: {
       responsive: true,
@@ -3404,7 +3447,7 @@ async function mountPriceChart(item, history = historyForItem(item)) {
             maxTicksLimit: 4,
             autoSkip: false,
             includeBounds: false,
-            mirror: false,
+            display: ({ chart }) => chart.width >= 650,
             color: muted,
             padding: 4,
             callback: value => new Intl.NumberFormat("en-US", { style: "currency", currency: model.currency, notation: "compact", maximumFractionDigits: 2 }).format(value),
@@ -3577,7 +3620,7 @@ function completedSaleHistory(item, context, sales) {
   return sales.chartHistory.points.map(point => ({ ...point, observations: point.saleIds.map(id => observations.get(id)).filter(Boolean) }));
 }
 
-function renderExactSoldValue(item, context, sales) {
+function renderExactSoldValue(item, context, sales, confirmSaved = false) {
   if (item.catalogMatchPending) return '<section class="exact-sold-value"><span>Unpriced slab</span><button class="inline-retry" type="button" id="linkUnmatchedSlab">Match to catalog</button></section>';
   const needsPrinting = scanNeedsPrintingReview(item, context);
   sales = sales || savedSaleEvidenceForContext(item, context);
@@ -3612,7 +3655,7 @@ function renderExactSoldValue(item, context, sales) {
     }).join("")}</ul></details>` : "";
   const restoring = Boolean(item.uid && portfolioPricingRequest?.owner === state.session?.user?.id && portfolioPricingRequest?.version === sessionLoadVersion);
   const checked = Boolean(sales?.salesStatus);
-  const unresolved = needsPrinting ? [ ...["finish", "edition", "promoType"].filter(key => selectedPrinting(item)[key] === "unknown"),
+  const unresolved = needsPrinting || confirmSaved ? [ ...["finish", "edition", "promoType"].filter(key => selectedPrinting(item)[key] === "unknown"),
     ...(context.gradeQualifier == null ? ["qualifier"] : []) ] : [];
   const confirmLabel = unresolved.length === 1 ? ({ finish: "Confirm finish", edition: "Confirm edition", promoType: "Confirm promo marking", qualifier: "Confirm grade qualifier" })[unresolved[0]] : "Confirm card version";
   const convertedSale = result.estimate === null ? null : displayCurrencyMoney(result.estimate, result.currency);
@@ -3636,9 +3679,9 @@ function renderExactSoldValue(item, context, sales) {
               : result.status === "stale"
                 ? "Older completed sales · refresh before relying on this estimate."
                 : `${result.amountVerified ? "Last matching eBay sale" : "Reported eBay comp · sale amount unverified"} · ${result.newestSoldAt?.slice(0, 10)}.`;
-  const button = needsPrinting
-    ? `<button class="inline-retry" id="reviewScanPrinting" type="button">${confirmLabel}</button>`
-    : restoring || sales?.salesStatus === "loading"
+  const confirmation = (needsPrinting || confirmSaved) && !restoring
+    ? `<button class="inline-retry" id="${confirmSaved ? "confirmPrintingButton" : "reviewScanPrinting"}" type="button">${confirmLabel}</button>` : "";
+  const checkSales = needsPrinting || restoring || sales?.salesStatus === "loading"
       ? ""
       : `<button class="inline-retry" id="checkExactSalesButton" type="button">${!checked ? "Check sales" : ["error", "unconfigured", "plan_required"].includes(sales.salesStatus) ? "Try sales again" : "Refresh sales"}</button>`;
   const otherCurrencies = new Set(
@@ -3697,7 +3740,7 @@ function renderExactSoldValue(item, context, sales) {
     ? `<details id="recordedSoldValuations"><summary>Recorded estimates</summary><ul>${recorded.map((point) => `<li>${esc(point.recordedAt.slice(0, 10))} · ${money(point.amount, point.currency)} · ${point.contributingEvidenceIds.length} completed sales via PkmnPrices</li>`).join("")}</ul><p>Recorded estimates retain their original evaluation date. They do not fill earlier gaps or establish a current price after becoming stale.</p></details>`
     : "";
   const hasEstimate = result.estimate !== null;
-  const saleSummary = !hasEstimate ? status
+  const saleSummary = !hasEstimate ? (confirmSaved ? "" : status)
     : sales?.salesStatus === "loading" ? "Updating…"
     : sales?.salesStatus === "error" ? "Couldn’t update · saved price"
       : result.status === "stale" ? "Older price"
@@ -3714,7 +3757,7 @@ function renderExactSoldValue(item, context, sales) {
     ? `1 matching ${sampleLabel}`
     : `Last ${recent.count} ${sampleLabel}s · median ${sampleMoney(recent.median)} · ${sampleMoney(recent.low)}–${sampleMoney(recent.high)}`;
   const summary = [saleDate, saleSummary].filter(Boolean).join(" · ");
-  return `<section class="exact-sold-value" data-price-state="${hasEstimate ? "ready" : "empty"}" role="status"><span>${result.amountVerified ? "Last eBay sold" : "eBay comp estimate"} · ${esc(headlineCurrency)}</span><strong>${value}</strong>${summary ? `<small class="sold-summary">${esc(summary)}</small>` : ""}${compSummary ? `<small class="recent-comp-summary">${esc(compSummary)}</small>` : ""}<div class="sold-actions">${lastSoldLink}${compList}${!hasEstimate ? button : ""}<details class="sold-price-details" data-detail-tool="sold-price"><summary>Price details</summary><div>${result.estimate !== null && result.currency !== displayCurrency() ? `<small>${esc(displayPriceSource(result.estimate, result.currency))}</small>` : ""}<small>${esc(status)}</small>${hasEstimate && !result.amountVerified ? "<small>Reported amount; final paid price unverified.</small>" : ""}${!hasEstimate ? "" : `<small><meter min="0" max="3" value="${strength}" aria-label="Evidence strength"></meter> ${esc(result.confidence.level)} evidence · ${result.sourceMarketCount} marketplace${result.sourceMarketCount === 1 ? "" : "s"}</small>`}${fxLine}${hasEstimate ? button : ""}${details}${history}</div></details></div>${marketEstimate}</section>`;
+  return `<section class="exact-sold-value" data-price-state="${hasEstimate ? "ready" : "empty"}" role="status"><span>${result.amountVerified ? "Last eBay sold" : "eBay comp estimate"} · ${esc(headlineCurrency)}</span><strong>${value}</strong>${summary ? `<small class="sold-summary">${esc(summary)}</small>` : ""}${compSummary ? `<small class="recent-comp-summary">${esc(compSummary)}</small>` : ""}<div class="sold-actions">${lastSoldLink}${compList}${confirmation || (!hasEstimate ? checkSales : "")}<details class="sold-price-details" data-detail-tool="sold-price"><summary>Price details</summary><div>${result.estimate !== null && result.currency !== displayCurrency() ? `<small>${esc(displayPriceSource(result.estimate, result.currency))}</small>` : ""}<small>${esc(status)}</small>${hasEstimate && !result.amountVerified ? "<small>Reported amount; final paid price unverified.</small>" : ""}${!hasEstimate ? "" : `<small><meter min="0" max="3" value="${strength}" aria-label="Evidence strength"></meter> ${esc(result.confidence.level)} evidence · ${result.sourceMarketCount} marketplace${result.sourceMarketCount === 1 ? "" : "s"}</small>`}${fxLine}${hasEstimate || confirmSaved ? checkSales : ""}${details}${history}</div></details></div>${marketEstimate}</section>`;
 }
 
 let fxMidnightTimer = null;
@@ -4732,7 +4775,16 @@ function routeTo(route, options = {}) {
   if (route === "profile") void refreshCapabilityStatus();
   if (route === "collection" && state.gradingActivityStatus === "idle")
     void refreshGradingActivity();
-  if (route === "detail") renderDetail();
+  if (route === "detail") {
+    renderDetail();
+    // Only enter on navigation. A quote arriving should never replay the reveal.
+    if (changed && motionPreference !== "reduce" && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      $("#detailContent .detail-identity")?.animate?.(
+        [{ opacity: 0.72, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
+        { duration: 240, easing: "cubic-bezier(.2,.72,.25,1)" },
+      );
+    }
+  }
   // A newly selected workspace should never inherit the previous page's
   // scroll position. Smooth scrolling exposed half-rendered transitions.
   const collectionScroll =
@@ -5496,7 +5548,7 @@ function bindSetSheet(group) {
     const query = $("#setChecklistSearch").value;
     const missingOnly = $("#missingOnly").checked;
     const knownPrintings = new Map();
-    for (const item of [...group.items.filter(copy => valuationContextForItem(copy).condition === "Near Mint"), ...catalog]) {
+    for (const item of [...(group.items || []).filter(copy => valuationContextForItem(copy).condition === "Near Mint"), ...catalog]) {
       const id = item.externalIds?.tcgdex;
       if (!id || item.language !== group.language || item.cardState === "graded" || item.gradingCompany) continue;
       if (knownPrintings.has(id) && !sameCatalogPrinting(knownPrintings.get(id) || {}, item)) knownPrintings.set(id, null);
@@ -5969,7 +6021,7 @@ async function mountPortfolioHistoryChart({
   const continuous = values.every(Number.isFinite) && continuousHistory(dates);
   portfolioChartInstance = new Chart(canvas, {
     type: "line",
-    plugins: [historyChartReveal, historyChartCursor],
+    plugins: [historyChartReveal, priceGuides(muted), historyChartCursor],
     data: {
       labels: dates,
       datasets: [
@@ -6073,7 +6125,7 @@ async function mountPortfolioHistoryChart({
             maxTicksLimit: 4,
             autoSkip: false,
             includeBounds: false,
-            mirror: false,
+            display: ({ chart }) => chart.width >= 650,
             padding: 4,
             font: { size: 12, weight: 400, family: "-apple-system, BlinkMacSystemFont, system-ui, sans-serif" },
             callback(value) {
@@ -8129,9 +8181,6 @@ function openCardDetail(card, preferOwned = false, initialContext = null, scanDr
     state.detailValuationContext = { ...state.detailValuationContext, condition: "Near Mint", referenceOnly: true };
   const waitingForPrinting = scanNeedsPrintingReview(card, state.detailValuationContext);
   routeTo("detail");
-  if (scanDraft && motionPreference !== "reduce" && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    $("#detailContent .detail-identity")?.animate([{ opacity: 0.55 }, { opacity: 1 }], { duration: 150, easing: "ease-out" });
-  }
   if ((owned || card).cardState === "sealed") {
     void loadSealedDetailPricing(owned || card);
     if (owned) void loadOwnedCollectionAttachments(owned);
@@ -9323,23 +9372,32 @@ function detailValuationMarkup(item, owned, watched, context) {
 function bindDetailValuationControls(item) {
   const stateControl = $("#detailValuationState");
   if (!stateControl) return;
+  let applied = false;
   const apply = (focusId) => {
+    // Each change renders a new form. Chromium can emit one more change
+    // while removing the focused input, before the old form is detached.
+    if (applied || !stateControl.isConnected) return;
+    applied = true;
     clearDetailFx();
     const cardState = stateControl.value;
     const grader = $("#detailValuationGrader")?.value || "";
     const grade = $("#detailValuationGrade")?.value || "";
     const label = $("#detailValuationQualifier")?.value.trim() || "";
-    const changedGrader = focusId === "#detailValuationGrader";
-    const wasUnknown = state.detailValuationContext?.cardState === "graded" &&
-      state.detailValuationContext.gradeQualifier == null && !changedGrader;
-    const unknownLabel = wasUnknown || needsSlabLabel(grader, grade);
+    const previous = state.detailValuationContext;
+    // A qualifier never follows an unrelated slab. Retain unknowns for the
+    // original copy and require an explicit label for each new CGC/BGS 10.
+    const changedSlab = previous?.gradingCompany !== grader ||
+      Number(grade) !== Number(previous?.grade);
+    const wasUnknown = !changedSlab && previous?.cardState === "graded" && previous.gradeQualifier == null;
+    const savedUnknown = item.gradingCompany === grader && Number(item.grade) === Number(grade) && item.gradeQualifier == null;
+    const unknownLabel = wasUnknown || savedUnknown || needsSlabLabel(grader, grade);
     state.detailValuationContext =
       cardState === "graded"
         ? {
             cardState,
             condition: "",
             gradingCompany: grader, grade,
-            gradeQualifier: changedGrader || !label ? (unknownLabel ? null : "") : watchQualifierValue(label),
+            gradeQualifier: changedSlab || !label ? (unknownLabel ? null : "") : watchQualifierValue(label),
             currency: $("#detailValuationCurrency")?.value || "USD",
           }
         : {
@@ -9581,7 +9639,8 @@ function renderDetail() {
             ? "Price source is busy · try again shortly"
             : pricingStatus === "context_required"
               ? context.cardState === "graded"
-                ? "Choose a grading company and grade"
+                ? context.gradingCompany && context.grade && context.gradeQualifier == null
+                  ? "Choose the slab label" : "Choose a grading company and grade"
                 : "Choose the raw card's condition"
               : terminalPricingMissing
                 ? pricingStatus === "unsupported"
@@ -9723,9 +9782,12 @@ function renderDetail() {
     ? `<div><span>Product type</span><strong>${esc(productType)}</strong></div><div><span>Language</span><strong>${esc(item.language ? languageName(item.language) : "Unconfirmed")}</strong></div><div><span>Package variant</span><strong>${esc(item.sealedVariant || "Unconfirmed")}</strong></div><div><span>Region</span><strong>${esc(item.sealedRegion || "Unconfirmed")}</strong></div>`
     : `<div><span>Language</span><strong>${esc(item.language ? languageName(item.language) : "Unknown")}</strong></div><div><span>Variant</span><strong>${esc(identityFieldLabel(item.variant))}</strong></div>`;
   const releaseYear = /^(\d{4})(?:$|-\d{2}-\d{2}(?:T|$))/.exec(String(item.release || item.releaseYear || ""))?.[1] || "Unknown";
+  const confirmSaved = Boolean(owned && context.cardState === "graded" && !item.catalogMatchPending &&
+    detailContextKey(context) === detailContextKey(valuationContextForItem(owned)) &&
+    (identityNeedsReview || context.gradeQualifier == null));
   const identityDetails = sealed
     ? `<details class="identity-details"><summary>Product details</summary><div class="detail-meta">${detailMeta}</div></details>`
-    : `<details class="identity-details${identityNeedsReview ? " uncertain" : ""}"><summary><span>${identityNeedsReview ? "Printing details incomplete" : "Printing details"}</span></summary><div class="identity-secondary"><div class="detail-meta">${detailMeta}</div><div><span>Year</span><strong>${esc(releaseYear)}</strong></div><div><span>Rarity</span><strong>${esc(item.rarity || "Unknown")}</strong></div><div><span>Finish</span><strong>${esc(identityFieldLabel(printing.finish))}</strong></div><div><span>Edition / stamp</span><strong>${esc(identityFieldLabel(printing.edition))}</strong></div><div><span>Promo type</span><strong>${esc(identityFieldLabel(printing.promoType))}</strong></div><div><span>Printing treatment</span><strong>${esc(identityFieldLabel(item.printingTreatment || item.metadata?.printingTreatment))}</strong></div></div>${identityNeedsReview ? "<p>Confirm the printed version to price this copy accurately.</p>" : ""}</details>${identityNeedsReview && !scanNeedsPrintingReview(baseItem, context) ? '<button class="inline-retry" id="confirmPrintingButton" type="button">Confirm card version</button>' : ""}`;
+    : `<details class="identity-details${identityNeedsReview ? " uncertain" : ""}"><summary><span>${identityNeedsReview ? "Printing details incomplete" : "Printing details"}</span></summary><div class="identity-secondary"><div class="detail-meta">${detailMeta}</div><div><span>Year</span><strong>${esc(releaseYear)}</strong></div><div><span>Rarity</span><strong>${esc(item.rarity || "Unknown")}</strong></div><div><span>Finish</span><strong>${esc(identityFieldLabel(printing.finish))}</strong></div><div><span>Edition / stamp</span><strong>${esc(identityFieldLabel(printing.edition))}</strong></div><div><span>Promo type</span><strong>${esc(identityFieldLabel(printing.promoType))}</strong></div><div><span>Printing treatment</span><strong>${esc(identityFieldLabel(item.printingTreatment || item.metadata?.printingTreatment))}</strong></div></div>${identityNeedsReview ? "<p>Confirm the printed version to price this copy accurately.</p>" : ""}</details>${identityNeedsReview && !confirmSaved && !scanNeedsPrintingReview(baseItem, context) ? '<button class="inline-retry" id="confirmPrintingButton" type="button">Confirm card version</button>' : ""}`;
   const showPopulation = state.session?.access_token && !sealed && !identityNeedsReview && !item.catalogMatchPending &&
     context.cardState === "graded" && context.grade &&
     ["PSA", "BGS", "CGC", "SGC"].includes(context.gradingCompany);
@@ -9740,13 +9802,15 @@ function renderDetail() {
     ? [context.gradingCompany, context.grade, context.gradeQualifier].filter(Boolean).join(" ") : "";
   const badge = gradeLabel ? `<span class="detail-grade-badge">${esc(gradeLabel)}</span>` : "";
   const attributes = listingTitle.slice(nameAt + item.name.length).replace(/^\s*·\s*/, "").split(" · ")
-    .filter(part => !photo || part !== gradeLabel)
-    .map(part => part === gradeLabel ? badge : esc(part)).join(" · ");
-  const titleMarkup = nameAt < 0 ? esc(listingTitle) : `<span class="detail-title-context detail-title-year">${esc(listingTitle.slice(0, nameAt))}</span><span class="detail-title-name">${esc(item.name)}${photo && badge ? " " + badge : ""}</span> <span class="detail-title-context detail-title-attributes">${attributes}</span>`;
+    .filter(part => part && part !== gradeLabel);
+  const lines = [attributes.slice(0, 2), attributes.slice(2)]
+    .filter(parts => parts.length)
+    .map(parts => `<span class="detail-title-context detail-title-attributes">${parts.map(esc).join(" · ")}</span>`).join(" ");
+  const titleMarkup = nameAt < 0 ? esc(listingTitle) : `<span class="detail-title-context detail-title-year">${esc(listingTitle.slice(0, nameAt))}</span><span class="detail-title-line"><span class="detail-title-name">${esc(item.name)}</span> ${badge}</span> ${lines}`;
   const marketHero = `<section class="market-hero" data-price-state="${displayPrice == null ? "empty" : "ready"}" role="status"><span>${marketLabel}</span><strong>${displayPrice == null ? (pricingStatus === "loading" ? "Checking…" : "Price unavailable") : context.cardState === "graded" ? money(displayPrice, context.currency || valuationItem.currency || "USD") : individualPriceMoney(displayPrice, context.currency || valuationItem.currency || "USD")}</strong>${marketStatusCopy ? `<small>${marketStatusCopy}</small>` : ""}${displayPrice != null ? `<details class="price-source-details"><summary>Source</summary><small class="price-provenance">${esc(provenance)}</small></details>` : ""}${!sealed && context.cardState === "raw" ? '<button class="inline-retry" id="openRecentSalesButton" type="button" aria-label="View recent eBay sales">eBay sales</button>' : ""}${["error", "rate_limited"].includes(pricingStatus) ? '<button class="inline-retry" id="retryPricingButton" type="button">Try pricing again</button>' : ""}</section>`;
   $("#detailContent").innerHTML =
-    `<button class="detail-back" id="detailBack" type="button"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>${backLabel}</button>${photo || physicalCopy ? '<button type="button" class="detail-back" id="scanNextFromResult">Scan next</button>' : ""}
-    <div class="detail-identity"><div class="detail-image"><img${privateCollectionPhoto(item) ? " data-private-photo" : ""} ${photo ? "" : `src="${esc(privateCollectionPhoto(item) || item.image || item.thumb || "./icons/icon.svg")}"`} data-fallback="${esc(item.thumb || "./icons/icon.svg")}" alt="${esc(item.name)} from ${esc(item.set)}"><span aria-hidden="true">Image unavailable</span></div><div class="detail-identity-content"><p class="eyebrow">${esc(sealed ? "Unopened product" : item.rarity || "Pokémon card")}</p><div class="detail-title-block"><h1 id="detailTitle">${titleMarkup}</h1><button class="detail-copy-title" id="copyCardTitle" type="button" aria-label="Copy full card title"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span class="sr-only" aria-live="polite">Copy title</span></button></div>${sealed ? `<p class="detail-set">${esc(item.set || "Set unknown")}</p>` : ""}${context.cardState === "graded" ? renderExactSoldValue(baseItem, context, sales) : marketHero}</div></div>
+    `<div class="detail-navigation"><button class="detail-back" id="detailBack" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>${backLabel}</button>${photo || physicalCopy ? '<button type="button" class="detail-back" id="scanNextFromResult"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M3 12h18"/></svg>Scan next</button>' : ""}</div>
+    <div class="detail-identity"><div class="detail-image"><img${privateCollectionPhoto(item) ? " data-private-photo" : ""} ${photo ? "" : `src="${esc(privateCollectionPhoto(item) || item.image || item.thumb || "./icons/icon.svg")}"`} data-fallback="${esc(item.thumb || "./icons/icon.svg")}" alt="${esc(item.name)} from ${esc(item.set)}"><span aria-hidden="true">Image unavailable</span></div><div class="detail-identity-content"><p class="eyebrow">${esc(sealed ? "Unopened product" : item.rarity || "Pokémon card")}</p><div class="detail-title-block"><h1 id="detailTitle">${titleMarkup}</h1><button class="detail-copy-title" id="copyCardTitle" type="button" aria-label="Copy full card title"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span class="sr-only" aria-live="polite">Copy title</span></button></div>${sealed ? `<p class="detail-set">${esc(item.set || "Set unknown")}</p>` : ""}${context.cardState === "graded" ? renderExactSoldValue(baseItem, context, sales, confirmSaved) : marketHero}</div></div>
     <section class="detail-section">${renderInteractiveHistory(valuationItem, displayPrice, detailHistory)}</section>
     ${showPopulation ? '<section class="detail-section slab-population" aria-label="Graded population">Checking population…</section>' : ""}
     ${auctionReferenceMarkup(baseItem, context, printing)}
@@ -12388,8 +12452,10 @@ function openPrintingConfirmationSheet(item) {
   const conflicts = scan?.options?.printingConflicts || [];
   const confirmed = field => !conflicts.includes(field.id) && field.options.find(([value]) => value === field.value);
   const choices = field => `<div class="field"><label for="${field.id}">${field.label}</label><select id="${field.id}" name="${field.id}" required><option value="">Choose from your card</option>${field.options.map(([value, label]) => `<option value="${value}"${confirmed(field)?.[0] === value ? " selected" : ""}>${label}</option>`).join("")}</select></div>`;
-  const needsChoice = scan ? fields.filter(field => !confirmed(field)) : fields;
-  const prefilled = scan ? fields.filter(confirmed) : [];
+  const missing = fields.filter(field => !confirmed(field));
+  const focusMissing = scan || (item.uid && missing.length > 0);
+  const needsChoice = focusMissing ? missing : fields;
+  const prefilled = focusMissing ? fields.filter(confirmed) : [];
   const known = prefilled.length ? `<details class="field full scan-prefilled-details"><summary>Review filled details</summary><div class="form-grid">${prefilled.map(choices).join("")}</div></details>` : "";
   const copy = conflicts.length ? "The scan and catalog disagree. Check the highlighted fields on your slab." :
     needsChoice.length && scan ? "Choose the remaining details from your slab." :
@@ -12397,7 +12463,7 @@ function openPrintingConfirmationSheet(item) {
   const questions = { printingFinish: "Which finish is this?", printingEdition: "Which edition is this?", printingPromo: "Which promo marking is on the card?", printingQualifier: "Which qualifier is on the slab?" };
   const title = scan && needsChoice.length ? questions[needsChoice[0].id] : "Confirm card version";
   openSheet(`<div class="sheet-heading"><div><h2 id="sheetTitle">${title}</h2><p>${esc(item.name)} · ${esc(item.set)} · ${esc(item.number)}</p></div><button class="sheet-close" aria-label="Close">×</button></div><form id="confirmPrintingForm"><p>${copy}</p><div class="form-grid">${needsChoice.map(choices).join("")}${known}<p class="form-error" id="printingError" role="alert"></p></div><div class="sheet-actions"><button class="secondary" type="button" id="printingCancel">Cancel</button><button class="primary" type="submit">Confirm version</button></div></form>`);
-  if (scan && needsChoice.length) document.getElementById(needsChoice[0].id)?.focus();
+  if (focusMissing && needsChoice.length) document.getElementById(needsChoice[0].id)?.focus();
   $("#printingCancel").addEventListener("click", closeSheet);
   $("#confirmPrintingForm").addEventListener("submit", async event => {
     event.preventDefault(); const owner = state.session?.user?.id, version = sessionLoadVersion;

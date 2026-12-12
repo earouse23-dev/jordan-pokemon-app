@@ -494,8 +494,15 @@ test("catalog profile loads a labeled reference without assessing the owned cond
   await openValueContext(page);
   await page.locator("#detailValuationGrader").selectOption("BGS");
   await openValueContext(page);
+  await expect(page.locator("#detailValuationQualifier")).toHaveValue("");
+  expect(await page.evaluate(async url => (await import(url)).state.detailValuationContext.gradeQualifier, appUrl)).toBeNull();
+  await page.locator("#detailValuationQualifier").fill("Black Label");
+  await page.locator("#detailValuationQualifier").dispatchEvent("change");
+  await openValueContext(page);
   await page.locator("#detailValuationGrade").fill("9.5");
   await page.locator("#detailValuationGrade").dispatchEvent("change");
+  await expect(page.locator("#detailValuationQualifier")).not.toHaveValue("Black Label");
+  expect(await page.evaluate(async url => (await import(url)).state.detailValuationContext.gradeQualifier, appUrl)).toBe("");
   await expect(page.locator(".market-hero")).toContainText("$150.00");
   expect(lookups.at(-1)).toMatchObject({ grader: "BGS", grade: "9.5" });
   await expect(page.locator("#detailValuationGrade")).toBeFocused();

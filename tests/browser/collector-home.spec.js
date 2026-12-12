@@ -443,6 +443,7 @@ test("secondary insights use native sealed values and exact-sold graded evidence
     ];
     const slab=state.items.find(i=>i.name==='Valid exact sold slab');
     Object.assign(slab,{finish:'holofoil',edition:'unlimited',promoType:'none',identityStatus:'exact',gradeQualifier:''});
+    for (const row of slab.gradedValuations) Object.assign(row, { gradingCompany: "PSA", grade: "10", gradeQualifier: "" });
     slab.exactSaleEvidence={validatedContext:{clientId:slab.id,providerCardId:'12935',name:slab.name,set:slab.set,number:slab.number,language:slab.language,variant:slab.variant,finish:'holofoil',edition:'unlimited',promoType:'none',grader:'PSA',grade:'10',gradeQualifier:'',currency:'USD',canonicalValidated:true,completedSaleValidated:true},salesStatus:'live',retrievedAt:new Date().toISOString(),sales:[{provider:'pkmnprices',providerSaleId:'123456789012',source:'ebay',sourceUrl:'https://www.ebay.com/itm/123456789012',amount:120,currency:'USD',soldAt:new Date().toISOString(),evidenceKind:'completed_sale',attribution:'exact',gradingCompany:'PSA',grade:'10',printing:'Unlimited Holofoil',language:'English',gradeQualifier:''}]};
     state.pricingStatus = "live";
     renderInsights(); routeTo("profile", { focus: false });
@@ -745,6 +746,55 @@ test("dialog keyboard loop includes native disclosures and excludes their closed
   await page.keyboard.press("Escape");
   await expect(page.locator("#bottomSheet")).toBeHidden();
   expect(await page.locator("#appShell").evaluate(el=>el.inert)).toBe(false);
+});
+
+test("card reveal runs only on entry and respects reduced motion", async ({ page }) => {
+  await openDetail(page);
+  const enter = () => page.evaluate(() => {
+    const { state, renderDetail, routeTo } = globalThis.fixtureApp;
+    const animate = Element.prototype.animate;
+    let reveals = 0;
+    Element.prototype.animate = function (...args) {
+      if (this.matches(".detail-identity")) reveals++;
+      return animate.apply(this, args);
+    };
+    try {
+      state.route = "scan";
+      routeTo("detail", { focus: false });
+      renderDetail();
+      routeTo("detail", { focus: false });
+      return reveals;
+    } finally {
+      Element.prototype.animate = animate;
+    }
+  });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  expect(await enter()).toBe(1);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await enter()).toBe(0);
+});
+
+test("single missing edition opens only the unanswered question and preserves known slab details", async ({ page }) => {
+  await openDetail(page, {
+    finish: "holofoil", edition: "unknown", promoType: "none", identityStatus: "needs_review",
+    cardState: "graded", gradingCompany: "PSA", grade: "9", gradeQualifier: "",
+  });
+  const confirm = page.getByRole("button", { name: "Confirm edition" });
+  await expect(confirm).toHaveCount(1);
+  await expect(page.locator(".exact-sold-value #confirmPrintingButton")).toBeVisible();
+  await confirm.click();
+  const fields = page.locator("#confirmPrintingForm select:visible");
+  await expect(fields).toHaveCount(1);
+  await expect(fields).toHaveId("printingEdition");
+  await expect(fields).toHaveValue("");
+  await fields.selectOption("unlimited");
+  await page.getByText("Review filled details").click();
+  await expect(page.locator("#printingFinish")).toHaveValue("holofoil");
+  await expect(page.locator("#printingPromo")).toHaveValue("none");
+  await expect(page.locator("#printingQualifier")).toHaveValue("none");
+  await page.locator("#printingCancel").click();
+  await expect(confirm).toBeVisible();
+  expect(await page.evaluate(() => globalThis.fixtureApp.state.items[0].edition)).toBe("unknown");
 });
 
 test("missing saved printing requires explicit choices and preserves the copy through audited correction", async ({page}) => {

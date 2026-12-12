@@ -8016,3 +8016,228 @@ body[data-ui-theme="mica"] #appShell #cardPriceHistory .history-coverage {
   background: var(--history-stroke);
   opacity: .55;
 }
+/* Use the landscape from the sign-in artwork as the backdrop for the actual card. */
+body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 16px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation .detail-back {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--muted);
+  padding: 0;
+  min-height: 44px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent #scanNextFromResult {
+  color: var(--pine);
+  margin-inline-start: 6px;
+  font-weight: 580;
+  gap: 8px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation svg {
+  width: 17px;
+  height: 17px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-identity {
+  --scene: url("./assets/mica-edition.svg");
+  position: relative;
+  align-items: center;
+  gap: clamp(24px, 4vw, 64px);
+  margin-bottom: 30px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-identity .detail-image {
+  isolation: isolate;
+  overflow: hidden;
+  align-self: stretch;
+  border: 0;
+  border-radius: 22px;
+  padding: 36px 24px;
+  min-height: clamp(316px, 27vw, 424px);
+  max-height: 482px;
+  background: #103e35;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-image::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(155deg,#04271c29, #061d196e), var(--scene) center 53% / max(117%, 355px) auto no-repeat;
+  opacity: .87;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-identity .detail-image img {
+  width: auto;
+  height: clamp(250px, 23vw, 352px);
+  max-width: 100%;
+  max-height: 48dvh;
+  object-fit: contain;
+  filter: drop-shadow(0 16px 17px #03181570) drop-shadow(0 3px 4px #0318153d);
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-identity-content {
+  min-width: 0;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-identity-content > .eyebrow {
+  font-size: 13px;
+  color: var(--pine);
+  font-weight: 570;
+  margin: 0 0 7px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 0 0 9px;
+  padding-right: 36px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-title-line .detail-title-name {
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-title-line .detail-grade-badge {
+  line-height: 21px;
+  padding: 3px 9px;
+  font-weight: 600;
+  font-size: 14px;
+  letter-spacing: -.01em;
+  color: var(--pine);
+  background: var(--mint);
+  white-space: normal;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-title-attributes {
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-title-line + .detail-title-attributes {
+  font-size: 16px;
+  color: var(--ink);
+  font-weight: 510;
+  margin-bottom: 3px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-identity-content > :is(.market-hero,.exact-sold-value) {
+  margin-top: 20px;
+  padding-top: 18px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-identity-content [data-price-state="empty"] > strong {
+  font-size: clamp(24px, 2.4vw, 32px);
+  line-height: 1.15;
+  letter-spacing: -.025em;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .slab-market-estimate > summary {
+  cursor: pointer;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .slab-market-estimate > summary > strong { font-variant-numeric: tabular-nums; }
+@media (max-width:759px) {
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation { justify-content: space-between; margin: 0 1px 6px; }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-identity {
+    grid-template-columns: clamp(84px, 26vw, 150px) minmax(0,1fr);
+    gap: 14px clamp(12px,3.8vw,24px);
+    margin-bottom: 16px;
+    isolation: isolate;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-identity::before {
+    content: "";
+    grid-area: 1 / 1 / 2 / -1;
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: 18px;
+    background: linear-gradient(100deg,#08241f17 1%,#0a2c25ea 39%,#092922 100%), #103e35 var(--scene) center 52% / 123% auto no-repeat;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-identity .detail-image {
+    grid-area: 1 / 1;
+    align-self: center;
+    padding: 14px 0 14px clamp(12px,3.5vw,18px);
+    overflow: visible;
+    min-height: 0;
+    background: none;
+    border-radius: 0;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-image::before,
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-identity-content > .eyebrow { display: none; }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-identity .detail-image img {
+    width: 100%;
+    max-height: 186px;
+    height: auto;
+    border-radius: 5px;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-title-block { grid-area: 1 / 2; padding: 16px 13px 16px 0; }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-title-line { gap: 7px 9px; margin-bottom: 6px; padding-right: 26px; }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-title-line .detail-title-name {
+    color: #fff;
+    line-height: 1.1;
+    font-size: clamp(21px,5.9vw,28px);
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-copy-title { color: #dcefe6; right: 0; top: 7px; }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-title-line .detail-grade-badge {
+    color: #d7ffeb;
+    background: #315647;
+    font-size: 12px;
+    line-height: 18px;
+    padding: 2px 6px;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-title-context {
+    font-size: 12px;
+    line-height: 1.45;
+    color: #bcd6ca;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-title-line + .detail-title-attributes {
+    color: #f0fbf6;
+    font-size: 14px;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-identity-content > :is(.market-hero,.exact-sold-value) {
+    padding-top: 0;
+    margin-top: 0;
+    border-top: 0;
+  }
+}
+@media (prefers-reduced-motion:no-preference) {
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell #detailContent .slab-market-estimate > summary::after {
+    transition: transform 160ms ease-out;
+  }
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell #detailContent .detail-navigation button {
+    transition: color 150ms ease, transform 150ms ease;
+  }
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell #detailContent .detail-navigation button:active { transform: scale(.97); }
+}
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) and (min-width:760px) {
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell #detailContent .detail-image img {
+    transition: transform 380ms cubic-bezier(.2,.68,.25,1);
+  }
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell #detailContent .detail-image:hover img { transform: translateY(-3px) scale(1.018); }
+}
+
+@media (min-width:365px) and (max-width:540px) {
+  body[data-ui-theme="mica"] #appShell #detailContent .history-chart-head {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto;
+    gap: 4px 8px;
+    margin-bottom: 4px;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent .history-chart-head > div:first-child { display: contents; }
+  body[data-ui-theme="mica"] #appShell #detailContent .history-chart-head .history-range-buttons {
+    grid-area: 1 / 2;
+    gap: 1px;
+    padding: 2px;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent .history-chart-head .history-period-change { grid-area: 2 / 1 / auto / -1; margin: 0; }
+}
+@media (max-width:759px) and (max-height:720px) {
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-identity {
+    grid-template-columns: 88px minmax(0, 1fr);
+    gap: 10px 14px;
+    margin-bottom: 8px;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-identity .detail-image { padding-block: 12px; }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-title-block { padding-block: 12px; }
+}

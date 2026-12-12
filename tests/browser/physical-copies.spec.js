@@ -1356,6 +1356,9 @@ test("CLIENT-05B offline UI replay keeps unresolved sample context unavailable",
     });
   });
   await page.locator("[data-open-position]").first().click();
+  await expect(page.locator(".sold-actions > #confirmPrintingButton")).toBeVisible();
+  await expect(page.locator("#checkExactSalesButton")).toBeHidden();
+  await openSaleDetails(page);
   await page.locator("#checkExactSalesButton").click();
   await expect(page.locator(".exact-sold-value")).toContainText(
     "Estimate unavailable",
