@@ -92,6 +92,16 @@ const exactCard = (overrides = {}) => ({
   ...overrides,
 });
 
+// Keep confirmed slab lookups separate from unresolved catalog printings.
+function confirmedPrinting() {
+  const fields = { edition: "unlimited", promoType: "none" };
+  return {
+    ...fields,
+    identityStatus: "exact",
+    variantOptions: exactCard().variantOptions.map(option => ({ ...option, ...fields, status: "exact" })),
+  };
+}
+
 const quote = (overrides = {}) => ({
   provider: "tcgplayer",
   aggregator: "pkmnprices",
@@ -611,6 +621,7 @@ for (const scenario of [
   {
     label: "graded",
     item: watchEntry({
+      ...confirmedPrinting(),
       watchlistId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
       cardState: "graded",
       rawCondition: null,
@@ -688,6 +699,28 @@ for (const scenario of [
     }
   });
 }
+
+test("a PSA watch with an unconfirmed edition preserves its target and waits for confirmation before pricing", async ({ page }) => {
+  const lookups = [];
+  await setup(page);
+  page.on("request", request => {
+    const { pathname } = new URL(request.url());
+    if (["/api/cards", "/api/sales", "/api/market-sales"].includes(pathname)) lookups.push(pathname);
+  });
+  await openWatchFromCollection(page, watchEntry({
+    cardState: "graded", rawCondition: null, condition: "Graded",
+    gradingCompany: "PSA", grade: "10", gradeQualifier: "",
+    currency: "EUR", targetPrice: 175, currentPrice: 185, referencePrice: 185,
+    quotes: [quote({ currency: "EUR", condition: null, gradingCompany: "PSA", grade: "10", amount: 185 })],
+  }));
+  await expect(page.locator("#detailTitle")).toContainText("PSA 10");
+  await expect(page.locator(".watch-banner")).toContainText("€175.00");
+  await expect(page.locator("#detailContent")).not.toContainText("€185.00");
+  await expect(page.locator("#checkExactSalesButton")).toHaveCount(0);
+  await page.locator("#confirmPrintingButton").click();
+  await expect(page.locator("#printingEdition")).toBeVisible();
+  expect(lookups).toEqual([]);
+});
 
 test("a lone raw watch never masquerades as the selected graded research context", async ({
   page,
@@ -2336,13 +2369,7 @@ test("watch label survives save and re-open and an unknown label cannot reuse th
     if (params.get("phase") !== "population") saleLookups.push(JSON.parse(params.get("lookup")));
     await route.fulfill({json:{sales:[], population:null}});
   });
-  // Isolate label changes from the separate, unresolved-printing workflow.
-  // The default fixture has an unknown edition and cannot request graded sales.
-  const confirmed = { edition:"unlimited", promoType:"none" };
-  await openCard(page, exactCard({
-    ...confirmed, identityStatus:"exact",
-    variantOptions:exactCard().variantOptions.map(option=>({...option,...confirmed,status:"exact"})),
-  }));
+  await openCard(page, exactCard(confirmedPrinting()));
   await chooseGraded(page,"CGC",10);
   await expect(page.locator("#detailValuationQualifier")).toHaveValue("");
   expect(lookups).toEqual([]);
