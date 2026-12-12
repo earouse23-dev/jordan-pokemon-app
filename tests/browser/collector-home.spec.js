@@ -14,9 +14,11 @@ test.beforeAll(async () => {
     "utf8",
   );
   // Exports exist only in this intercepted test bundle, never the shipped app.
+  const fixtureSource = source.replaceAll('import("chart.js/auto")',
+    '(globalThis.blockChartDownload ? Promise.reject(new Error("offline")) : import("chart.js/auto"))');
   const result = await build({
     stdin: {
-      contents: `${source}\nexport { state, renderDetail, renderCollection, renderInsights, renderTrade, routeTo, bindEvents, saveCollectionViewState, restoreCollectionViewState, collectionViewStorageKey, supabase as testSupabase, openPositionEditSheet, openSheet, chartInstance, portfolioChartInstance, visionPrefill, saveCardAddDraft, refreshLivePricing, loadOwnedCollectionAttachments, openCardDetail, openPurchaseLotSheet, watchAppUpdates, beginDigitalGrading, continueGradingActivity, analyzeCardImages, renderGradingActivity, openFilterSheet, restorePortfolioPricing, hasSavedInventoryPrices, loadOwnedDetailPricing, loadSavedPortfolio, refreshSavedPortfolio, sessionLoadVersion }; export { hydratePosition } from "./lib/supabase-data.js"; export { buildPortfolioView, portfolioPricingKey } from "./lib/portfolio-view.js";`,
+      contents: `${fixtureSource}\nexport { state, renderDetail, renderCollection, renderInsights, renderTrade, routeTo, bindEvents, saveCollectionViewState, restoreCollectionViewState, collectionViewStorageKey, supabase as testSupabase, openPositionEditSheet, openSheet, chartInstance, portfolioChartInstance, visionPrefill, saveCardAddDraft, refreshLivePricing, loadOwnedCollectionAttachments, openCardDetail, openPurchaseLotSheet, watchAppUpdates, beginDigitalGrading, continueGradingActivity, analyzeCardImages, renderGradingActivity, openFilterSheet, restorePortfolioPricing, hasSavedInventoryPrices, loadOwnedDetailPricing, loadSavedPortfolio, refreshSavedPortfolio, sessionLoadVersion }; export { hydratePosition } from "./lib/supabase-data.js"; export { buildPortfolioView, portfolioPricingKey } from "./lib/portfolio-view.js";`,
       resolveDir: root,
       sourcefile: "app.js",
     },
@@ -460,10 +462,7 @@ test("secondary insights use native sealed values and exact-sold graded evidence
   await page.screenshot({ path: testInfo.outputPath("secondary-insights-synthetic.png"), fullPage: false });
 });
 
-test("owner dashboard defaults to an all-time dominant graph and independent P/L timeframe", async ({ page }, testInfo) => {
-  await page.addInitScript(() => { globalThis.revealTestTime = 0; performance.now = () => globalThis.revealTestTime; });
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await openCollection(page);
+async function showPricedDashboard(page) {
   await page.evaluate(() => {
     const { state, renderCollection, routeTo } = globalThis.fixtureApp;
     const base = state.items[0];
@@ -471,6 +470,30 @@ test("owner dashboard defaults to an all-time dominant graph and independent P/L
     state.items = [{ ...base, currency: "USD", quantity: 1, costBasis: 100, cost: 100, pricingStatus: "live", price: 130, cardState: "raw", gradingCompany: null, variant: "Holofoil", condition: "Near Mint", lots: [{ acquiredAt: "2026-01-01", quantityAcquired: 1, quantityRemaining: 1, totalCost: 100, currency: "USD", costBasisKnown: true, acquisitionDateKnown: true }], transactions: [], priceHistory: [1,2,3].map((day,index) => ({ recordedAt: new Date(Date.now()-day*86400000).toISOString(), amount: 130-index*10, currency: "USD", finish: "holofoil", condition: "Near Mint", provider: "synthetic" })) }];
     renderCollection(); routeTo("dashboard", { focus: false });
   });
+}
+
+test("a failed chart download preserves dated portfolio values and usable range controls", async ({page}) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await openCollection(page);
+  await page.evaluate(() => { globalThis.blockChartDownload = true; });
+  await showPricedDashboard(page);
+  const notice = page.locator("#portfolioHistory .portfolio-history-empty");
+  await expect(notice).toContainText("Chart unavailable");
+  await expect(notice.locator("strong")).toContainText("$130.00");
+  await expect(page.locator("#portfolioHistory .portfolio-chart-shell")).toHaveCount(0);
+  await page.evaluate(() => { globalThis.blockChartDownload = false; });
+  await page.locator("#portfolioChartRange button").filter({ hasText: "1M" }).click();
+  await expect.poll(() => page.evaluate(() => Boolean(globalThis.fixtureApp.portfolioChartInstance))).toBe(true);
+  await expect(notice).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("owner dashboard defaults to an all-time dominant graph and independent P/L timeframe", async ({ page }, testInfo) => {
+  await page.addInitScript(() => { globalThis.revealTestTime = 0; performance.now = () => globalThis.revealTestTime; });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await openCollection(page);
+  await showPricedDashboard(page);
   await expect(page.locator("#portfolioChartRange")).toHaveAttribute("data-value", "all");
   await expect(page.locator("#portfolioChartRange button")).toHaveText(["1D","1M","YTD","1Y","All"]);
   await expect(page.locator("#portfolioPnlRange")).toHaveValue("all");

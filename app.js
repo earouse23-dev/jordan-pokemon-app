@@ -1,6 +1,6 @@
 import auctionReferences from "./lib/auction-references.json" with { type: "json" };
 import { savedPsaCopy, legacyDeckPrinting, standardLegacyHolo } from "./lib/psa-label.js";
-import { portfolioRangeStart, portfolioPeriodDrivers, portfolioRefreshNote, portfolioPricingKeyMatches, portfolioPricingKey, portfolioPriceIsFresh, portfolioOlderPriceCount, displayPortfolioView, hasPortfolioValue, compactPortfolioView, portfolioDisplayTimeline } from "./lib/portfolio-view.js";
+import { portfolioRangeStart, portfolioPeriodDrivers, portfolioRefreshNote, portfolioPricingKeyMatches, portfolioPricingKey, withSavedPortfolioLabel, portfolioPriceIsFresh, portfolioOlderPriceCount, displayPortfolioView, hasPortfolioValue, compactPortfolioView, portfolioDisplayTimeline } from "./lib/portfolio-view.js";
 import {
   appFetch as fetch,
   initializeNative,
@@ -19,7 +19,7 @@ import {
   replaceRequiredCapture,
 } from "./lib/grading-capture.js";
 import { normalizeCardImageSource } from "./lib/image-source.js";
-import { cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, MAX_SALE_CHART_GAP } from "./lib/price-history.js";
+import { cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath, MAX_SALE_CHART_GAP } from "./lib/price-history.js";
 import {
   money,
   calculateTotals,
@@ -202,6 +202,7 @@ import {
   loadGradingResearchConsent,
   loadProfile,
   loadPortfolio,
+  loadPortfolioPreview,
   loadPortfolioValuationHistory,
   loadWatchlist,
   recordGradingResult,
@@ -2397,7 +2398,12 @@ const gradedPopulationRequests = new Map();
 async function showGradedPopulation(slot, lookup, wasOpen, qualifierKnown) {
   const owner = state.session?.user?.id;
   if (!owner || !state.session?.access_token) return;
-  const key = JSON.stringify([owner, lookup]);
+  // A later catalog response may add a secondary lookup ID. Once the
+  // primary is known this is still the same population and slab label.
+  const identity = lookup.pkmnpricesId
+    ? { ...lookup, pkmnpricesId: String(lookup.pkmnpricesId), tcgplayerId: "" }
+    : lookup;
+  const key = JSON.stringify([owner, identity]);
   let entry = gradedPopulationRequests.get(key);
   if (!entry || entry.expires <= Date.now()) {
     const promise = fetch("/api/sales?phase=population&lookup=" + encodeURIComponent(JSON.stringify(lookup)), {
@@ -2438,7 +2444,20 @@ async function showGradedPopulation(slot, lookup, wasOpen, qualifierKnown) {
   }
 }
 
-async function fetchSaleEvidence(lookup, signal = null, quoteFirst = false) {
+// Share work only between a watch row and its detail screen. Two physical
+// copies can have identical lookups but independent refreshes.
+const pendingSaleQuotes = new Map();
+function fetchSaleEvidence(lookup, signal = null, quoteFirst = false, watchId = null) {
+  if (!watchId || signal) return requestSaleEvidence(lookup, signal, quoteFirst);
+  const key = JSON.stringify([state.session?.user?.id, sessionLoadVersion, watchId, lookup, quoteFirst]);
+  if (!pendingSaleQuotes.has(key)) {
+    pendingSaleQuotes.set(key, requestSaleEvidence(lookup, null, quoteFirst)
+      .finally(() => pendingSaleQuotes.delete(key)));
+  }
+  return pendingSaleQuotes.get(key);
+}
+
+async function requestSaleEvidence(lookup, signal, quoteFirst) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 55_000);
   try {
@@ -2776,11 +2795,10 @@ function renderCardPreviewTrend(item, { catalogPreview = false, descriptionId = 
   const change = trend.percent === null ? `${trend.change > 0 ? "+" : trend.change < 0 ? "−" : ""}${displayCurrencyMoney(Math.abs(trend.change), source.currency)}` : `${trend.percent > 0 ? "+" : ""}${trend.percent.toFixed(1)}%`;
   const label = `${reference ? "Near Mint reference. " : ""}${direction}${trend.percent === null ? "" : ` ${Math.abs(trend.percent).toFixed(1)} percent`}, ${trend.weekly ? "weekly median sale prices" : "recorded prices"} ${trend.firstDate} to ${trend.lastDate}`;
   const strokes = (Array.isArray(trend.segments) ? trend.segments : [trend.line]).map(line => {
-    const coords = line.split(" ");
-    const [startX, startY] = coords[0].split(",");
-    if (coords.length === 1) return `<circle cx="${esc(startX)}" cy="${esc(startY)}" r="1.6" fill="currentColor"/>`;
-    const endX = coords.at(-1).split(",")[0];
-    return `<polygon class="trend-area" points="${esc(startX)},40 ${esc(line)} ${esc(endX)},40"/><polyline points="${esc(line)}"/>`;
+    const path = priceTrendPath(line);
+    if (!path) return "";
+    if (!path.stroke) return `<circle cx="${path.x}" cy="${path.y}" r="1.6" fill="currentColor"/>`;
+    return `<path class="trend-area" d="${path.area}"/><path class="trend-line" d="${path.stroke}"/>`;
   }).join("");
   return `<span class="card-preview-trend ${trend.direction}"${description} role="img" aria-label="${esc(label)}" title="${esc(label)}"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${strokes}</svg><small aria-hidden="true"><span>${change}</span><span class="trend-period">${period}</span></small></span>`;
 }
@@ -3227,10 +3245,10 @@ async function mountPriceChart(item, history = historyForItem(item)) {
     const isolated = dailySales && (!previous || gapBefore) && (!next || (next.start ?? next.x) - point.x > MAX_SALE_CHART_GAP);
     data.push({ x: point.x, y: point.amount, point, isolated });
   }
-  // Connect a continuous weekly series without inventing peaks. Sparse
-  // sales and breaks in coverage keep their straight, separate segments.
+  // Nulls separate runs. Shape each weekly run independently so one gap
+  // doesn't turn every other week into a sharp corner.
   const continuous = model.weeklyPoints
-    ? plot.length >= 3 && data.length === plot.length
+    ? plot.length >= 3
     : continuousHistory(plot.map(point => point.x));
   const datasets = [{
     label: model.weeklyPoints ? "Weekly median" : dailySales ? "Daily median" : "Recorded price",
@@ -3241,6 +3259,8 @@ async function mountPriceChart(item, history = historyForItem(item)) {
     borderCapStyle: "round",
     backgroundColor: historyChartFill,
     fill: dailySales && !continuous ? false : "start",
+    clip: 5,
+    pointBackgroundColor: accent,
     ...(continuous ? { cubicInterpolationMode: "monotone" } : {}),
     pointRadius: plot.length === 1 ? 3 : data.some(p => p.isolated) ? data.map(p => p.isolated ? 2.5 : 0) : 0,
     pointHoverRadius: 4,
@@ -3494,6 +3514,9 @@ function retainedSaleEvidence(item, context, incoming) {
   if (!matchingSaleEvidence(item, context, saved)) return incoming || saved;
   const corrected = incoming?.salesStatus === "live" && Number.isFinite(Date.parse(incoming.correctionsThrough)) && incoming.correctedSaleIds?.some(id => saved.sales?.some(sale => sale.providerSaleId === id));
   const contextValid = corrected && latestEbaySoldValuation(incoming.sales || [], exactSaleContext(item, context), { validatedContext: incoming.validatedContext }).status !== "unresolved_context";
+  const sameCheck = Date.parse(incoming?.retrievedAt) === Date.parse(saved.retrievedAt);
+  if (!corrected && sameCheck && (incoming.summaryOnly || incoming.quoteOnly) &&
+      !saved.summaryOnly && !saved.quoteOnly && saved.sales.length >= incoming.sales?.length) return saved;
   if ((matchingSaleEvidence(item, context, incoming) || contextValid) && Date.parse(incoming.retrievedAt) >= Date.parse(saved.retrievedAt)) return incoming;
   return { ...saved, ...(["loading", "error"].includes(incoming?.salesStatus) ? { salesStatus: incoming.salesStatus } : {}) };
 }
@@ -4396,6 +4419,7 @@ async function loadSales(item, force = false, continueArchive = false) {
   if (!force && !continueArchive && freshSaleEvidence(item, context, previous)) {
     state.detailSales = { ...previous, selectionKey, contextKey, requestId };
     if (state.route === "detail") renderDetail();
+    if (previous.quoteOnly && previous.hasMore) void loadSales(item, false, true);
     return;
   }
   state.detailSales = {
@@ -4423,7 +4447,9 @@ async function loadSales(item, force = false, continueArchive = false) {
   const quoteFirst = Boolean(lookup.grader && !force && !continueArchive);
   let result;
   try {
-    const durable = savedGraded && force;
+    // Legacy recoveries have a verified display price, but the original
+    // position has no label to sign a new durable observation against.
+    const durable = savedGraded && force && !item.legacyGradeLabel;
     const { response, payload } = durable
       ? await (async () => {
           const controller = new AbortController();
@@ -4443,7 +4469,7 @@ async function loadSales(item, force = false, continueArchive = false) {
             clearTimeout(timeout);
           }
         })()
-      : await fetchSaleEvidence(lookup, null, quoteFirst);
+      : await fetchSaleEvidence(lookup, null, quoteFirst, force ? null : item.watchlistId);
     result =
       response.status === 503
         ? {
@@ -4486,6 +4512,7 @@ async function loadSales(item, force = false, continueArchive = false) {
               }
             : {
                 salesStatus: "live",
+                quoteOnly: quoteFirst && payload.hasMore === true,
                 sales: Array.isArray(payload.sales) ? payload.sales : [],
                 correctedSaleIds: Array.isArray(payload.correctedSaleIds) ? payload.correctedSaleIds : [],
                 correctionsThrough: payload.correctionsThrough || null,
@@ -4534,6 +4561,10 @@ async function loadSales(item, force = false, continueArchive = false) {
     requestId,
     ...result,
   };
+  if (item.watchlistId && item.cardState === "graded" && result.salesStatus === "live") {
+    applyWatchedSales(item, result);
+    saveWatchedSales();
+  }
   if (owned && (owned.cardState === "graded" || owned.gradingCompany))
     owned.exactSaleEvidence = { ...result, selectionKey, contextKey };
   else if (matchingSaleEvidence(item, context, result)) {
@@ -5000,11 +5031,15 @@ function openWorkspaceShortcut(target) {
   }
 }
 
+function slabLabel(item) {
+  return [item.gradingCompany, item.grade, item.gradeQualifier ?? "· Label unknown"].filter(Boolean).join(" ");
+}
+
 function watchContextLabel(item) {
   return item.cardState === "sealed"
     ? "Unopened product"
     : item.cardState === "graded"
-      ? [`${item.gradingCompany} grade ${item.grade}`, item.gradeQualifier ?? "Label unknown"].filter(Boolean).join(" · ")
+      ? slabLabel(item)
       : item.condition &&
           normalizeRawCondition(item.rawCondition || item.condition)
             .normalized !== "unknown"
@@ -5181,23 +5216,23 @@ function renderWatchlistRows() {
         startingPrice: item.startingMarketPrice,
         currentPrice: item.currentPrice,
       });
-      const movement = performance
-        ? `${performance.changeMinor >= 0 ? "Up " : "Down "}${money(Math.abs(performance.changeMinor) / 100, item.currency)} since you started watching`
-        : null;
-      const targetStatus =
-        item.pricingStatus === "loading"
-          ? "Checking current price…"
-          : item.currentPrice === null
-            ? "Exact price unavailable"
-            : targetReached
-              ? "Target reached"
-              : hasTarget
-                ? `${money(Number(item.currentPrice) - Number(item.targetPrice), item.currency)} above target`
-                : "Current matching reference";
-      return `<article class="ledger-row watch-row" tabindex="0" role="button" aria-label="Open watched ${esc(item.name)}" data-watch-id="${esc(item.watchlistId)}">
+      const pendingLabel = item.cardState === "graded" && item.gradeQualifier == null;
+      const price = pendingLabel ? null : item.currentPrice;
+      const display = value => individualPriceMoney(value, item.currency);
+      const note = pendingLabel ? "Confirm slab label"
+        : price == null ? (item.pricingStatus === "loading" ? "Checking price…" : item.pricingStatus === "error" ? "Check price again" : "No matching price")
+        : item.pricingStatus === "stale" ? "Last saved price"
+        : hasTarget ? `Target ${display(item.targetPrice)}`
+        : performance ? `${performance.changeMinor >= 0 ? "+" : "−"}${display(Math.abs(performance.changeMinor) / 100)} since watching`
+        : item.exactSaleEvidence ? "Last eBay sold" : "Guide price";
+      const context = watchContextLabel(item);
+      return `<article class="ledger-row watch-row" tabindex="0" role="button" aria-label="Open watched ${esc(item.name)} · ${esc(context)} · ${price == null ? esc(note) : esc(display(price))}" data-watch-id="${esc(item.watchlistId)}">
       <img class="card-thumb" src="${esc(item.thumb)}" alt="${esc(item.name)} from ${esc(item.set)}" loading="lazy">
-      <div class="card-main"><div class="card-name-line"><span class="card-name">${esc(item.name)}</span>${targetReached ? '<span class="target-hit">Buy target</span>' : ""}</div><span class="card-set">${esc(item.set)} · ${esc(item.number)}</span><div class="card-tags"><span class="micro-tag ${item.cardState === "graded" ? "graded" : ""}">${esc(watchContextLabel(item))}</span><span class="micro-tag">${esc(item.variant)}</span></div></div>
-      <div class="price-cell"><span class="row-value">${item.currentPrice === null ? "—" : money(item.currentPrice, item.currency)}</span><span class="row-unit">${hasTarget ? `Buy at ${money(item.targetPrice, item.currency)}` : "No target set"}</span><small class="price-provenance">${esc(priceProvenanceText({ ...item, price: item.currentPrice }))}</small><span class="row-move ${performance ? (performance.changeMinor > 0 ? "up" : performance.changeMinor < 0 ? "down" : "none") : targetReached ? "up" : "none"}">${esc(movement || targetStatus)}</span>${renderCardPreviewTrend(item, { omitEmpty: true })}</div>
+      <div class="card-main"><div class="card-name-line"><span class="card-name">${esc(item.name)}</span>${targetReached && !pendingLabel ? '<span class="target-hit">Target reached</span>' : ""}</div><span class="card-set">${esc(item.set)} · ${esc(item.number)}${item.variant ? " · " + esc(item.variant) : ""}</span><div class="card-tags"><span class="micro-tag ${item.cardState === "graded" ? "graded" : ""}">${esc(context)}</span></div></div>
+      <div class="position-price-grid compact"><div class="holding-value">
+        ${price == null ? "" : `<span class="holding-amount"><strong class="row-value">${esc(display(price))}</strong></span>`}
+        <span class="row-move none">${esc(note)}</span>
+      </div>${pendingLabel ? "" : renderCardPreviewTrend(item, { omitEmpty: true })}</div>
     </article>`;
     })
     .join("");
@@ -5831,7 +5866,32 @@ async function mountPortfolioHistoryChart({
   portfolioChartInstance = null;
   const canvas = $("#portfolioHistoryChart");
   if (!canvas || points.length < 2) return;
-  const { default: Chart } = await import("chart.js/auto");
+  let Chart;
+  try {
+    ({ default: Chart } = await import("chart.js/auto"));
+  } catch {
+    if (version !== portfolioChartMountVersion || !canvas.isConnected) return;
+    // An interrupted chart download must not erase a usable saved valuation.
+    const notice = document.createElement("div");
+    notice.className = "portfolio-history-empty";
+    notice.setAttribute("role", "status");
+    notice.textContent = "Chart unavailable. Reload to try again.";
+    const first = values.findIndex(Number.isFinite);
+    const last = values.findLastIndex(Number.isFinite);
+    if (first >= 0) {
+      const endpoints = document.createElement("strong");
+      endpoints.textContent = [...new Set([first, last])].map(index =>
+        `${shortPortfolioDate(points[index].date, true)} · ${money(values[index], currency)}`
+      ).join(" → ");
+      notice.prepend(endpoints);
+    }
+    const root = canvas.closest("#portfolioHistory");
+    root?.querySelector(".portfolio-chart-foot")?.remove();
+    const table = root?.querySelector("details.portfolio-native-history");
+    if (table) table.open = true;
+    (canvas.closest(".portfolio-chart-shell") || canvas).replaceWith(notice);
+    return;
+  }
   if (version !== portfolioChartMountVersion || !canvas.isConnected) return;
   const styles = getComputedStyle(document.body);
   const accent = styles.getPropertyValue("--history-stroke").trim() || "#087455";
@@ -6912,6 +6972,10 @@ async function loadCollectionInventory(ownerId, organization) {
       organization.summary?.positionCount ??
       0,
   );
+  // Start the conversion alongside inventory reads so a cold EUR session
+  // doesn't flash USD while the first saved prices arrive.
+  if (totalCount && displayCurrency() === "EUR" && !usableFxRate(lastValidatedFxRate))
+    void loadDisplayFx();
   if (totalCount <= LARGE_INVENTORY_THRESHOLD) {
     return {
       items: await loadPortfolio(supabase, ownerId),
@@ -7287,6 +7351,7 @@ function updateCollectionRows(markup) {
 }
 
 function renderCollection() {
+  syncTabs();
   renderCollectionOrganization();
   $("#filterButton").classList.remove("hidden");
   const sellerDesk = $("#sellerDesk");
@@ -7855,7 +7920,7 @@ function renderCollection() {
       item.cardState === "sealed"
         ? "Unopened"
         : item.gradingCompany
-          ? `${item.gradingCompany} ${item.grade}`
+          ? slabLabel(item)
           : item.digitalGrade
             ? `DG ${dgNumber || `${item.digitalGrade.low}–${item.digitalGrade.high}`}`
             : normalizeRawCondition(item.rawCondition || item.condition).normalized !== "unknown" ? conditionLabel(item.rawCondition || item.condition) : "Ungraded",
@@ -10658,6 +10723,7 @@ function openWatchlistSheet(card, existing = null, defaults = {}) {
       state.watchlist = state.watchlist.filter(
         (item) => item.watchlistId !== existing.watchlistId,
       );
+      saveWatchedSales();
       closeSheet({ discardHistory: true });
       state.detailId = null;
       state.detailCard = null;
@@ -10702,13 +10768,7 @@ function openWatchlistSheet(card, existing = null, defaults = {}) {
         );
         state.watchlist = state.watchlist.map((item) =>
           item.watchlistId === existing.watchlistId
-            ? labelChanged ? updated : {
-                ...updated,
-                currentPrice: item.currentPrice,
-                quotes: item.quotes,
-                pricingStatus: item.pricingStatus,
-                pricingUpdatedAt: item.pricingUpdatedAt,
-              }
+            ? labelChanged ? updated : { ...item, targetPrice: updated.targetPrice, notes: updated.notes, updatedAt: updated.updatedAt }
             : item,
         );
       } else {
@@ -10745,6 +10805,9 @@ function openWatchlistSheet(card, existing = null, defaults = {}) {
           gradingCompany: grader,
           grade, gradeQualifier,
         });
+        const tracked = { ...card, cardState, currency: requestedCurrency, gradingCompany: grader, grade, gradeQualifier };
+        const exactSlab = cardState === "graded" && Boolean(state.session?.access_token);
+        const sales = exactSlab ? pricedWatch(tracked, state.detailSales) : null;
         const added = await createWatchlistEntry(supabase, {
           userId: state.session.user.id,
           cardId: cardState === "sealed" ? null : card.cardId || null,
@@ -10754,13 +10817,14 @@ function openWatchlistSheet(card, existing = null, defaults = {}) {
           grader,
           grade,
           targetPrice,
-          startingMarketPrice: pricing.price,
+          startingMarketPrice: exactSlab ? sales.currentPrice : pricing.price,
           currency: requestedCurrency,
           notes: data.notes,
         });
-        state.watchlist.unshift({
+        state.watchlist.unshift(exactSlab ? pricedWatch(added, sales.exactSaleEvidence) : {
           ...added,
           currentPrice: pricing.price,
+          checkedAt: quote?.retrievedAt || null,
           referencePrice: pricing.referencePrice,
           quotes: card.quotes || [],
           priceCapabilities: card.capabilities || null,
@@ -10769,10 +10833,13 @@ function openWatchlistSheet(card, existing = null, defaults = {}) {
           pricingUpdatedAt: pricing.pricingUpdatedAt,
         });
       }
+      if (!existing || labelChanged) saveWatchedSales();
       closeSheet({ discardHistory: true });
       state.ledgerView = "watchlist";
       state.query = "";
+      state.conditionFilter = "";
       $("#collectionSearch").value = "";
+      saveCollectionViewState();
       syncTabs();
       routeTo("collection");
       renderCollection();
@@ -17711,6 +17778,7 @@ async function clearDeletedAccountClientData(ownerId) {
           key === `mica-target-alert-hits-${owner}` ||
           key === `mica-grading-coach-${owner}-v1` ||
           key === `mica:portfolio-view:${owner}` ||
+          key === `mica:watch-prices:${owner}` ||
           key.startsWith(`mica-workflow-${owner}-`)
         )
           localStorage.removeItem(key);
@@ -18414,14 +18482,15 @@ function hasSavedInventoryPrices(items) {
   const prices = new Map((state.portfolioView?.pricing || state.portfolioView?.displayPricing || []).map(price => [price.uid, price]));
   return items.every(item => {
     const price = prices.get(item.uid);
-    return price?.price != null && portfolioPricingKeyMatches(portfolioPricingKey(item), price);
+    return price?.price != null && portfolioPricingKeyMatches(portfolioPricingKey(withSavedPortfolioLabel(item, price)), price);
   });
 }
 
 function restorePortfolioPricing(view) {
   const pricing = new Map((view?.pricing || view?.displayPricing || []).map(item => [item.uid, item]));
-  state.items = state.items.map(item => {
-    const saved = pricing.get(item.uid);
+  state.items = state.items.map(copy => {
+    const saved = pricing.get(copy.uid);
+    const item = withSavedPortfolioLabel(copy, saved);
     const withdrawn = saved?.price == null && saved?.exactSaleEvidence?.correctedSaleIds?.some(id => item.exactSaleEvidence?.sales?.some(sale => sale.providerSaleId === id));
     if (saved?.price == null && item.price != null && !withdrawn) return item;
     if (!saved || !portfolioPricingKeyMatches(portfolioPricingKey(item), saved)) return item;
@@ -18489,9 +18558,15 @@ async function loadSavedPortfolio(owner, version = sessionLoadVersion) {
   renderCollection();
   renderSavedPortfolio();
   try {
-    const response = await fetch("/api/capabilities?surface=portfolio&display=summary", { headers: providerRequestHeaders(), signal: AbortSignal.timeout(5000) });
-    if (!response.ok) return null;
-    const view = (await response.json()).view;
+    let view = !state.portfolioView && state.session?.access_token
+      ? await loadPortfolioPreview(supabase, owner).catch(() => null)
+      : null;
+    if (!accountRequestIsCurrent(owner, version)) return null;
+    if (!hasPortfolioValue(view)) {
+      const response = await fetch("/api/capabilities?surface=portfolio&display=summary", { headers: providerRequestHeaders(), signal: AbortSignal.timeout(5000) });
+      if (!response.ok) return null;
+      view = (await response.json()).view;
+    }
     if (!accountRequestIsCurrent(owner, version) || !hasPortfolioValue(view)) return null;
     // A delayed read must not roll back a newer published background refresh.
     if (Date.parse(view.updatedAt) < Date.parse(state.portfolioView?.updatedAt)) return state.portfolioView;
@@ -18784,19 +18859,176 @@ async function refreshMovementHistory() {
   void refreshActionCenter();
 }
 
+function watchPriceKey(item) {
+  return previewPricingKey(item, valuationContextForItem(item));
+}
+
+function watchReference(item, quotes) {
+  const quote = selectReferenceQuote(quotes, item.variant, item.currency || "USD", item.cardState === "sealed" ? {} : item);
+  return quote && Number.isFinite(quote.amount) && quote.amount > 0 ? quote : null;
+}
+
+function pricedWatch(item, incoming) {
+  const context = valuationContextForItem(item);
+  const missing = () => ({ ...item, currentPrice: null, exactSaleEvidence: null, pricingStatus: "missing" });
+  if (!detailContextReady(context) || item.catalogMatchPending) return missing();
+  const evidence = retainedSaleEvidence(item, context, incoming);
+  if (!evidence?.validatedContext) return missing();
+  const providerId = String(evidence.validatedContext.providerCardId || "");
+  if (item.externalIds?.pkmnprices && String(item.externalIds.pkmnprices) !== providerId) return missing();
+  const sold = latestEbaySoldValuation(evidence.sales || [], exactSaleContext(item, context), {
+    validatedContext: evidence.validatedContext, retrievedAt: evidence.retrievedAt, hasMore: evidence.hasMore,
+  });
+  if (!["ready", "stale"].includes(sold.status)) return missing();
+  return {
+    ...item, currentPrice: sold.estimate, exactSaleEvidence: evidence,
+    externalIds: /^[1-9]\d*$/.test(providerId)
+      ? { ...item.externalIds, pkmnprices: providerId } : item.externalIds,
+    pricingUpdatedAt: sold.newestSoldAt, checkedAt: evidence.retrievedAt,
+    pricingStatus: portfolioPriceIsFresh({ checkedAt: evidence.retrievedAt }) ? "live" : "stale",
+  };
+}
+
+// Only public pricing facts go in the bounded device cache. Watch notes,
+// targets, collection costs and photos never leave their account records.
+function saveWatchedSales() {
+  const owner = state.session?.user?.id;
+  if (!owner) return;
+  const key = `mica:watch-prices:${owner}`;
+  try {
+    const rows = [];
+    let remaining = 600_000;
+    for (const item of state.watchlist) {
+      const saved = { key: watchPriceKey(item) };
+      if (item.cardState === "graded") {
+        if (!item.exactSaleEvidence) continue;
+        const { sales, validatedContext, retrievedAt, hasMore, quoteOnly, summaryOnly } = item.exactSaleEvidence;
+        Object.assign(saved, { sales, validatedContext, retrievedAt, hasMore, quoteOnly, summaryOnly });
+      } else {
+        const quote = watchReference(item, item.quotes);
+        if (!quote || !item.checkedAt) continue;
+        Object.assign(saved, { quote, checkedAt: item.checkedAt });
+      }
+      const size = JSON.stringify(saved).length;
+      if (size > remaining) continue;
+      rows.push(saved);
+      remaining -= size;
+    }
+    if (rows.length) localStorage.setItem(key, JSON.stringify(rows));
+    else localStorage.removeItem(key);
+  } catch { /* A full device cache must never block cloud pricing. */ }
+}
+
+function restoreWatchedSales(watches, owner) {
+  const saved = new Map();
+  try {
+    for (const row of JSON.parse(localStorage.getItem(`mica:watch-prices:${owner}`) || "[]")) {
+      if (row?.key && (row.quote || Array.isArray(row.sales) && row.validatedContext))
+        saved.set(row.key, { ...row, salesStatus: "live" });
+    }
+  } catch { /* Ignore an unreadable local snapshot. */ }
+  return watches.map(item => {
+    const key = watchPriceKey(item);
+    const cached = saved.get(key);
+    if (!cached) return item;
+    try {
+      if (item.cardState === "graded") return pricedWatch(item, cached);
+      const quote = cached.quote && watchReference(item, [cached.quote]);
+      if (!quote) return item;
+      return { ...item, quotes: [quote], currentPrice: quote.amount, referencePrice: quote.amount,
+        checkedAt: cached.checkedAt, pricingUpdatedAt: quote.observedAt || quote.retrievedAt,
+        pricingStatus: portfolioPriceIsFresh(cached) ? quoteStatus(quote) : "stale" };
+    } catch { return item; }
+  });
+}
+
+function applyWatchedSales(requested, result) {
+  const index = state.watchlist.findIndex(item => item.watchlistId === requested.watchlistId);
+  const current = state.watchlist[index];
+  if (!current || watchPriceKey(current) !== watchPriceKey(requested)) return;
+  state.watchlist[index] = pricedWatch(current, result);
+}
+
+async function refreshWatchedSlabs(owner, version) {
+  const pending = new Map();
+  const ownedSales = new Map(state.items.filter(copy => copy.exactSaleEvidence && copy.cardState === "graded")
+    .map(copy => [watchPriceKey(copy), copy.exactSaleEvidence]));
+  for (const item of state.watchlist) {
+    if (item.cardState !== "graded") continue;
+    const context = valuationContextForItem(item);
+    const printing = selectedPrinting(item);
+    if (!detailContextReady(context) || item.catalogMatchPending || printing.status !== "exact" ||
+        [printing.finish, printing.edition, printing.promoType].includes("unknown")) {
+      Object.assign(item, { currentPrice: null, exactSaleEvidence: null, pricingStatus: "missing" });
+      continue;
+    }
+    const key = watchPriceKey(item);
+    const saved = previewPricingCache.get(key)?.sales || ownedSales.get(key);
+    if (saved || item.exactSaleEvidence) Object.assign(item, pricedWatch(item, saved));
+    if (item.exactSaleEvidence && item.currentPrice != null && portfolioPriceIsFresh(item)) continue;
+    item.pricingStatus = item.currentPrice == null ? "loading" : "stale";
+    if (!pending.has(key)) pending.set(key, []);
+    pending.get(key).push(item);
+  }
+  const queue = pending.values();
+  let paused = false;
+  const worker = async () => {
+    for (const group of queue) {
+      if (!accountRequestIsCurrent(owner, version)) return;
+      let result;
+      if (!paused) {
+        try {
+          const lookup = saleLookupForItem(group[0]);
+          const { response, payload } = await fetchSaleEvidence(lookup, null, true, group[0].watchlistId);
+          if ([401, 403, 429, 503].includes(response.status)) paused = true;
+          if (response.ok && Array.isArray(payload.sales)) {
+            result = { ...payload, salesStatus: "live", quoteOnly: payload.hasMore === true };
+            // A quick quote can be yesterday's archive. Show it immediately,
+            // then finish its outstanding daily check even if nobody taps it.
+            if (result.hasMore && !portfolioPriceIsFresh({ checkedAt: result.retrievedAt })) {
+              if (!accountRequestIsCurrent(owner, version)) return;
+              for (const item of group) applyWatchedSales(item, result);
+              saveWatchedSales();
+              if (state.route === "collection" && state.ledgerView === "watchlist") renderCollection();
+              const update = await fetchSaleEvidence(lookup, null, false, group[0].watchlistId);
+              if ([401, 403, 429, 503].includes(update.response.status)) paused = true;
+              if (update.response.ok && Array.isArray(update.payload.sales))
+                result = { ...update.payload, salesStatus: "live", quoteOnly: false };
+            }
+          }
+        } catch { /* Keep a previously matched price when offline. */ }
+      }
+      if (!accountRequestIsCurrent(owner, version)) return;
+      for (const item of group) {
+        if (result) applyWatchedSales(item, result);
+        else if (state.watchlist.includes(item))
+          item.pricingStatus = item.currentPrice == null ? "error" : "stale";
+      }
+      if (state.route === "collection" && state.ledgerView === "watchlist") renderCollection();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(pending.size, 2) }, worker));
+}
+
 async function refreshWatchlistPricing() {
   const ownerId = state.session?.user?.id;
   const loadVersion = sessionLoadVersion;
   if (!ownerId) return;
+  const exactSlab = item => item.cardState === "graded" && Boolean(state.session?.access_token);
+  const references = state.watchlist.filter(item => !exactSlab(item) &&
+    !(item.currentPrice != null && portfolioPriceIsFresh(item) && watchReference(item, item.quotes)));
+  const requested = new Map(references.map(item => [item.watchlistId, watchPriceKey(item)]));
+  const needsReference = item => !exactSlab(item) && requested.get(item.watchlistId) === watchPriceKey(item);
   const unique = [
     ...new Map(
-      state.watchlist.filter((item) => item.id).map((item) => [item.id, item]),
+      references.filter((item) => item.id).map((item) => [item.id, item]),
     ).values(),
   ];
-  if (!unique.length) return;
-  state.watchlist = state.watchlist.map((item) => ({
+  if (!state.watchlist.length) return;
+  const slabs = state.session?.access_token ? refreshWatchedSlabs(ownerId, loadVersion) : null;
+  state.watchlist = state.watchlist.map((item) => !needsReference(item) ? item : ({
     ...item,
-    pricingStatus: "loading",
+    pricingStatus: item.currentPrice == null ? "loading" : "stale",
   }));
   if (state.ledgerView === "watchlist") renderCollection();
   const cardItems = unique.filter((item) => item.cardState !== "sealed");
@@ -18869,24 +19101,28 @@ async function refreshWatchlistPricing() {
         }),
       );
       results.forEach((result) => {
-        if (result.status === "fulfilled" && sealedProductMatches(result.value.item, result.value.product))
+        if (result.status === "fulfilled" && result.value && sealedProductMatches(result.value.item, result.value.product))
           sealedProducts.set(result.value.item.id, result.value.product);
       });
     }
     if (!accountRequestIsCurrent(ownerId, loadVersion)) return;
     state.watchlist = state.watchlist.map((item) => {
+      if (!needsReference(item)) return item;
       const sealed = item.cardState === "sealed";
       if (sealed && !sealedProcessed.has(item.id))
         return {
           ...item,
-          pricingStatus: rateLimited ? "rate_limited" : "error",
+          pricingStatus: item.currentPrice != null ? "stale" : rateLimited ? "rate_limited" : "error",
         };
       if (!sealed && !processed.has(item.id))
         return {
           ...item,
-          pricingStatus: rateLimited ? "rate_limited" : "error",
+          pricingStatus: item.currentPrice != null ? "stale" : rateLimited ? "rate_limited" : "error",
         };
       const card = sealed ? sealedProducts.get(item.id) : cards.get(item.id);
+      const quote = card && watchReference(item, card.quotes);
+      if (!quote && item.currentPrice != null && watchReference(item, item.quotes))
+        return { ...item, pricingStatus: "stale" };
       if (!card)
         return {
           ...item,
@@ -18900,12 +19136,6 @@ async function refreshWatchlistPricing() {
               ? "provider_plan_required"
               : "provider_match_missing",
         };
-      const quote = selectReferenceQuote(
-        card.quotes,
-        item.variant,
-        item.currency || "USD",
-        sealed ? {} : item,
-      );
       const quoteState = quote ? quoteStatus(quote) : null;
       const capabilityState = capabilityStatusForItem(card, item);
       return {
@@ -18916,7 +19146,8 @@ async function refreshWatchlistPricing() {
         },
         metadata: card.metadata || item.metadata || null,
         productType: card.productType || item.productType || null,
-        currentPrice: quoteState === "live" ? quote.amount : null,
+        currentPrice: quote?.amount ?? null,
+        checkedAt: quote ? new Date().toISOString() : null,
         referencePrice: quote?.amount ?? null,
         quotes: card.quotes || [],
         priceCapabilities: card.capabilities || null,
@@ -18932,11 +19163,14 @@ async function refreshWatchlistPricing() {
     });
   } catch {
     if (!accountRequestIsCurrent(ownerId, loadVersion)) return;
-    state.watchlist = state.watchlist.map((item) => ({
+    state.watchlist = state.watchlist.map((item) => !needsReference(item) ? item : ({
       ...item,
-      pricingStatus: "error",
+      pricingStatus: item.currentPrice != null ? "stale" : "error",
     }));
   }
+  await slabs;
+  if (!accountRequestIsCurrent(ownerId, loadVersion)) return;
+  saveWatchedSales();
   if (state.ledgerView === "watchlist") renderCollection();
   renderInsights();
   if (state.route === "detail" && state.detailCard?.watchlistId) {
@@ -22254,7 +22488,7 @@ async function retryAccountLoad() {
           .catch((error) => ({ data: null, error })),
       ]);
     if (!accountRequestIsCurrent(ownerId, loadVersion)) return;
-    state.watchlist = watchlist;
+    state.watchlist = restoreWatchedSales(watchlist, ownerId);
     state.portfolioHistory = history.data;
     state.profile = profile;
     state.preferences = profile.preferences;
@@ -22282,9 +22516,8 @@ async function retryAccountLoad() {
     await resumeFirstVisit(ownerId, loadVersion);
     if (!accountRequestIsCurrent(ownerId, loadVersion)) return;
     toast("Your saved collection is available again");
-    await refreshLivePricing();
+    await Promise.all([refreshLivePricing(), refreshWatchlistPricing()]);
     if (!accountRequestIsCurrent(ownerId, loadVersion)) return;
-    await refreshWatchlistPricing();
     await refreshActionCenter();
     applyPendingActionDestination();
   } catch (error) {
@@ -22324,7 +22557,10 @@ async function applySession(session) {
     pendingProfileAction(ownerId);
   }
   if (previousOwnerId !== ownerId) {
-    if (previousOwnerId) try { localStorage.removeItem(`mica:portfolio-view:${previousOwnerId}`); } catch {}
+    if (previousOwnerId) try {
+      localStorage.removeItem(`mica:portfolio-view:${previousOwnerId}`);
+      localStorage.removeItem(`mica:watch-prices:${previousOwnerId}`);
+    } catch {}
     if ($("#onboardingDialog")) {
       $("#onboardingDialog").remove();
       $("#appShell").removeAttribute("aria-hidden");
@@ -22589,7 +22825,7 @@ async function applySession(session) {
           .catch((error) => ({ data: null, error })),
       ]);
     if (!accountRequestIsCurrent(ownerId, loadVersion)) return;
-    state.watchlist = watchlist;
+    state.watchlist = restoreWatchedSales(watchlist, ownerId);
     state.portfolioHistory = history.data;
     state.profile = profile;
     state.preferences = profile.preferences;
@@ -22620,9 +22856,8 @@ async function applySession(session) {
     renderTrade();
     await resumeFirstVisit(ownerId, loadVersion);
     if (!accountRequestIsCurrent(ownerId, loadVersion)) return;
-    await refreshLivePricing();
+    await Promise.all([refreshLivePricing(), refreshWatchlistPricing()]);
     if (!accountRequestIsCurrent(ownerId, loadVersion)) return;
-    await refreshWatchlistPricing();
     await refreshActionCenter();
     applyPendingActionDestination();
   } catch (error) {

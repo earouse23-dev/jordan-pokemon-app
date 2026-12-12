@@ -7453,7 +7453,7 @@ body[data-ui-theme="mica"] :is(#appShell,#bottomSheet) .card-preview-trend.down 
 body[data-ui-theme="mica"][data-appearance="dark"] :is(#appShell,#bottomSheet) .card-preview-trend.up { color: #91cba5; }
 body[data-ui-theme="mica"][data-appearance="dark"] :is(#appShell,#bottomSheet) .card-preview-trend.down { color: #efa39c; }
 body[data-ui-theme="mica"] :is(#appShell,#bottomSheet) .card-preview-trend svg { display: block; width: 100%; height: 32px; overflow: visible; fill: none; stroke: currentColor; }
-body[data-ui-theme="mica"] :is(#appShell,#bottomSheet) .card-preview-trend polyline { fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+body[data-ui-theme="mica"] :is(#appShell,#bottomSheet) .card-preview-trend .trend-line { fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 body[data-ui-theme="mica"] :is(#appShell,#bottomSheet) .card-preview-trend .trend-area { fill: currentColor; fill-opacity: .09; stroke: none; }
 body[data-ui-theme="mica"] :is(#appShell,#bottomSheet) .card-preview-trend>small { display: flex; flex-wrap: wrap; width: 100%; justify-content: space-between; align-items: baseline; gap: 0 5px; font-size: 12px; line-height: 1.4; color: inherit; }
 body[data-ui-theme="mica"] :is(#appShell,#bottomSheet) .card-preview-trend>small>.trend-period { color: var(--muted); font-weight: 400; }
@@ -7820,6 +7820,12 @@ body[data-ui-theme="mica"] #appShell #view-collection .ledger-row .ledger-quick-
 body[data-ui-theme="mica"] #appShell #view-collection .ledger-row :is(.ledger-favorite,.ledger-quick-add) { display: grid; place-items: center; line-height: 1; }
 body[data-ui-theme="mica"] #appShell #view-collection .ledger-row .ledger-favorite { box-shadow: 0 1px 5px #0c261d0d; }
 body[data-ui-theme="mica"] #appShell #view-collection .ledger-row :is(.card-main,.holding-value,.holding-amount) { min-width: 0; overflow-wrap: anywhere; }
+body[data-ui-theme="mica"] #appShell #view-collection .card-main .micro-tag.graded {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+}
 body[data-ui-theme="mica"] #appShell #view-collection .ledger-row .position-price-grid { align-items: center; gap: 6px; }
 body[data-ui-theme="mica"] #appShell #view-collection .ledger-row .card-preview-trend svg { height: 30px; }
 body[data-ui-theme="mica"] #appShell .ledger-row:is(:focus-within,.selected) { outline: 2px solid var(--pine); outline-offset: 2px; }

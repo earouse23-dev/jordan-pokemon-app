@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { hydrateWatchlistEntry } from "../lib/supabase-data.js";
 import {
   IDENTITY_RULE_VERSION,
   canonicalCollectorNumber,
@@ -31,6 +32,26 @@ const benchmark = JSON.parse(
     "utf8",
   ),
 );
+
+test("Add card keeps the watched printing and catalog ID when the user changes the slab label", () => {
+  const identity = {
+    name: "Umbreon VMAX", set: "Evolving Skies", number: "215/203", language: "en",
+    variant: "Holofoil", variantId: "013f583f-beb7-4a37-bd64-76e36418e1cf", finish: "holofoil",
+    edition: "unlimited", promoType: "none", identityStatus: "exact", gradeQualifier: "Pristine",
+    externalIds: { tcgdex: "swsh7-215" }, providerCardId: "swsh7-215",
+  };
+  const watch = hydrateWatchlistEntry({ id: "watch-id", identity_snapshot: identity, grader: "CGC", grade: 10, card_state: "graded" });
+  const first = selectVariantOption(watch, watch.variantId);
+  const chosen = selectVariantOption({ ...watch, variantOptions: [first] }, first.id);
+  const snapshot = collectibleIdentitySnapshot(watch, chosen.id);
+  for (const key of ["variantId", "variant", "edition", "finish", "promoType", "language", "identityStatus"])
+    assert.equal(snapshot[key], identity[key], key);
+  assert.equal(watch.gradeQualifier, "Pristine");
+  assert.equal(Object.hasOwn(snapshot, "gradeQualifier"), false, "the new label is a separate choice");
+  for (const patch of [{ edition: "unknown" }, { promoType: "unknown" }, { variantId: null }, { catalogMatchPending: true }, { identityStatus: "needs_review" }])
+    assert.equal(collectibleIdentitySnapshot({ ...watch, ...patch }, watch.variant).identityStatus, "needs_review");
+  assert.equal(selectVariantOption({ ...watch, variantOptions: [] }, first.id).status, "needs_review");
+});
 
 test("copy snapshots preserve saved legacy printing without inferring edition or verification", () => {
   const saved = {

@@ -439,3 +439,34 @@ test("incomplete match explanation survives the compact dashboard", () => {
   assert.match(portfolioRefreshNote(compactPortfolioView(saved)), /1 entry awaiting a matching price/);
   assert.equal(portfolioRefreshNote({...saved,refreshIncomplete:false}), "");
 });
+
+test("legacy labels require the exact published copy, standard tier and a matching eBay transaction", async () => {
+  const { hydratePosition } = await import("../lib/supabase-data.js");
+  const { withSavedPortfolioLabel } = await import("../lib/portfolio-view.js");
+  for (const [grader,grade,eligible] of [["PSA",9,true],["PSA",10,true],["CGC",8.5,true],["BGS",9.5,true],["CGC",10,false],["BGS",10,false]]) {
+    const identity = { providerCardId:"tcgdex:en:sv-25", name:"Pikachu", set:"Synthetic Violet",
+      number:"025/100", language:"en", variant:"Holofoil", finish:"holofoil", edition:"unknown", promoType:"unknown" };
+    const input = {id:"one",identity_snapshot:identity,quantity:1,card_state:"graded",grader,grade,currency:"USD"};
+    const item = hydratePosition(input);
+    const ordinary = {...item,gradeQualifier:""};
+    const printing = {finish:"holofoil",edition:"unlimited",promoType:"none",identityStatus:"exact"};
+    const validatedContext = {...identity,...printing,clientId:item.id,providerCardId:"10195",
+      canonicalValidated:true,completedSaleValidated:true,grader,grade,gradeQualifier:"",currency:"USD"};
+    const sale = {provider:"pkmnprices",providerSaleId:"10001",source:"ebay",sourceUrl:"https://www.ebay.com/itm/10001",
+      title:"Pikachu Synthetic Violet 025/100 Holofoil "+grader+" "+grade,attribution:"exact",gradingCompany:grader,
+      grade,gradeQualifier:null,printing:"Holofoil",language:"English",currency:"USD",amount:400,soldAt:"2025-01-01"};
+    const saved = { uid:item.uid,key:portfolioPricingKey(ordinary),resolvedKey:portfolioPricingKey({...ordinary,...printing}),
+      ...printing,gradeQualifier:"",price:400,exactSaleEvidence:{validatedContext,retrievedAt:"2025-01-02",sales:[sale]} };
+    assert.equal(withSavedPortfolioLabel(item,saved).gradeQualifier,eligible?"":null,grader+" "+grade);
+    assert.equal(item.gradeQualifier,null);
+    const unresolved=hydratePosition({...input,identity_snapshot:{...identity,gradeQualifier:null}});
+    assert.equal(withSavedPortfolioLabel(unresolved,saved).gradeQualifier,null);
+    for (const changed of [{uid:"two"},{id:"another"},{edition:"first_edition"},{language:"ja"},{grade:"6"},{catalogMatchPending:true}])
+      assert.equal(withSavedPortfolioLabel({...item,...changed},saved).gradeQualifier,null);
+    for (const patch of [{gradeQualifier:"Pristine"},{price:450},{identityStatus:"needs_review"},
+      {exactSaleEvidence:{validatedContext:{...validatedContext,gradeQualifier:null},sales:[sale]}},
+      {exactSaleEvidence:{validatedContext,sales:[{...sale,gradeQualifier:"OC"}]}},
+      {exactSaleEvidence:{validatedContext,sales:[]}}])
+      assert.equal(withSavedPortfolioLabel(item,{...saved,...patch}).gradeQualifier,null);
+  }
+});

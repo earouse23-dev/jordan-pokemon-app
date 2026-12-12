@@ -2,6 +2,76 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { portfolioService } from "../lib/portfolio-service.js";
 const owner = "11111111-1111-4111-8111-111111111111";
+test("first login reads only the current owner's published price preview and rejects older inventory", async () => {
+  const {createClient} = await import("@supabase/supabase-js");
+  const {loadPortfolioPreview} = await import("../lib/supabase-data.js");
+  const preview = {inventoryRevision:7,displayPricing:[{uid:"demo",price:100}]};
+  const record = {user_id:owner,inventory_revision:7,preview};
+  let reads = 0;
+  const db = createClient("https://portfolio-fixture.supabase.co", "fixture", {
+    auth:{persistSession:false},
+    global:{fetch: async (input, options) => {
+      const url = new URL(input);
+      assert.equal(options.method,"GET");
+      assert.equal(url.pathname,"/rest/v1/portfolio_views");
+      assert.equal(url.searchParams.get("user_id"),"eq." + owner);
+      assert.equal(url.searchParams.get("select"),"user_id,inventory_revision,preview:view->pricePreview");
+      reads++;
+      return Response.json([record]);
+    }},
+  });
+  assert.equal(await loadPortfolioPreview(db,""),null);
+  assert.deepEqual(await loadPortfolioPreview(db,owner),preview);
+  record.inventory_revision++;
+  assert.equal(await loadPortfolioPreview(db,owner),null);
+  record.inventory_revision--;
+  record.user_id = "another-account";
+  assert.equal(await loadPortfolioPreview(db,owner),null);
+  record.user_id = owner;
+  record.preview = null;
+  assert.equal(await loadPortfolioPreview(db,owner),null);
+  assert.equal(reads,4);
+});
+
+test("read-only collection summaries recover from dropped connections without retrying a denied read", async () => {
+  const {createClient} = await import("@supabase/supabase-js");
+  const {loadPortfolio, loadCollectionOrganization, loadCollectionOrganizationSummary} = await import("../lib/supabase-data.js");
+  const calls = [];
+  let denied = false;
+  const db = createClient("https://portfolio-fixture.supabase.co", "fixture", {
+    auth: {persistSession:false},
+    global: {fetch: async (url, init) => {
+      const u = new URL(url), name = u.pathname.split("/").at(-1);
+      if (init.method === "HEAD") return new Response(null, {headers:{"content-range":"0-0/1"}});
+      if (name === "collection_items") return Response.json([{
+        id: owner, quantity: 1, currency:"USD", card_state:"raw", status:"owned",
+        identity_snapshot:{name:"Pikachu", language:"en", number:"25", set:"Base Set"},
+      }]);
+      if (!u.pathname.includes("/rpc/")) return Response.json([]);
+      calls.push([name, init.method]);
+      if (denied) return Response.json({message:"Access denied"}, {status:403});
+      if (calls.filter(([n]) => n === name).length === 1) {
+        if (name === "get_portfolio_price_history") throw new TypeError("Load failed");
+        return Response.json({message:"Try again"}, {status:503,headers:{"Retry-After":"0"}});
+      }
+      if (name === "get_portfolio_price_history") {
+        assert.equal(u.searchParams.get("p_days"), "400");
+        assert.equal(u.searchParams.get("p_per_position"), "60");
+        return Response.json([]);
+      }
+      return Response.json({positionCount:1});
+    }},
+  });
+  const [items, organization] = await Promise.all([loadPortfolio(db, owner),loadCollectionOrganization(db, owner)]);
+  assert.equal(items[0].name, "Pikachu");
+  assert.equal(organization.summary.positionCount, 1);
+  for (const rpc of ["get_collection_organization_summary", "get_portfolio_price_history"])
+    assert.deepEqual(calls.filter(([n]) => n === rpc), [[rpc,"GET"],[rpc,"GET"]]);
+  denied = true;
+  await assert.rejects(loadCollectionOrganizationSummary(db), {message:"Access denied"});
+  assert.equal(calls.length, 5);
+});
+
 const response = () => ({
   headers: {},
   setHeader(k, v) {
@@ -222,6 +292,11 @@ test('daily cache skips inventory and providers; revisions reuse today’s price
   assert.equal(inventoryReads,1,'No second inventory hydration');
   assert.equal(added.summaries[0].total,400);assert.equal(added.inventoryRevision,1);
   assert.equal(added.pricing[0].checkedDay,day);assert.equal(paid,0);
+  assert.equal(stored.pricePreview.inventoryRevision,1);
+  assert.equal(stored.pricePreview.summaries[0].total,400);
+  assert.equal(stored.pricePreview.displayPricing[0].price,200);
+  assert.equal(stored.pricePreview.displayPricing[0].priceHistory,undefined);
+  for (const field of ["pricePreview","inventoryKey","pricing","pendingPricing"]) assert.equal(stored.pricePreview[field],undefined);
   await refreshPortfolioView(db,owner,{}, {now});assert.equal(inventoryReads,1);
   const published=structuredClone(stored);revision++;race=true;
   await assert.rejects(refreshPortfolioView(db,owner,{}, {now}),/inventory_changed_during_refresh/);
@@ -389,6 +464,7 @@ test('expired raw prices survive empty refresh without renewing TTL, then publis
   assert.equal(replacement.pricing[0].checkedAt,retryTime);
   assert.equal(replacement.pricing[0].retainedPrice,true);
   assert.equal(stored.pricing[0].price,260,'replacement is durably published');
+  assert.equal(stored.pricePreview.displayPricing[0].price,260);
   const requests=paid;
   await refreshPortfolioView(db,owner,{pkmnpricesApiKey:'retention-fixture'},{now:day+'T13:00:00Z'});
   assert.equal(paid,requests,'fresh saved replacement makes zero provider requests');
@@ -469,4 +545,58 @@ test('a second tab serves the saved portfolio while another refresh holds the le
   assert.equal(result.summaries[0].total,240);
   assert.equal(result.updatedAt,saved.updatedAt);
   assert.equal(claims,1);assert.equal(reads,2);
+});
+
+test("a missing-label retry cannot replace an existing exact price or make another provider call inside 24 hours", async t => {
+  const {createClient}=await import("@supabase/supabase-js");
+  const {loadPortfolio}=await import("../lib/supabase-data.js");
+  const {refreshPortfolioView}=await import("../lib/portfolio-service.js");
+  const {buildPortfolioView,portfolioPricingKey}=await import("../lib/portfolio-view.js");
+  const {latestEbaySoldValuation}=await import("../lib/pricing.js");
+  const {pkmnPricesRequests}=await import("../lib/pkmnprices-requests.js");
+  const uid="33333333-3333-4333-8333-333333333333",now="2026-09-24T12:00:00Z",checkedAt="2026-09-23T12:01:00Z";
+  const identity={providerCardId:"tcgdex:en:sv-25",name:"Pikachu",set:"Synthetic Violet",number:"025/100",
+    language:"en",variant:"Holofoil",finish:"holofoil",edition:"unlimited",promoType:"none"};
+  const position={id:uid,user_id:owner,quantity:1,currency:"USD",card_state:"graded",status:"owned",grader:"PSA",grade:10,identity_snapshot:identity};
+  let stored, calls=0;
+  t.mock.method(pkmnPricesRequests,"claim",async()=>{calls++;throw Error("No external quote authorized");});
+  t.mock.method(globalThis,"fetch",async(input,init={})=>{
+    const url=new URL(typeof input==="string"?input:input.url||input),table=url.pathname.split("/").at(-1);
+    assert.equal(url.hostname,"portfolio-legacy-label-fixture.supabase.co");
+    if(table==="portfolio_views")return Response.json({view:stored,inventory_revision:2});
+    if(table==="claim_portfolio_refresh")return Response.json(true);
+    if(table==="publish_saved_portfolio"){stored=JSON.parse(init.body).p_view;return Response.json(true);}
+    if(table==="collection_items")return Response.json([position]);
+    if(table==="purchase_lots")return Response.json([{id:uid,user_id:owner,collection_item_id:uid,acquired_at:"2026-09-20",quantity_acquired:1,quantity_remaining:1,currency:"USD",total_cost:100}]);
+    return Response.json([]);
+  });
+  const db=createClient("https://portfolio-legacy-label-fixture.supabase.co","fixture",{auth:{persistSession:false}});
+  const [unlabeled]=await loadPortfolio(db,owner,{serverOwnerRead:true});
+  const ordinary={...unlabeled,gradeQualifier:""};
+  const context={...identity,canonicalId:ordinary.id,identityStatus:"exact",grader:"PSA",grade:10,qualifier:"",currency:"USD"};
+  const validatedContext={...context,clientId:ordinary.id,providerCardId:"10195",canonicalValidated:true,completedSaleValidated:true,gradeQualifier:""};
+  const sale={provider:"pkmnprices",providerSaleId:"20001",source:"ebay",sourceUrl:"https://www.ebay.com/itm/20001",
+    title:"Pikachu Synthetic Violet 025/100 Holofoil PSA 10",attribution:"exact",gradingCompany:"PSA",
+    grade:10,gradeQualifier:null,printing:"Holofoil",language:"English",currency:"USD",amount:410,soldAt:"2026-09-22"};
+  const result=latestEbaySoldValuation([sale],context,{validatedContext,retrievedAt:checkedAt,now:Date.parse(now)});
+  assert.equal(result.estimate,410);
+  const published={uid,key:portfolioPricingKey(ordinary),gradeQualifier:"",checkedAt,price:410,pricingStatus:"live",
+    finish:"holofoil",edition:"unlimited",promoType:"none",identityStatus:"exact",soldValuation:{...result,contextValidated:true},
+    exactSaleEvidence:{validatedContext,retrievedAt:checkedAt,sales:[sale]},
+    matchedHistory:[{verifiedExactSold:true,contextValidated:true,amount:410,currency:"USD",recordedAt:sale.soldAt}]};
+  stored={...buildPortfolioView([{...ordinary,...published}],checkedAt),updatedAt:checkedAt,dailyVersion:1,pricing:[published],
+    inventoryRevision:1,refreshIncomplete:true,pendingPricing:[{uid,key:portfolioPricingKey(unlabeled),price:null,pricingReason:"printing_confirmation_required"}]};
+  const healed=await refreshPortfolioView(db,owner,{pkmnpricesApiKey:"fixture"},{now});
+  assert.equal(calls,0);
+  assert.equal(healed.pricing[0].price,410);
+  assert.equal(healed.pricing[0].checkedAt,checkedAt);
+  assert.equal(healed.summaries[0].total,410);
+  assert.equal(healed.refreshIncomplete,false);
+  assert.equal(healed.pendingPricing,undefined);
+  assert.equal(Object.hasOwn(identity,"gradeQualifier"),false);
+  const failed=await refreshPortfolioView(db,owner,{pkmnpricesApiKey:"fixture"},{now:"2026-09-24T12:01:00Z"});
+  assert.ok(calls>0);
+  assert.equal(failed.pricing[0].price,410);
+  assert.equal(failed.pricing[0].checkedAt,checkedAt);
+  assert.equal(failed.summaries[0].total,410);
 });

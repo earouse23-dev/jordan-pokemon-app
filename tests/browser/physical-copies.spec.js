@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { normalizeTcgdexCard } from "../../lib/providers/tcgdex.js";
-import { portfolioPricingKey } from "../../lib/portfolio-view.js";
+import { portfolioPricingKey, compactPortfolioView } from "../../lib/portfolio-view.js";
 import { collectibleIdentitySnapshot } from "../../lib/identity.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -360,7 +360,7 @@ test.beforeAll(async () => {
   );
   const result = await build({
     stdin: {
-      contents: `${source}\nexport { state, renderCollection, renderDetail, routeTo, bindEvents, catalogItem, openCardDetail, openPurchaseLotSheet, refreshLivePricing, chartInstance, loadSales, restorePortfolioPricing, refreshSavedPortfolio, sessionLoadVersion };`,
+      contents: `${source}\nexport { state, renderCollection, renderDetail, routeTo, bindEvents, catalogItem, openCardDetail, openPurchaseLotSheet, refreshLivePricing, chartInstance, loadSales, restorePortfolioPricing, refreshSavedPortfolio, sessionLoadVersion, refreshWatchlistPricing, restoreWatchedSales, hasSavedInventoryPrices, loadSavedPortfolio };`,
       resolveDir: root,
       sourcefile: "app.js",
     },
@@ -2397,10 +2397,13 @@ test("slab history switches from weekly sale medians to daily prices without ref
   const weekly = await page.evaluate(() => {
     const c = globalThis.fixtureCopyApp.chartInstance, ds = c.data.datasets[0];
     return { values: ds.data.map(p => p.y), segments: c.getDatasetMeta(0).dataset.segments.map(s => [s.start, s.end]),
+      interpolation: ds.cubicInterpolationMode, radius: ds.pointRadius,
       tooltip: c.options.plugins.tooltip.callbacks.label({raw: ds.data[0], parsed: ds.data[0]}) };
   });
   expect(weekly.values).toEqual([100, 200, 200, null, 300]);
   expect(weekly.segments).toEqual([[0, 2], [4, 4]]);
+  expect(weekly.interpolation).toBe("monotone");
+  expect(weekly.radius).toEqual([0, 0, 0, 0, 2.5]);
   expect(weekly.tooltip[1]).toBe("Weekly median · 5 sales");
   await chart.locator(".history-values > summary").click();
   await expect(chart.locator("tbody tr")).toHaveCount(14);
@@ -2446,4 +2449,240 @@ test('saved slabs of one printing keep standard, Pristine and unknown labels sep
   await expect(page.locator('#positionChart')).toHaveCount(0);
   await expect(page.locator('#marketProofDetails a')).toHaveCount(0);
   expect(requests).toHaveLength(2);
+});
+
+test("legacy slabs render the last validated price before refresh and keep it through an outage", async ({ page }) => {
+  await setup(page);
+  await page.clock.install({time: new Date("2026-09-26T12:00:00Z")});
+  const copy = { ...gradedCopy("a"), identityStatus: "needs_review", promoType: "unknown" };
+  const original = { ...copy, gradeQualifier: null, legacyGradeLabel: true };
+  const resolved = { ...copy, identityStatus: "exact", promoType: "none" };
+  const lookup = { ...resolved, clientId: copy.id, grader: copy.gradingCompany };
+  const evidence = soldPayload(lookup, soldRows(lookup,[100,110,120]));
+  const latest = {...evidence.sales[1], transactionKey: "ebay:11001"};
+  const saved = { uid: copy.uid, key: portfolioPricingKey(copy), resolvedKey: portfolioPricingKey(resolved),
+    finish: resolved.finish, edition: resolved.edition, promoType: "none", identityStatus: "exact",
+    gradeQualifier: "", price: 110, checkedAt: evidence.retrievedAt, pricingStatus: "live",
+    exactSaleEvidence: evidence, soldValuation: { evidence: [latest], contributingEvidenceIds: [latest.transactionKey] } };
+  const view = compactPortfolioView({version:5, inventoryRevision:9, updatedAt: evidence.retrievedAt, pricing: [saved],
+    summaries: [{ currency: "USD", total: 110, knownTotal: 110, missingUnits: 0, history: [] }]});
+  let release;
+  await page.route("**/api/capabilities?surface=portfolio", async route => {
+    await new Promise(resolve => {release = resolve;});
+    await route.fulfill({status:503, json:{}});
+  });
+  let previewReads = 0, recoveries = 0;
+  await page.route("**/api/capabilities?surface=portfolio&display=summary", route => {
+    recoveries++;
+    return route.fulfill({status:503,json:{}});
+  });
+  await page.route("https://mica-copy-test.supabase.co/rest/v1/portfolio_views?*", route => {
+    previewReads++;
+    return route.fulfill({json:[{user_id:ownerId, inventory_revision:9, preview:view}]});
+  });
+  const restored = await page.evaluate(async original => {
+    const a = globalThis.fixtureCopyApp;
+    a.state.items = [original];
+    a.state.session.access_token = "fixture";
+    await a.loadSavedPortfolio(a.state.session.user.id, a.sessionLoadVersion);
+    const immediate = a.hasSavedInventoryPrices([original]);
+    window.fixtureRefresh = a.refreshLivePricing();
+    return { immediate, label: a.state.items[0].gradeQualifier, checkedAt: a.state.items[0].checkedAt };
+  }, original);
+  expect({previewReads, recoveries}).toEqual({previewReads:1, recoveries:0});
+  expect(restored).toEqual({immediate:true, label:"", checkedAt:evidence.retrievedAt});
+  await expect.poll(()=>Boolean(release)).toBe(true);
+  const row = page.locator("#cardLedger .ledger-row").first();
+  await expect(row).toContainText("$110.00");
+  await expect(row).not.toContainText("Price unavailable");
+  release();
+  await page.evaluate(()=>window.fixtureRefresh);
+  await expect(row).toContainText("$110.00");
+  await page.evaluate(({original,view})=>{
+    const a=globalThis.fixtureCopyApp;
+    a.state.items=[{...original,legacyGradeLabel:false}];
+    a.restorePortfolioPricing(view);
+    a.renderCollection();
+  },{original,view});
+  await expect(row).not.toContainText("$110.00");
+  await expect(row).toContainText("Label unknown");
+});
+
+test("watched slabs keep exact label prices across reload, refresh only expired rows and survive failure", async ({page})=>{
+  await setup(page);
+  await page.clock.install({time:new Date("2026-09-24T12:00:00Z")});
+  const calls = [];
+  let release;
+  await page.route(soldEvidenceRequest, async route => {
+    const params = new URL(route.request().url()).searchParams;
+    const lookup = JSON.parse(params.get("lookup"));
+    calls.push([lookup.grader,lookup.grade,lookup.gradeQualifier,params.get("phase")]);
+    if (calls.length > 2) {
+      await new Promise(resolve => {release = resolve;});
+      return route.fulfill({status:503,json:{}});
+    }
+    const price = lookup.gradeQualifier ? 410 : 160;
+    const sales = soldRows(lookup,[price,price,price]).map(row => ({...row, title:"Synthetic Pikachu Violet CGC 10"}));
+    return route.fulfill({json:soldPayload(lookup,sales)});
+  });
+  const watches = ["a","b","c"].map((key,index) => {
+    const {uid, ...item} = gradedCopy(key);
+    return {...item, watchlistId:uid, currentPrice:null, targetPrice:null, startingMarketPrice:null,
+      gradingCompany:"CGC", gradeQualifier:["Pristine","",null][index],notes:"private watch note"};
+  });
+  await page.evaluate(async watches => {
+    const a=globalThis.fixtureCopyApp;
+    a.state.session.access_token="fixture";
+    a.state.watchlist=watches;
+    a.state.ledgerView="watchlist";
+    a.renderCollection();
+    await a.refreshWatchlistPricing();
+  },watches);
+  const row = index => page.locator('[data-watch-id="'+watches[index].watchlistId+'"]');
+  await expect(row(0).locator(".row-value")).toHaveText("$410.00");
+  await expect(row(1).locator(".row-value")).toHaveText("$160.00");
+  await expect(row(2)).toContainText("Confirm slab label");
+  await expect(row(2)).not.toContainText(/\$[14]/);
+  await expect(row(0).locator(".micro-tag")).toHaveText("CGC 10 Pristine");
+  expect(await row(0).locator(".micro-tag").evaluate(el => el.scrollWidth<=el.clientWidth+1 && el.scrollHeight<=el.clientHeight+1)).toBe(true);
+  expect(calls.sort()).toEqual([["CGC","10","","quote"],["CGC","10","Pristine","quote"]]);
+  const fresh = await page.evaluate(async ({watches, ownerId})=>{
+    const a=globalThis.fixtureCopyApp;
+    const saved = localStorage.getItem("mica:watch-prices:"+ownerId);
+    const other = a.restoreWatchedSales(watches,"another-owner");
+    a.state.watchlist = a.restoreWatchedSales(watches,ownerId);
+    const prices = a.state.watchlist.map(item=>item.currentPrice);
+    await a.refreshWatchlistPricing();
+    return {prices, other:other.map(w=>w.currentPrice), privateNote:saved?.includes("private watch note")};
+  },{watches,ownerId});
+  expect(fresh).toEqual({prices:[410,160,null],other:[null,null,null],privateNote:false});
+  expect(calls).toHaveLength(2);
+  await page.evaluate(()=>{
+    const a=globalThis.fixtureCopyApp;
+    a.state.watchlist[0].exactSaleEvidence.retrievedAt = "2026-09-23T12:00:00Z";
+    window.watchRefresh = a.refreshWatchlistPricing();
+  });
+  await expect.poll(()=>Boolean(release)).toBe(true);
+  await expect(row(0)).toContainText("$410.00");
+  release();
+  await page.evaluate(()=>window.watchRefresh);
+  expect(calls.slice(2)).toEqual([["CGC","10","Pristine","quote"]]);
+  await expect(row(0)).toContainText("$410.00");
+  await expect(row(0)).toContainText("Last saved price");
+  await expect(row(1)).toContainText("$160.00");
+});
+
+test("watched slab completes an expired archive check without a tap and reuses the verified population lookup", async ({ page }) => {
+  await setup(page);
+  await page.clock.install({time:new Date("2026-09-24T12:00:00Z")});
+  const {uid, ...card} = gradedCopy("a");
+  const watch = { ...card, watchlistId: uid, currentPrice: null, targetPrice: null };
+  const calls = [], populations = [];
+  let release;
+  await page.route("**/api/sales?*", async route => {
+    const params = new URL(route.request().url()).searchParams;
+    const lookup = JSON.parse(params.get("lookup"));
+    if (params.get("phase") === "population") {
+      populations.push(lookup);
+      return route.fulfill({json:{population:{selectedCount:137,grades:[{label:"10",count:137}]}}});
+    }
+    calls.push(params.get("phase"));
+    const early = params.get("phase") === "quote";
+    const payload = soldPayload(lookup, soldRows(lookup, early ? [110,110,110] : [190,190,190]), early);
+    payload.validatedContext.providerCardId = 17262;
+    if (early) payload.retrievedAt = "2026-09-23T12:00:00Z";
+    else if (calls.length === 2) await new Promise(resolve => { release = resolve; });
+    return route.fulfill({json:payload});
+  });
+  await page.evaluate(watch => {
+    const a = globalThis.fixtureCopyApp;
+    a.state.session.access_token = "fixture";
+    a.state.watchlist = [watch];
+    a.state.ledgerView = "watchlist";
+    window.watchRefresh = a.refreshWatchlistPricing();
+  }, watch);
+  const row = page.locator('[data-watch-id="' + uid + '"]');
+  await expect.poll(() => Boolean(release)).toBe(true);
+  await expect(row.locator(".row-value")).toHaveText("$110.00");
+  release();
+  await page.evaluate(() => window.watchRefresh);
+  await expect(row.locator(".row-value")).toHaveText("$190.00");
+  const restored = await page.evaluate(({watch,ownerId}) => {
+    const a = globalThis.fixtureCopyApp;
+    const conflict = {...watch, externalIds: {pkmnprices: 73642}};
+    return a.restoreWatchedSales([watch, conflict], ownerId).map(item => item.currentPrice);
+  }, {watch,ownerId});
+  expect(restored).toEqual([190,null]);
+  await row.click();
+  await expect(page.locator("#detailContent")).toContainText("137");
+  await page.evaluate(() => {
+    const a = globalThis.fixtureCopyApp;
+    a.state.detailCard.externalIds = {pkmnprices: 17262, tcgplayer: 246723};
+    a.renderDetail();
+  });
+  await expect(page.locator("#detailContent")).toContainText("137");
+  expect(populations.map(row => String(row.pkmnpricesId))).toEqual(["17262"]);
+  expect(calls).toEqual(["quote",null]);
+});
+
+test("opening a watch while its price is loading shares the exact lookup", async ({page}) => {
+  await setup(page);
+  const {uid, ...card} = gradedCopy("a");
+  let reads = 0, release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route(soldEvidenceRequest, async route => {
+    reads++;
+    const lookup = JSON.parse(new URL(route.request().url()).searchParams.get("lookup"));
+    await gate;
+    const payload = soldPayload(lookup, soldRows(lookup, [100,110,120]));
+    await route.fulfill({json:{...payload, retrievedAt:new Date().toISOString()}});
+  });
+  await page.evaluate(watch => {
+    const a = globalThis.fixtureCopyApp;
+    a.state.session.access_token = "fixture";
+    a.state.watchlist = [watch];
+    a.state.ledgerView = "watchlist";
+    window.watchRefresh = a.refreshWatchlistPricing();
+  }, {...card,watchlistId:uid,currentPrice:null});
+  await expect.poll(() => reads).toBe(1);
+  await page.locator('[data-watch-id="' + uid + '"]').click();
+  await expect(page.locator("#detailTitle")).toContainText("PSA 10");
+  release();
+  await page.evaluate(() => window.watchRefresh);
+  await expect(page.locator(".exact-sold-value")).toContainText("$110.00");
+  expect(await page.evaluate(() => globalThis.fixtureCopyApp.state.watchlist[0].currentPrice)).toBe(110);
+  expect(reads).toBe(1);
+});
+
+test("watched raw prices stay in the correct printing and are retained across a failed next-day check", async ({page})=>{
+  await setup(page);
+  await page.clock.install({time:new Date("2026-09-24T12:00:00Z")});
+  const {uid,...base}=gradedCopy("a");
+  const watch={...base, watchlistId:uid, cardState:"raw", condition:"Near Mint", rawCondition:"near_mint", gradingCompany:"", grade:"", gradeQualifier:"",
+    currentPrice:null, targetPrice:null, startingMarketPrice:null};
+  let calls=0;
+  await page.route("**/api/cards?lookups=*",route=>{
+    calls++;
+    const quote={provider:"tcgplayer",currency:"USD",finish:"holofoil",priceType:"market",amount:32,
+      condition:"Near Mint",retrievedAt:"2026-09-24T11:59:00Z",observedAt:"2026-09-24"};
+    return route.fulfill({json:{cards:calls===1?[{providerCardId:watch.id,quotes:[quote]}]:[]}});
+  });
+  const prices = await page.evaluate(async ({watch,ownerId})=>{
+    const a=globalThis.fixtureCopyApp;
+    a.state.session.access_token="fixture";
+    a.state.watchlist=[watch];
+    a.state.ledgerView="watchlist";
+    await a.refreshWatchlistPricing();
+    const result=a.restoreWatchedSales([watch,{...watch,finish:"reverse_holofoil",variant:"Reverse Holofoil"},{...watch,condition:"Damaged",rawCondition:"damaged"}],ownerId);
+    a.state.watchlist = result.slice(0,1);
+    await a.refreshWatchlistPricing();
+    return result.map(w=>w.currentPrice);
+  },{watch,ownerId});
+  expect(prices).toEqual([32,null,null]);
+  expect(calls).toBe(1);
+  await page.clock.fastForward(86_400_000);
+  await page.evaluate(()=>globalThis.fixtureCopyApp.refreshWatchlistPricing());
+  await expect(page.locator(".watch-row")).toContainText("$32.00");
+  await expect(page.locator(".watch-row")).toContainText("Last saved price");
+  expect(calls).toBe(2);
 });

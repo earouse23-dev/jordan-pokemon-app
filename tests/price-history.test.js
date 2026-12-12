@@ -1,6 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview } from "../lib/price-history.js";
+import { cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath } from "../lib/price-history.js";
+
+test("preview curves hit every retained date without creating new extremes or joining separate runs", () => {
+  const points = [[0, 29], [1.12, 10], [23, 5], [30, 15], [35, 15], [97, 36], [100, 4]];
+  const { stroke, area } = priceTrendPath(points.join(" "));
+  assert.equal(area, stroke + "L100,40L0,40Z");
+  const [start, ...curves] = stroke.split("C");
+  assert.equal(start, "M0,29");
+  assert.equal(curves.length, points.length - 1);
+  for (const [index, curve] of curves.entries()) {
+    const [x0, y0] = points[index], [x1, y1] = points[index + 1];
+    const [ax, ay, bx, by, x, y] = curve.split(/[ ,]/).map(Number);
+    assert.deepEqual([x, y], [x1, y1]);
+    assert.ok(x0 <= ax && ax <= bx && bx <= x);
+    assert.ok(y0 <= y ? y0 <= ay && ay <= by && by <= y : y0 >= ay && ay >= by && by >= y);
+  }
+  assert.deepEqual(priceTrendPath("9,4"), { x: 9, y: 4 });
+  assert.equal(priceTrendPath("12,4 55,9").stroke, "M12,4L55,9");
+  for (const bad of ["0,1 2,NaN", "20,1 5,1", "0,0 1,41", "0,1 2,3\""]) assert.equal(priceTrendPath(bad), null);
+});
 test("history ranges reject false dates and prices and count distinct days", () => {
   const now = Date.parse("2026-09-06T12:00:00Z");
   const rows = [
