@@ -2284,7 +2284,41 @@ function auctionReferenceMarkup(item, context, printing) {
 // Read only the public guide shard for the product the collector opens.
 // Guide averages cover ungraded products and never enter a slab valuation.
 const guideShards = new Map();
+const guideLinks = new Map();
 const guideDay = 86_400_000;
+
+function guideReference(item, printing) {
+  const ids = [printing.metadata?.crossReferences?.cardmarket, item.externalIds?.cardmarket]
+    .filter(value => value != null && value !== "").map(String);
+  if (ids.length) return ids.every(id => id === ids[0] && /^[1-9]\d{0,9}$/.test(id)) ? { id: ids[0] } : null;
+  const { name, set, number, language } = item;
+  if (!name || !set || !language || !/^[A-Za-z]{0,3}\d{1,4}[A-Za-z]?(?:\/[A-Za-z]{0,3}\d{1,4}[A-Za-z]?)?$/.test(number)) return null;
+  const prefix = "tcgdex:" + language + ":";
+  const key = String(item.id || "");
+  const tcgdex = item.externalIds?.tcgdex || (key.startsWith(prefix) && key.slice(prefix.length));
+  const query = new URLSearchParams({ q: number, set, language, guideCard: name });
+  if (tcgdex && /^[A-Za-z0-9.]{1,40}-[A-Za-z0-9]{1,24}$/.test(tcgdex)) query.set("tcgdex", tcgdex);
+  else if (tcgdex || !String(number).includes("/")) return null;
+  return { url: "/api/catalog?" + query };
+}
+
+async function guideProduct({ id, url }) {
+  if (id) return id;
+  const cached = guideLinks.get(url);
+  if (cached?.expires > Date.now()) return cached.promise;
+  const entry = { expires: Date.now() + guideDay };
+  entry.promise = fetch(url, {credentials: "omit", signal: AbortSignal.timeout(10000)})
+    .then(async response => {
+      if (!response.ok) throw new Error("Guide unavailable");
+      const { productId } = await response.json();
+      if (productId === null) { entry.expires = Date.now() + 300000; return null; }
+      if (!Number.isSafeInteger(productId) || productId <= 0) throw new Error("Invalid guide product");
+      return String(productId);
+    }).catch(() => { if (guideLinks.get(url) === entry) guideLinks.delete(url); return undefined; });
+  guideLinks.set(url, entry);
+  if (guideLinks.size > 100) guideLinks.delete(guideLinks.keys().next().value);
+  return entry.promise;
+}
 
 async function readCardmarketShard(transport, url) {
   try {
@@ -2300,9 +2334,8 @@ async function readCardmarketShard(transport, url) {
   }
 }
 
-function bindCardmarketGuide(details, id) {
+function bindCardmarketGuide(details, reference) {
   const body = details.querySelector("[data-guide-body]");
-  const shard = (Number(id) % 64).toString(16).padStart(2, "0");
   function render(record, available) {
     if (!details.isConnected || !details.open) return;
     if (!record) {
@@ -2320,6 +2353,10 @@ function bindCardmarketGuide(details, id) {
   }
   details.addEventListener("toggle", async () => {
     if (!details.open) return;
+    const id = await guideProduct(reference);
+    if (!details.open || !details.isConnected) return;
+    if (!id) { render(null, id === null); return; }
+    const shard = (Number(id) % 64).toString(16).padStart(2, "0");
     let entry = guideShards.get(shard);
     if (!entry) {
       // Bundled assets use the webview's local origin. API requests use Mica's native transport.
@@ -9578,8 +9615,7 @@ function renderDetail() {
   const showPopulation = state.session?.access_token && !sealed && !identityNeedsReview && !item.catalogMatchPending &&
     context.cardState === "graded" && context.grade &&
     ["PSA", "BGS", "CGC", "SGC"].includes(context.gradingCompany);
-  const guideId = String(printing.metadata?.crossReferences?.cardmarket || item.externalIds?.cardmarket || "");
-  const guideAvailable = !sealed && !item.catalogMatchPending && /^[1-9]\d{0,9}$/.test(guideId);
+  const guideAvailable = !sealed && !item.catalogMatchPending && guideReference(item, printing);
   const guide = guideAvailable ? `<details class="cardmarket-guide" data-detail-tool="cardmarket-guide"><summary>Cardmarket ungraded guide</summary><div data-guide-body>Loading guide…</div><a href="https://www.cardmarket.com/en/Pokemon/Data/Price-Guide" target="_blank" rel="noopener noreferrer">Cardmarket price guide</a></details>` : "";
   const listingTitle = sealed ? item.name : cardListingTitle(item, printing, context);
   const nameAt = listingTitle.indexOf(item.name);
@@ -9617,7 +9653,7 @@ function renderDetail() {
 
     ${owned ? collectionAttachmentMarkup(item) : ""}</div>
     <p class="legal-copy">Prices are estimates.</p>`;
-  if (guideAvailable) bindCardmarketGuide(detailRoot.querySelector(".cardmarket-guide"), guideId);
+  if (guideAvailable) bindCardmarketGuide(detailRoot.querySelector(".cardmarket-guide"), guideAvailable);
   const populationSlot = detailRoot.querySelector(".slab-population");
   if (populationSlot) void showGradedPopulation(populationSlot, saleLookupForItem(valuationItem), openTools.has("population"), context.gradeQualifier != null);
   if (photo) detailRoot.querySelector(".detail-image img").src = photo;

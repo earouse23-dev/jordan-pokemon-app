@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("collector", ROOT / "scripts/collect-market-data.py")
@@ -25,6 +26,34 @@ class CollectorTests(unittest.TestCase):
         self.db = sqlite3.connect(":memory:")
         self.db.executescript(m.SCHEMA)
         self.addCleanup(self.db.close)
+
+    def test_missing_product_resolves_once_per_printing_and_never_leaks_slab_fields(self):
+        card = {**CARD, "externalIds": {"tcgdex": "sv03-223"}, "notes": "not public"}
+        inputs = m.inventory([card, {**card, "grade": "9"}])
+        self.db.execute("insert into guide values (?,?,?)", ("2026-12-11", 65, '{"trend":10}'))
+        urls = []
+        def get(url, token):
+            self.assertIsNone(token)
+            self.assertTrue(url.startswith(m.MICA + "/api/catalog?"))
+            urls.append(parse_qs(urlparse(url).query))
+            return {"productId":65}
+        for _ in range(2):
+            counts = m.collect_inventory(self.db, inputs, None, get, lambda _: None, resolve_products=True)
+            self.assertEqual(counts["cardmarket_matches"], 2)
+        self.assertEqual(urls, [{"q":["223/197"],"guideCard":["Charizard ex"],"set":["Obsidian Flames"],
+                                 "tcgdex":["sv03-223"],"language":["en"]}])
+        self.assertEqual(self.db.execute("select count(*) from sales").fetchone()[0], 0)
+        reports = self.db.execute("select payload from evidence").fetchall()
+        self.assertEqual([json.loads(r[0])["scope"] for r in reports], ["raw_product", "raw_product"])
+
+    def test_no_guide_guess_for_missing_ambiguous_or_corrupt_product_id(self):
+        card = next(iter(m.inventory([{**CARD, "externalIds": {}}]).values()))
+        pause = lambda _: None
+        self.assertIsNone(m.guide_link(self.db, {**card, "number":"223"}, lambda *_: self.fail("bare number"), pause))
+        with self.assertRaises(ValueError):
+            m.guide_link(self.db, card, lambda *_: {"productId": True}, pause)
+        self.assertIsNone(m.guide_link(self.db, card, lambda *_: {"productId": None}, pause))
+        self.assertIsNone(m.guide_link(self.db, card, lambda *_: self.fail("negative cache"), pause))
 
     def test_bulk_snapshots_only_join_single_products_and_are_resumable(self):
         calls = []

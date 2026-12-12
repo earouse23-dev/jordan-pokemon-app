@@ -16,14 +16,14 @@ With a signed-in `MICA_ACCESS_TOKEN`, `--my-inventory` reads owned, listed and w
 
 ```sh
 python3 scripts/collect-market-data.py --my-inventory
-python3 scripts/collect-market-data.py --inventory /private/path/mica-collection-backup.json
+python3 scripts/collect-market-data.py --inventory /private/path/mica-collection-backup.json --resolve-products
 ```
 
 Each distinct printing, language and slab grade has its own inventory context. Incomplete or conflicting identities are counted under `needs_identity`. Older backups may lack edition or finish. Export a current backup to retain those fields. Sealed products have a separate market and are outside the single-card import.
 
 | Data | Tables and matching scope |
 | --- | --- |
-| Cardmarket catalog and EUR price guide | `products` stores published product metadata. `guide` stores raw field names and source day by product ID. An inventory match requires an explicit Cardmarket ID. Price fields are pan-European, ungraded product references. |
+| Cardmarket catalog and EUR price guide | `products` stores published product metadata. `guide` stores raw field names and source day by product ID. Price fields are pan-European, ungraded product references. |
 | eBay sold history through PkmnPrices | `sales` stores provider-validated sales by source sale ID within an exact card context. Provider withdrawals remove invalidated sales. The app route retains the provider pagination cursor. |
 | TCGplayer and Cardmarket listings through PkmnPrices | `evidence.source = 'offers'` stores dated asking-price snapshots for eligible raw lookups. These are distinct from sold prices. |
 | Grader populations through PkmnPrices | `population` snapshots retain the selected grade count, all published grades for that grader and provider date where supplied. Missing counts remain unknown. An explicit reported zero is retained. The app caches the complete report for seven days. |
@@ -31,6 +31,10 @@ Each distinct printing, language and slab grade has its own inventory context. I
 | Historical US raw market prices | `tcgplayer_raw_history` stores source-day USD market prices with the archive URL. Requires exact TCGplayer product ID, language category and printing subtype. A slab's raw underlying product reference is always identified as raw. |
 
 `partial` sales have a saved continuation. Re-run to collect the next bounded batch, or pass `--archive-passes 5` to drain up to five batches during one run. Backfill polling follows the same provider limits as the app. Network errors and rate limits retain prior data. On a rate limit, wait the reported interval and resume. `needs_session` means no authorized request was made. A product marked `no_records` received a successful response without matching evidence. A public listing can still have no sold evidence for a specific edition, company or grade.
+
+## Missing Cardmarket product IDs
+
+The app resolves a missing product ID when the collector opens the ungraded guide. Signed-in inventory imports do the same. For backup files, add `--resolve-products` to enable this step. Only the public card name, set, language, number and optional TCGdex ID go to the catalog. If there is no saved TCGdex ID, resolution requires one unique catalog match by set, language and full collector number. The detail record must match the card's name, set, number, language and catalog ID before its Cardmarket product ID can be used. The local `cardmarket_links` table reuses results across copies and grades for 24 hours. These links do not change the slab price or replace the sales history.
 
 ## Prices older than one year
 

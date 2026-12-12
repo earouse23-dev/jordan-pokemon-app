@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS guide (
 );
 CREATE INDEX IF NOT EXISTS guide_by_product ON guide(product_id, day);
 CREATE TABLE IF NOT EXISTS inventory (context TEXT PRIMARY KEY, identity TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS cardmarket_links (lookup TEXT PRIMARY KEY, product_id INTEGER, checked REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS sales (
     context TEXT, source TEXT, sale_id TEXT, payload TEXT NOT NULL, PRIMARY KEY(context, source, sale_id)
 );
@@ -335,7 +336,37 @@ def public_auction_snapshot(db, key, card, auctions):
     return 0
 
 
-def collect_inventory(db, cards, token=None, get=fetch, pause=time.sleep, sales_only=False):
+def guide_link(db, card, get, pause):
+    # Only the public printing is shared with the catalog. A grader, label,
+    # account, position ID or private notes must never enter this request.
+    number = card["number"]
+    if not re.fullmatch(r"[A-Za-z]{0,3}\d{1,4}[A-Za-z]?(?:/[A-Za-z]{0,3}\d{1,4}[A-Za-z]?)?", number):
+        return None
+    query = {"q": number, "set": card["set"], "language": card["language"], "guideCard": card["name"]}
+    if card.get("tcgdexId"):
+        if not re.fullmatch(r"[A-Za-z0-9.]{1,40}-[A-Za-z0-9]{1,24}", card["tcgdexId"]):
+            return None
+        query["tcgdex"] = card["tcgdexId"]
+    elif "/" not in number:
+        return None
+    lookup = urlencode(query)
+    cached = db.execute("SELECT product_id FROM cardmarket_links WHERE lookup=? AND checked>?",
+                        (lookup, time.time() - DAY)).fetchone()
+    if cached:
+        return str(cached[0]) if cached[0] else None
+    try:
+        body = get(MICA + "/api/catalog?" + lookup, None)
+        product_id = body["productId"]
+        if product_id is not None and (not valid_id(product_id) or product_id > 9999999999):
+            raise ValueError("Invalid Cardmarket product")
+        with db:
+            db.execute("INSERT OR REPLACE INTO cardmarket_links VALUES(?,?,?)", (lookup, product_id, time.time()))
+        return str(product_id) if product_id else None
+    finally:
+        pause(0.5)
+
+
+def collect_inventory(db, cards, token=None, get=fetch, pause=time.sleep, sales_only=False, resolve_products=False):
     counts = Counter()
     auctions = json.loads((ROOT / "lib/auction-references.json").read_text())
     paused = False
@@ -347,10 +378,20 @@ def collect_inventory(db, cards, token=None, get=fetch, pause=time.sleep, sales_
                 continue
             if not sales_only:
                 counts["auction_references"] += public_auction_snapshot(db, key, card, auctions)
-            # A vendor product ID is the only admissible join. The guide contains raw,
-            # pan-European product references and supplies no grade, language or condition.
-            market_id = card.get("cardmarketId")
-            if market_id and not sales_only:
+        # Keep catalog lookups outside the database write transaction. A raw
+        # reference never changes the slab context or its sale checkpoints.
+        market_id = card.get("cardmarketId")
+        if not market_id and resolve_products and not sales_only and not paused:
+            try:
+                market_id = guide_link(db, card, get, pause)
+            except HTTPError as exc:
+                counts["guide_http_" + str(exc.code)] += 1
+                if exc.code == 429:
+                    paused = True
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                counts["guide_error_" + type(exc).__name__] += 1
+        if market_id and not sales_only:
+            with db:
                 guide = db.execute("SELECT day,prices FROM guide WHERE product_id=? ORDER BY day DESC LIMIT 1",
                                    (int(market_id),)).fetchone()
                 if guide:
@@ -477,6 +518,8 @@ def main():
     parser.add_argument("--history-through", type=date.fromisoformat, help="Last backfill day, inclusive; defaults to --history-from")
     parser.add_argument("--archive-passes", type=int, default=1, help="Maximum rounds per invocation of resumable sold-history backfill (1 to 50)")
     parser.add_argument("--history-step", type=int, default=1, help="Days between observations; e.g. 7 for weekly samples")
+    parser.add_argument("--resolve-products", action="store_true",
+                        help="Look up missing Cardmarket IDs for backup rows using the public Mica catalog")
     args = parser.parse_args()
     if not 1 <= args.archive_passes <= 50:
         parser.error("--archive-passes must be from 1 to 50")
@@ -501,7 +544,7 @@ def main():
             token = os.environ.get("MICA_ACCESS_TOKEN")
             items = own_inventory(token) if args.my_inventory else json.loads(args.inventory.read_text())
             cards = inventory(items)
-            batch = collect_inventory(db, cards, token)
+            batch = collect_inventory(db, cards, token, resolve_products=args.my_inventory or args.resolve_products)
             counts.update(batch)
             for _ in range(1, args.archive_passes):
                 if not token or not batch.get("sales_partial") or any(k.startswith("http_") or "rate_limited" in k for k in batch):

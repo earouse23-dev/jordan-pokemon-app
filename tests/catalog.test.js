@@ -4,6 +4,7 @@ import catalogHandler from "../api/catalog.js";
 import {
   searchInternalCatalog,
   summarizeCatalogResolution,
+  resolveGuideProduct,
 } from "../lib/catalog-db.js";
 import setHandler from "../api/set.js";
 import {
@@ -389,6 +390,57 @@ test("internal catalog lookup uses padded collector keys without duplicating pro
   assert.equal(result.resolution.recommendedCollectibleId, "variant");
 });
 
+test("a guide link requires the exact TCGdex card, language, set, number and a single agreed product", async () => {
+  const card = { ...cards[0], pricing: { cardmarket: { idProduct: 574273 } } };
+  const mock = installCatalogFetch({ catalog: [card] });
+  const query = { q: "151/165", set: "151", language: "en", guideCard: "Mew ex", tcgdex: "sv03.5-151" };
+  async function lookup(overrides = {}) {
+    const response = {
+      setHeader() {},
+      status(code) { this.code = code; return this; },
+      json(value) { this.body = value; },
+    };
+    await catalogHandler({ method: "GET", query: { ...query, ...overrides } }, response);
+    return [response.code, response.body];
+  }
+  try {
+    assert.deepEqual(await lookup(), [200, {productId:574273}]);
+    assert.equal(mock.requested.length, 1);
+    assert.equal(mock.requested[0].pathname, "/v2/en/cards/sv03.5-151");
+    for (const mismatch of [{q:"151/166"}, {guideCard:"Mew"}, {set:"Base Set"}, {tcgdex:"base1-4"}]) {
+      assert.deepEqual(await lookup(mismatch), [200, {productId:null}]);
+    }
+    card.thirdParty = { cardmarket: 9876 };
+    assert.deepEqual(await lookup(), [200, {productId:null}]);
+    const calls = mock.requested.length;
+    for (const invalid of [{tcgdex:"../card"}, {guideCard:["Mew"]}, {tcgdex:"",q:"151"}, {notes:"private"}]) {
+      assert.equal((await lookup(invalid))[0], 400);
+    }
+    assert.equal(mock.requested.length, calls);
+  } finally { mock.restore(); }
+});
+
+test("legacy guide lookup uses one exact internal printing and refuses ambiguous results", async () => {
+  const expected = { name:"Mew ex", set:"151", number:"151/165", language:"en" };
+  const row = {
+    id:"internal-mew", name:"Mew ex", collector_number:"151", language:"en",
+    card_sets:{ name:"151", official_count:165 },
+    card_external_ids:[{provider:"tcgdex", external_id:"en:sv03.5-151"}],
+  };
+  const db = {
+    from(){return this;}, select(){return this;}, eq(){return this;}, in(){return this;},
+    ilike(){return this;}, order(){return this;}, range(){return this;}, data:[row],
+  };
+  const mock = installCatalogFetch({ catalog:[{ ...cards[0], thirdParty:{cardmarket:321} }] });
+  try {
+    assert.equal(await resolveGuideProduct(db, expected),321);
+    assert.equal(await resolveGuideProduct(db, {...expected,language:"ja"}),null);
+    db.data = [row, {...row,id:"other"}];
+    assert.equal(await resolveGuideProduct(db, expected),null);
+    assert.equal(mock.requested.length,1);
+  } finally { mock.restore(); }
+});
+
 test("catalog endpoint preserves the selected language and never serializes provider secrets", async () => {
   const mock = installCatalogFetch();
   const originalSecret = process.env.PKMNPRICES_API_KEY;
@@ -631,6 +683,13 @@ test("internal catalog paging applies exact filters before range and stable orde
   );
   assert.deepEqual(operations.at(-1), ["range", 12, 24]);
   assert.deepEqual(operations.at(-2), ["order", "id", { ascending: true }]);
+  operations.length = 0;
+  await searchInternalCatalogPage({ from: () => builder }, "Umbreon 215", "en");
+  assert.ok(operations.find(op => op[1] === "name_key")[2].includes("umbreon vmax"));
+  assert.ok(operations.find(op => op[1] === "collector_key")[2].includes("215"));
+  operations.length = 0;
+  await searchInternalCatalogPage({ from: () => builder }, "Umbreon VMAX 215", "en");
+  assert.deepEqual(operations.find(op => op[1] === "name_key")[2], ["umbreon vmax", "umbreon vmax ☆"]);
 });
 
 

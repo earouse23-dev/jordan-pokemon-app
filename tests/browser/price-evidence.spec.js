@@ -692,6 +692,56 @@ test("Cardmarket guide loads by product ID only when opened and remains separate
   expect(liveRequests).toBe(0);
 });
 
+test("a saved slab missing the product ID resolves its ungraded guide on demand, without changing the slab price", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-11T12:00:00Z"));
+  const links = [];
+  let shards = 0;
+  await page.route("**/api/catalog?*guideCard=*", route => {
+    links.push(Object.fromEntries(new URL(route.request().url()).searchParams));
+    return route.fulfill({json:{productId:574273}});
+  });
+  await page.route("**/assets/cardmarket/01.json", route => {
+    shards++;
+    return route.fulfill({json:{asOf:"2026-12-11T06:00:00Z",currency:"EUR",products:{"574273":{trend:1925.12}}}});
+  });
+  await openDetail(page, {name:"Umbreon VMAX", set:"Evolving Skies", number:"215/203", id:"tcgdex:en:swsh7-215",
+    externalIds:{tcgdex:"swsh7-215"},cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""});
+  const before = await page.locator(".exact-sold-value > strong").innerText();
+  const guide = page.locator(".cardmarket-guide");
+  await page.locator(".sold-price-details > summary").click();
+  expect(links).toHaveLength(0);
+  await guide.locator("summary").click();
+  await expect(guide).toContainText("€1,925.12");
+  await guide.locator("summary").click();
+  await guide.locator("summary").click();
+  await expect(guide).toContainText("€1,925.12");
+  expect(links).toEqual([{q:"215/203",language:"en",set:"Evolving Skies",guideCard:"Umbreon VMAX",tcgdex:"swsh7-215"}]);
+  expect(shards).toBe(1);
+  await expect(page.locator(".exact-sold-value > strong")).toHaveText(before);
+});
+
+test("a legacy card without a TCGdex ID retries a failed guide lookup but never guesses a product", async ({page}) => {
+  let requests = 0, shards = 0;
+  await page.route("**/api/catalog?*guideCard=*", route => {
+    requests++;
+    expect(Object.fromEntries(new URL(route.request().url()).searchParams)).toEqual({
+      q:"4/102",language:"en",set:"Base Set",guideCard:"Charizard",
+    });
+    return route.fulfill(requests === 1 ? {status:503,json:{}} : {json:{productId:null}});
+  });
+  await page.route("**/assets/cardmarket/*", route => { shards++; return route.abort(); });
+  await openDetail(page, {externalIds:{pkmnprices:123}, cardState:"graded",gradingCompany:"PSA",grade:"10"});
+  const guide = page.locator(".cardmarket-guide");
+  await page.locator(".sold-price-details > summary").click();
+  await guide.locator("summary").click();
+  await expect(guide).toContainText("Reopen to retry");
+  await guide.locator("summary").click();
+  await guide.locator("summary").click();
+  await expect(guide).toContainText("No published guide price");
+  expect(requests).toBe(2);
+  expect(shards).toBe(0);
+});
+
 for (const result of ["newer", "older", "missing", "offline"]) {
   test(`Cardmarket keeps the bundled price visible while checking a ${result} live guide`, async ({page}) => {
     await page.clock.setFixedTime(new Date("2026-12-11T12:00:00Z"));

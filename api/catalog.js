@@ -2,7 +2,7 @@ import { withNativeCors } from "../lib/native-cors.js";
 import { createClient } from "@supabase/supabase-js";
 import { serverEnvironment } from "../lib/env.js";
 import { cachedPkmnPricesCatalogTrends } from "../lib/providers/pkmnprices.js";
-import { searchInternalCatalogPage } from "../lib/catalog-db.js";
+import { resolveGuideProduct, searchInternalCatalogPage } from "../lib/catalog-db.js";
 import {
   parseCatalogQuery,
   searchTcgdexCardsPage,
@@ -40,6 +40,7 @@ async function handler(request, response) {
   );
   const set = String(request.query.set || "").trim();
   const requestedSource = String(request.query.source || "");
+  const guide = Object.hasOwn(request.query, "guideCard");
   let continuation = null;
   try {
     if (request.query.cursor) {
@@ -62,8 +63,15 @@ async function handler(request, response) {
       )
         throw new Error("cursor");
     }
+    if (guide && (Object.entries(request.query).some(([key, value]) =>
+        !["q", "language", "set", "guideCard", "tcgdex"].includes(key) || typeof value !== "string") ||
+        !set || !request.query.guideCard.trim() || request.query.guideCard.length > 120 ||
+        !/^[A-Za-z]{0,3}\d{1,4}[A-Za-z]?(?:\/[A-Za-z]{0,3}\d{1,4}[A-Za-z]?)?$/.test(query) ||
+        (!request.query.tcgdex && !query.includes("/")) ||
+        (request.query.tcgdex && !/^[A-Za-z0-9.]{1,40}-[A-Za-z0-9]{1,24}$/.test(request.query.tcgdex))))
+      throw new Error("guide");
     if (
-      query.length < 2 ||
+      (!guide && query.length < 2) ||
       query.length > 80 ||
       set.length > 120 ||
       !LANGUAGES.has(language) ||
@@ -115,15 +123,22 @@ async function handler(request, response) {
   const timeout = setTimeout(() => controller.abort(), 8_000);
   try {
     const config = serverEnvironment();
+    const catalogClient = () => createClient(config.supabaseUrl, config.supabaseSecretKey,
+      { auth: { persistSession: false, autoRefreshToken: false } });
+    if (guide) {
+      const tcgdex = request.query.tcgdex;
+      const productId = await resolveGuideProduct(tcgdex ? null : catalogClient(), {
+        tcgdex, name: request.query.guideCard, set, number: query, language,
+      }, controller.signal);
+      return send(response, 200, { productId }, {
+        "Cache-Control": "public, max-age=300",
+        "CDN-Cache-Control": productId ? "max-age=86400" : "max-age=300",
+      });
+    }
     if (source !== "tcgdex" && config.supabaseUrl && config.supabaseSecretKey) {
       try {
-        const database = createClient(
-          config.supabaseUrl,
-          config.supabaseSecretKey,
-          { auth: { persistSession: false, autoRefreshToken: false } },
-        );
         const internal = await searchInternalCatalogPage(
-          database,
+          catalogClient(),
           query,
           language,
           { limit, offset: (page - 1) * limit, set, signal: controller.signal },
