@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 let bundle;
-const appUrl = '/app.js?v=122';
+const appUrl = '/app.js?v=123';
 test.use({ serviceWorkers: 'block' });
 test.beforeAll(async () => {
   const source = await readFile(new URL('../../app.js', import.meta.url), 'utf8');
@@ -16,7 +16,7 @@ test.beforeAll(async () => {
 
 async function boot(page) {
   await page.route('**/app-config.js*', r => r.fulfill({contentType:'application/javascript',body:'globalThis.__APP_CONFIG__={};'}));
-  await page.route('**/app.js?v=122', r => r.fulfill({contentType:'application/javascript',body:bundle}));
+  await page.route('**/app.js?v=123', r => r.fulfill({contentType:'application/javascript',body:bundle}));
   await page.route('**/api/**', r => r.fulfill({json:{}}));
   await page.goto('/');
   await page.evaluate(async url => {
@@ -62,6 +62,12 @@ for (const appearance of ['light', 'dark']) {
         await page.waitForFunction(r=>Number(getComputedStyle(document.querySelector(`#view-${r}`)).opacity)===1,route);
         if(route==='dashboard') await expect(page.locator('#portfolioHistoryChart')).toBeVisible();
         expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),`${appearance} ${width} ${route} overflow`).toBeLessThanOrEqual(1);
+        if (['profile','scan'].includes(route) && !process.env.MICA_UNSLOP_BASELINE) {
+          const selects = route === 'profile' ? '#appearanceSelect, #profileDisplayCurrency' : '#quickSearchLanguage';
+          const sizes = await page.locator(selects).evaluateAll(els => els.map(el => el.getBoundingClientRect().height));
+          expect(sizes).toHaveLength(route === 'profile' ? 2 : 1);
+          expect(Math.min(...sizes), `${appearance} ${width} ${route} select hit area`).toBeGreaterThanOrEqual(44);
+        }
         if (width < 1024 && !process.env.MICA_UNSLOP_BASELINE) {
           const separation = await page.evaluate(route => {
             const view = document.querySelector('#view-' + route);

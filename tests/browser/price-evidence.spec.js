@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=122";
+const appUrl = "/app.js?v=123";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -34,7 +34,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=122", (route) =>
+  await page.route("**/app.js?v=123", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -181,7 +181,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=122");
+        const { chartInstance } = await import("/app.js?v=123");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -804,6 +804,40 @@ test("dense daily history stays within each pair of actual prices", async ({page
   });
   expect(curve.values).toEqual(amounts);
   expect(curve.bounded).toBe(true);
+});
+
+test("one day of sales shows its median and keeps each receipt without a false trend", async ({ page }) => {
+  const soldAt = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const sales = [20, 35, 10, 30].map((price, i) => ({
+    id: "abcd"[i].repeat(87) + ":0", mint: "abcd"[i].repeat(44),
+    soldAt: soldAt + "T0" + i + ":00:00Z",
+    name: "Milotic", set: "Dragons Exalted", year: 2012, number: "28",
+    language: "en", finish: "holofoil", edition: "unlimited", special: "",
+    grade: "6", qualifier: "", grader: "PSA", saleType: "offer",
+    venue: "collectorcrypt", currency: "USDC", micros: price * 1000000, usdRate: 1,
+  }));
+  await page.route("**/api/market-sales?keys=*", route => route.fulfill({ json: { sales } }));
+  const paid = [];
+  await page.route("**/api/sales?*", route => {
+    paid.push(route.request().url());
+    return route.abort();
+  });
+  await openDetail(page, { id: "bw6-28", name: "Milotic", number: "28/124", set: "Dragons Exalted",
+    cardState: "graded", grade: "6", gradingCompany: "PSA", gradeQualifier: "", release: "2012-08-15",
+    referencePrice: null, condition: null, pricingStatus: "unavailable" });
+  const summary = page.locator("#cardPriceHistory .single-sale-day");
+  await expect(summary).toContainText("Median of 4 sales");
+  await expect(summary.locator("strong")).toHaveText("$25.00");
+  await expect(page.locator(".exact-sold-value > strong")).toHaveText("≈ $30.00");
+  await expect(page.locator("#positionChart, .history-period-change")).toHaveCount(0);
+  await page.locator(".history-values > summary").click();
+  await expect(page.locator(".history-values tbody tr")).toHaveCount(4);
+  await page.getByRole("button", { name: "1 month", exact: true }).click();
+  await expect(summary.locator("strong")).toHaveText("$25.00");
+  await expect(page.locator(".history-values tbody")).toBeVisible();
+  await expect(page.locator(".direct-sales li")).toHaveCount(4);
+  await assertFits(page);
+  expect(paid).toEqual([]);
 });
 
 test("public receipts fill a graded chart without a provider round trip and stay on the selected grade", async ({ page }) => {

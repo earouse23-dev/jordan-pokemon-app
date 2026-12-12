@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 280" fill="none">
+  <defs>
+    <radialGradient id="dawn" cx="50%" cy="52%" r="55%" gradientTransform="translate(0 -0.45) scale(1 1.85)">
+      <stop stop-color="#eff2c3"/>
+      <stop offset=".11" stop-color="#b9d6a5"/>
+      <stop offset=".27" stop-color="#5a997d"/>
+      <stop offset=".54" stop-color="#1f6253"/>
+      <stop offset=".82" stop-color="#104034"/>
+      <stop offset="1" stop-color="#0c362d"/>
+    </radialGradient>
+    <linearGradient id="moon" x2="0" y2="1">
+      <stop stop-color="#fff9d0"/>
+      <stop offset="1" stop-color="#f3db92"/>
+    </linearGradient>
+    <linearGradient id="lake" x2="0" y2="1">
+      <stop stop-color="#87bfa0"/>
+      <stop offset=".58" stop-color="#438c77"/>
+      <stop offset="1" stop-color="#1c665c"/>
+    </linearGradient>
+    <linearGradient id="haze">
+      <stop stop-color="#0c362d"/>
+      <stop offset=".24" stop-color="#0c362d" stop-opacity=".7"/>
+      <stop offset=".435" stop-color="#0c362d" stop-opacity="0"/>
+      <stop offset=".565" stop-color="#0c362d" stop-opacity="0"/>
+      <stop offset=".76" stop-color="#0c362d" stop-opacity=".7"/>
+      <stop offset="1" stop-color="#0c362d"/>
+    </linearGradient>
+    <pattern id="water" patternUnits="userSpaceOnUse" width="79" height="8">
+      <path d="M1 1h12m4 0h30m17 0h5M8 4h27m7 0h26M20 7h5m25 0h25" stroke="#f3edbd" stroke-width=".65"/>
+    </pattern>
+    <pattern id="etch" patternUnits="userSpaceOnUse" width="80" height="5" patternTransform="rotate(-32)">
+      <path d="M0 2.5h80" stroke="#b8d9b3" stroke-width=".48"/>
+    </pattern>
+    <path id="pine" d="m0 0 3.4 17-2.1-1.7L6 27l-3-1.6L8.6 37 5 35l6 11-5-2 8 13-8-3 10 14-13-3 1 9h-8l1-9-13 3 10-14-8 3 8-13-5 2 6-11-3.6 2L-3 25.4-6 27l4.7-11.7-2.1 1.7Z"/>
+    <g id="copse">
+      <use href="#pine" transform="translate(0 39)scale(.54)"/>
+      <use href="#pine" transform="translate(9 56)scale(.38)"/>
+      <use href="#pine" transform="translate(23 14)scale(.96)"/>
+      <use href="#pine" transform="translate(35 41)scale(.62)"/>
+      <use href="#pine" transform="translate(45 34)scale(.8)"/>
+      <use href="#pine" transform="translate(54 53)scale(.44)"/>
+      <use href="#pine" transform="translate(68 24)scale(.87)"/>
+      <use href="#pine" transform="translate(80 54)scale(.47)"/>
+    </g>
+    <path id="spark" d="M0-10C.6-1.4 1.6-1 6.8 0 1.6.9.6 1.4 0 10-.6 1.4-1.6.9-6.8 0-1.6-1-.6-1.4 0-10Z"/>
+    <path id="range" d="M66 104 184 32l81 19 67 40 28-23 51 29 28-3 56 41 32 6 13 13 29-6 104-79 15 6 23-13 92 62 124-44 83 18v89H66Z"/>
+  </defs>
+  <path fill="url(#dawn)" d="M0 0h1080v280H0z"/>
+  <g opacity=".65" stroke="#f2e5ae" stroke-width=".7">
+    <circle cx="540" cy="134" r="153"/>
+    <circle cx="540" cy="134" r="149" stroke-opacity=".39"/>
+    <circle cx="540" cy="134" r="114"/>
+    <circle cx="540" cy="134" r="105" stroke-dasharray="1 4.5" stroke-width="10"/>
+    <circle cx="540" cy="134" r="88" stroke-opacity=".6"/>
+    <circle cx="540" cy="134" r="73"/>
+    <circle cx="540" cy="134" r="69"/>
+  </g>
+  <g fill="#fff0ba">
+    <use href="#spark" transform="translate(392 61) scale(.71)"/>
+    <use href="#spark" transform="translate(484 24) scale(.43)"/>
+    <use href="#spark" transform="translate(649 70) scale(.89)"/>
+    <use href="#spark" transform="translate(696 26) scale(.49)"/>
+    <use href="#spark" transform="translate(327 29) scale(.38)"/>
+    <circle cx="414" cy="32" r="1.3"/><circle cx="440" cy="64" r="1"/>
+    <circle cx="610" cy="34" r="1.3"/><circle cx="672" cy="49" r=".9"/>
+    <circle cx="359" cy="45" r="1"/><circle cx="759" cy="63" r="1.1"/>
+  </g>
+  <circle cx="540" cy="134" r="61" fill="url(#moon)"/>
+  <path d="m444 51 7 3 5-6-5 9Zm15 13 6 1 4-3-4 5Zm8-19 5 2 4-4-4 6Z" fill="#13493a"/>
+  <path d="m300 151 87-42 30 15 37-18 33 6 27 20 34-14 13 7 45-30 57 17 84 20v49H300Z" fill="#91b692"/>
+  <path d="m456 108 30 4 28 20-35-12-10 6Zm105 17 44-29-18 17 3 2-17 10 12-1-28 19-22-4Z" fill="#dde3ac"/>
+  <path d="m345 143 68-31 21 8 34-6 45 20 24 12 46-16 14 1 27-15 55 3 44 39-113 20-182-2Z" fill="#63967c"/>
+  <use href="#range" fill="#337966"/>
+  <use href="#range" fill="url(#etch)" opacity=".4"/>
+  <path d="m359 68 52 29 28-3 56 41 32 6 13 13-56-14-50-35 5 12-24-10-20 1Zm314 1-104 79 37-17 15-3 20-19-5 14 25-15-9 2Zm38-7-23 13-17 30 25-24Z" fill="#8fb797"/>
+  <path d="m279 139 42-35 49 2 58 29 17-2 32 13 55 12 35 1 68-21 23-15 22 5 66-32 33-3 58 33v59H279Z" fill="#175647"/>
+  <path d="M218 162h647v118H218z" fill="url(#lake)"/>
+  <path d="M218 162h647v118H218z" fill="url(#water)" opacity=".24"/>
+  <path d="M486 162h104m-91 3h71m-39 3h51m-73 3h45m-21 4h33m-62 3h26m-8 5h53m-77 5h46m-18 5h49m-60 6h26m-44 7h39m-26 7h48m-18 6h38m-68 6h44m-12 9h36m-85 6h50" stroke="#fff1b0" stroke-opacity=".81" stroke-linecap="round" stroke-width="1.5"/>
+  <g fill="#124237">
+    <use href="#copse" transform="translate(366 124)scale(.54 .47)"/>
+    <use href="#copse" transform="translate(402 133)scale(.38)"/>
+    <use href="#copse" transform="translate(432 141)scale(.31)"/>
+    <use href="#copse" transform="translate(457 148)scale(.23)"/>
+    <use href="#copse" transform="translate(480 153)scale(.16)"/>
+    <use href="#copse" transform="translate(577 157)scale(.16)"/>
+    <use href="#copse" transform="translate(589 149)scale(.25)"/>
+    <use href="#copse" transform="translate(605 139)scale(.37)"/>
+    <use href="#copse" transform="translate(632 114)scale(.6)"/>
+    <path d="M80 157 355 89l56 63 102 14-73 3 22 6-211 10Zm897-17-200-58-142 67-67 20 128 7 141 8Z"/>
+  </g>
+  <g fill="#0b352c">
+    <path d="m263 128 107 41 57 9 45 14-71 8 93 22-152 58H95Zm691-61L745 156l-76 14-52 16 71 3-40 10-58 9 162 72h238Z"/>
+    <use href="#copse" transform="translate(296 83)scale(1.11 1.25)"/>
+    <use href="#copse" transform="translate(370 123)scale(.72 .8)"/>
+    <use href="#copse" transform="translate(407 154)scale(.47)"/>
+    <use href="#copse" transform="translate(455 201)scale(-.4 .29)"/>
+    <use href="#copse" transform="translate(623 145)scale(.66 .57)"/>
+    <use href="#copse" transform="translate(657 106)scale(.86)"/>
+    <use href="#copse" transform="translate(706 42)scale(1.48 1.71)"/>
+  </g>
+  <g fill="#072c25">
+    <path d="M0 64 200 137l104 8 78 78 83 23 65 34H0Zm1080 99-132-21-151 22-83 46-104 35-51 35h521Z"/>
+    <use href="#copse" transform="translate(436 192)scale(.78 1.08)"/>
+    <use href="#copse" transform="translate(354 118)scale(.92 1.63)"/>
+    <use href="#copse" transform="translate(288 15)scale(.96 2.51)"/>
+    <use href="#pine" transform="translate(367 88)scale(1.85 2.18)"/>
+    <use href="#copse" transform="translate(584 179)scale(.88 1.1)"/>
+    <use href="#pine" transform="translate(665 110)scale(1.56 2.02)"/>
+    <use href="#copse" transform="translate(763 105)scale(-1.11 1.72)"/>
+    <use href="#pine" transform="translate(719 64)scale(1.95 2.53)"/>
+  </g>
+  <path d="M0 0h1080v280H0z" fill="url(#haze)"/>
+</svg>

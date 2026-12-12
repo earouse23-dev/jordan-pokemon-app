@@ -22,7 +22,7 @@
       href="icons/apple-touch-icon.png"
     />
     <link rel="stylesheet" href="styles.css?v=97" />
-    <link rel="stylesheet" href="themes.css?v=127" />
+    <link rel="stylesheet" href="themes.css?v=128" />
     <title>Mica — Pokémon Card Library</title>
   </head>
   <body>
@@ -126,7 +126,6 @@
       <section id="publicCatalog" class="public-catalog" hidden aria-labelledby="publicCatalogTitle">
         <button type="button" class="secondary" id="publicCatalogBack">Back to sign in</button>
         <h1 id="publicCatalogTitle">Find your cards</h1>
-        <p>Search by name or card number.</p>
         <form id="publicCatalogForm" class="form-grid">
           <div class="field full"><label for="publicCatalogQuery">Card name or number</label><input id="publicCatalogQuery" type="search" placeholder="Pikachu 58/102" minlength="2" maxlength="80" required></div>
           <div class="field"><label for="publicCatalogLanguage">Language</label><select id="publicCatalogLanguage"><option value="en">English</option><option value="ja">Japanese</option><option value="de">German</option><option value="fr">French</option><option value="es">Spanish</option><option value="it">Italian</option><option value="pt">Portuguese</option><option value="zh-tw">Traditional Chinese</option><option value="id">Indonesian</option><option value="th">Thai</option></select></div>
@@ -211,7 +210,7 @@
           >
             <span aria-hidden="true"
               ><svg viewBox="0 0 24 24">
-                <path d="M4 11 12 4l8 7v9h-6v-6h-4v6H4z" /></svg></span
+                <path d="M3 19h18M4 14l5-5 4 3 7-8m-5 0h5v5" /></svg></span
             ><b>Portfolio</b>
           </button>
           <button
@@ -221,8 +220,7 @@
           >
             <span aria-hidden="true"
               ><svg viewBox="0 0 24 24">
-                <rect x="5" y="3" width="14" height="18" rx="2" />
-                <path d="M8 7h8M8 11h8M8 15h5" /></svg></span
+                <rect x="8" y="5" width="13" height="17" rx="2.5" transform="rotate(6 14.5 13.5)"/><path d="m4.8 18-1.7-13a2.1 2.1 0 0 1 1.8-2.4l8-1"/></svg></span
             ><b>Collection</b>
           </button>
           <button class="sidebar-item" type="button" data-sidebar-target="add">
@@ -287,7 +285,7 @@
             </div>
             <div class="collection-actions">
               <button class="quick-add" type="button" data-sidebar-target="photo">
-                Scan card</button
+                <svg aria-hidden="true" class="line-symbol" viewBox="0 0 24 24"><path d="M8 4H5a1 1 0 0 0-1 1v3m12-4h3a1 1 0 0 1 1 1v3M4 16v3a1 1 0 0 0 1 1h3m8 0h3a1 1 0 0 0 1-1v-3M4 12h16"/></svg>Scan card</button
               ><button
                 class="icon-button"
                 id="moreButton"
@@ -442,7 +440,7 @@
             </div>
             <div class="collection-actions">
               <button class="quick-add" type="button" data-sidebar-target="photo">
-                Scan card
+                <svg aria-hidden="true" class="line-symbol" viewBox="0 0 24 24"><path d="M8 4H5a1 1 0 0 0-1 1v3m12-4h3a1 1 0 0 1 1 1v3M4 16v3a1 1 0 0 0 1 1h3m8 0h3a1 1 0 0 0 1-1v-3M4 12h16"/></svg>Scan card
               </button>
               <button id="firstScanAnother" class="quick-add" type="button" hidden>Scan another</button>
             </div>
@@ -705,15 +703,12 @@
           id="view-scan"
           aria-labelledby="scanTitle"
         >
-          <div class="add-cards-heading">
-
-            <h1 id="scanTitle">Add cards</h1>
-
-          </div>
+          <div class="add-cards-heading"><h1 id="scanTitle">Add cards</h1></div>
           <div class="add-cards-layout">
             <aside class="add-capture-panel" aria-labelledby="addCaptureTitle">
               <div class="add-panel-heading">
                 <h2 id="addCaptureTitle">Identify with a photo</h2>
+                <div class="edition-fan" aria-hidden="true"><i></i></div>
               </div>
               <div class="find-actions">
                 <button
@@ -798,25 +793,27 @@
                 role="status"
                 aria-live="polite"
               ></p>
-            </section>
-            <section class="add-search-results" aria-label="Card search results">
-              <div class="intake-queue-bar" id="intakeQueueBar" hidden>
-                <div>
-                  <span>Ready to add</span>
-                  <strong id="intakeQueueCount">0 cards</strong>
+              <section class="add-search-results" aria-label="Card search results">
+                <div class="intake-queue-bar" id="intakeQueueBar" hidden>
+                  <div>
+                    <span>Ready to add</span>
+                    <strong id="intakeQueueCount">0 cards</strong>
+                  </div>
+                  <button id="reviewIntakeQueue" type="button">
+                    Review queue
+                  </button>
                 </div>
-                <button id="reviewIntakeQueue" type="button">
-                  Review queue
-                </button>
-              </div>
-              <div class="quick-results" id="quickSearchResults"></div>
+                <div class="quick-results" id="quickSearchResults"></div>
+              </section>
             </section>
             <div class="add-other-options" role="group" aria-label="Other ways to add">
               <button class="sealed-search-launch" type="button" id="addImportButton">
-                <span><strong>Import spreadsheet</strong></span><b aria-hidden="true">→</b>
+                <svg aria-hidden="true" class="line-symbol" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9ZM14 3v6h6M8 12h8M8 16h8m-5-4v4"/></svg>
+                <span><strong>Import spreadsheet</strong></span><svg aria-hidden="true" class="line-symbol" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
               </button>
               <button class="sealed-search-launch" id="sealedSearchButton" type="button">
-                <span><strong>Add unopened products</strong><small>Boxes, tins &amp; bundles</small></span><b aria-hidden="true">→</b>
+                <svg aria-hidden="true" class="line-symbol" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7Zm0 20V12L3 7m9 5 9-5M7.5 4.5l9 5"/></svg>
+                <span><strong>Add unopened products</strong><small>Boxes, tins &amp; bundles</small></span><svg aria-hidden="true" class="line-symbol" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
               </button>
             </div>
           </div>
@@ -1116,23 +1113,17 @@
           aria-labelledby="tradeTitle"
         >
           <div class="screen-heading">
-            <p class="eyebrow">Compare a deal</p>
             <h1 id="tradeTitle">Trades</h1>
-            <p>
-              Add the cards and cash on each side. Mica uses matching market
-              values automatically and shows the difference.
-            </p>
           </div>
           <section
             class="trade-verdict neutral"
             id="tradeVerdict"
             aria-live="polite"
           >
-            <span>Start a trade</span
-            ><strong>Add what you give and what you receive.</strong
+            <span>Trade balance</span
+            ><strong>Add a card to each side</strong
             ><small id="tradeBalanceHelp"
-              >Market estimates are automatic. You can still override one for an
-              unusual deal.</small
+              >Adjust values or add cash to compare the totals.</small
             >
           </section>
           <div class="trade-share-actions">
@@ -1144,8 +1135,7 @@
             <section class="trade-side" aria-labelledby="tradeGiveTitle">
               <div class="trade-side-head">
                 <div>
-                  <span>You give</span>
-                  <h2 id="tradeGiveTitle">Leaving your collection</h2>
+                  <h2 id="tradeGiveTitle">You give</h2>
                 </div>
                 <div class="trade-side-actions">
                   <strong id="tradeGiveTotal">$0.00</strong
@@ -1176,8 +1166,7 @@
             >
               <div class="trade-side-head">
                 <div>
-                  <span>You receive</span>
-                  <h2 id="tradeReceiveTitle">Coming into your collection</h2>
+                  <h2 id="tradeReceiveTitle">You receive</h2>
                 </div>
                 <div class="trade-side-actions">
                   <strong id="tradeReceiveTotal">$0.00</strong
@@ -1405,7 +1394,7 @@
 
           </div>
           <div class="settings-group workflow-defaults" id="everydaySettings">
-            <h2>Preferences</h2>
+            <h2><svg aria-hidden="true" class="line-symbol" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0Zm6 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/></svg>Preferences</h2>
             <label for="appearanceSelect">Theme<select id="appearanceSelect"><option value="auto">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
             <label for="motionPreferenceSelect" hidden inert>Animations<select id="motionPreferenceSelect"><option value="auto">System</option><option value="reduce">Reduced</option><option value="full">Full</option></select></label>
             <label for="profileDisplayCurrency">Display currency<select id="profileDisplayCurrency"><option value="USD">USD</option><option value="EUR">EUR</option></select></label>
@@ -1430,7 +1419,7 @@
             <p id="workflowDefaultsStatus" role="status" aria-live="polite"></p>
           </div>
           <div class="settings-group" id="notificationSettings">
-            <h2>Notifications</h2>
+            <h2><svg aria-hidden="true" class="line-symbol" viewBox="0 0 24 24"><path d="M4 17c0-2 2-2 2-8a6 6 0 0 1 12 0c0 6 2 6 2 8H4Zm6 3q2 2 4 0"/></svg>Notifications</h2>
             <button type="button" id="targetAlertButton">
               <span
                 >In-app alerts<small id="targetAlertHelp"
@@ -1441,7 +1430,7 @@
           </div>
           <button id="otherAlertSettings" class="secondary" type="button" hidden>Other alert settings</button>
           <div class="settings-group" id="privacySettings">
-            <h2>Privacy</h2>
+            <h2><svg aria-hidden="true" class="line-symbol" viewBox="0 0 24 24"><path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5Zm-3 9 2 2 4-4"/></svg>Privacy</h2>
             <button type="button" data-info="sources">
               <span>Data sources</span><b>›</b>
             </button>
@@ -1480,7 +1469,7 @@
           aria-current="page"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M5 5h14v15H5zM8 2h8v3H8zM8 9h8M8 13h8M8 17h5" /></svg
+            <path d="M3 19h18M4 14l5-5 4 3 7-8m-5 0h5v5" /></svg
           ><span>Portfolio</span>
         </button>
         <button class="nav-item scan-nav" type="button" data-route="scan">
@@ -1491,8 +1480,7 @@
         </button>
         <button class="nav-item" type="button" data-sidebar-target="collection">
           <svg viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="5" y="3" width="14" height="18" rx="2" />
-            <path d="M8 7h8M8 11h8M8 15h5" /></svg
+            <rect x="8" y="5" width="13" height="17" rx="2.5" transform="rotate(6 14.5 13.5)"/><path d="m4.8 18-1.7-13a2.1 2.1 0 0 1 1.8-2.4l8-1"/></svg
           ><span>Collection</span>
         </button>
       </nav>
@@ -1527,6 +1515,6 @@
       aria-atomic="true"
     ></div>
     <script src="app-config.js?v=69"></script>
-    <script type="module" src="app.js?v=122"></script>
+    <script type="module" src="app.js?v=123"></script>
   </body>
 </html>

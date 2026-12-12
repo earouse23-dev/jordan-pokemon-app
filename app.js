@@ -2363,8 +2363,15 @@ function showMarketSales(slot, item, context, sales, recorded, previousHistory, 
     const price = root.querySelector(".exact-sold-value");
     if (price?.dataset.priceState === "empty") {
       const latest = matches[0];
-      const converted = displayCurrencyMoney(latest.amount);
-      const currency = converted !== "—" ? displayCurrency() : latest.amount ? "USD" : latest.settledCurrency;
+      // The original status and retry describe the eBay lookup. Keep them
+      // scoped to eBay when a separate marketplace has a usable receipt.
+      price.querySelector(":scope > .sold-summary")?.remove();
+      const retry = price.querySelector("#checkExactSalesButton");
+      if (retry) retry.textContent = "Check eBay";
+      const info = price.querySelector(".sold-price-details > div > small");
+      if (info?.textContent) info.textContent = "eBay · " + info.textContent;
+      const currency = !latest.amount ? latest.settledCurrency
+        : displayCurrencyMoney(latest.amount) === "—" ? "USD" : displayCurrency();
       price.dataset.priceState = "market";
       price.querySelector(":scope > span").textContent = `Last ${marketName(latest.sourceMarket)} sale · ${currency}`;
       const number = price.querySelector(":scope > strong");
@@ -3263,11 +3270,15 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
   const purchases = model.purchases.length
     ? `<p class="chart-purchases-note">${model.purchases.length} purchase${model.purchases.length === 1 ? "" : "s"} with a known date and amount in this range.</p>`
     : "";
-  const chart = insufficientHistory
+  // For one day of activity, show the price and keep every sale in the table.
+  const singleDay = dailySales && points.length === 1;
+  const chart = singleDay
+    ? `<div class="single-sale-day"><span>${esc(shortPortfolioDate(points[0].recordedAt, true))}</span><strong>${money(points[0].amount, currency)}</strong><small>${saleCount === 1 ? "1 sale" : `Median of ${saleCount} sales`}${historyIncomplete ? " · History incomplete" : ""}</small></div>`
+    : insufficientHistory
     ? '<p class="unavailable-panel" role="status">One price recorded. A trend needs two.</p>'
     : `<div class="chart-wrap"><canvas id="positionChart" role="img" aria-label="${esc(context)} ${trendLabel ? trendLabel.toLowerCase() + " sale prices" : "recorded prices"} over time. Dated values are available below."></canvas></div>`;
   return `<div class="card-price-history" id="cardPriceHistory" data-item="${esc(itemKey)}"><div class="detail-section-head history-chart-head"><div><h2>Price history</h2>${summary.change !== null ? `<div class="history-period-change" data-direction="${summary.change < 0 ? "down" : "up"}"><strong>${change}</strong>${comparisonDates ? `<span>${esc(comparisonDates)}</span>` : ""}</div>` : ""}</div>${controls}</div>${points.length ? chart : `<div class="unavailable-panel" role="status">${emptyCopy}</div>`}
-    ${points.length ? `<small class="history-coverage">${salesCoverage ? (points.length === 1 ? `${salesCoverage} · ${esc(shortPortfolioDate(points[0].recordedAt, true))}` : salesCoverage) : `Available from ${esc(shortPortfolioDate(points[0].recordedAt, true))}`}${historyIncomplete ? " · History incomplete" : ""}${intervalKey ? " " + intervalKey : ""}</small>
+    ${points.length ? `${singleDay ? "" : `<small class="history-coverage">${salesCoverage || `Available from ${esc(shortPortfolioDate(points[0].recordedAt, true))}`}${historyIncomplete ? " · History incomplete" : ""}${intervalKey ? " " + intervalKey : ""}</small>`}
     <details class="history-values" data-detail-tool="history-values"><summary>View dated prices</summary>
     <div class="history-summary"><div><span>Change in this range</span><strong>${change}</strong></div><div><span>${dailySales ? "Average daily median" : "Average recorded price"}</span><strong>${money(summary.average, currency)}</strong></div><div><span>Lowest to highest</span><strong>${money(summary.low, currency)}–${money(summary.high, currency)}</strong></div><div><span>Days with prices</span><strong>${summary.days}</strong></div></div>
     <p class="chart-context">${esc(item.variant || "Matching version")} · ${esc(context)} · ${esc(currency)}. ${dailySales ? `${model.rollingPoints ? "Each point shows the median of sales on that day and the preceding 13 days within this range." : (model.weeklyPoints ? "Weekly" : "Daily") + " median of recorded sales."}${intervalKey ? " Light lines connect sales more than 30 days apart. No prices were recorded in between." : ""}` : "Recorded prices only. The line connects available records."} Dates in UTC.${model.rateRef ? ` Display conversion uses ECB rate ${lastValidatedFxRate.effectiveDate}, not historical exchange rates.` : model.conversionUnavailable ? ` Showing original ${esc(currency)} records; display conversion is unavailable. <button type="button" data-retry-history-fx>Retry conversion</button>` : ""}</p>${purchases}
@@ -3285,6 +3296,8 @@ function emphasizePriceChange(node, previous) {
 function setPortfolioPrice(text) {
   const node = $("#portfolioValue"), previous = node.textContent;
   node.textContent = text;
+  // Leave the horizon and the period picker clear for longer currency strings.
+  node.style.setProperty("--value-length", String(Math.max(9, text.length)));
   emphasizePriceChange(node, previous);
 }
 
@@ -3593,6 +3606,17 @@ async function mountPriceChart(item, history = historyForItem(item)) {
           type: "linear",
           min: model.start,
           max: model.end,
+          afterBuildTicks(scale) {
+            // An explicit "today" endpoint can share a day with a midnight tick.
+            // Remove duplicate labels, never the underlying observations.
+            const seen = new Set();
+            scale.ticks = scale.ticks.filter(({value}) => {
+              const date = dateLabel(value);
+              if (seen.has(date)) return false;
+              seen.add(date);
+              return true;
+            });
+          },
           grid: { display: false },
           border: { display: false },
           ticks: {
@@ -4881,6 +4905,29 @@ async function loadOffers(item, force = false) {
     renderDetail();
 }
 
+// Animate stationary content, never the page containing fixed controls. Background
+// prices and filter changes refresh the current view without replaying its entrance.
+function revealWorkspace(route) {
+  if (motionPreference === "reduce" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const panels = {
+    dashboard: [".portfolio-hero", ".portfolio-history-head"],
+    collection: [".view-tabs", ".ledger-tools"],
+    scan: [".add-capture-panel", ".add-search-panel", ".add-other-options"],
+    detail: [".detail-identity"],
+    profile: ["#accountSettings", "#everydaySettings", "#notificationSettings", "#privacySettings"],
+    trade: [".trade-verdict", ".trade-sides"],
+  }[route];
+  const view = document.getElementById("view-" + route);
+  panels?.forEach((selector, index) => {
+    const panel = view?.querySelector(selector);
+    if (!panel || panel.hidden) return;
+    panel.animate?.(
+      [{ opacity: .66, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
+      { duration: 230, delay: index * 30, easing: "cubic-bezier(.2,.76,.21,1)", fill: "backwards" },
+    );
+  });
+}
+
 function routeTo(route, options = {}) {
   if (route !== "scan" && route !== "detail") pendingVisionSearch = null;
   if (state.route === "collection") saveCollectionViewState();
@@ -4933,16 +4980,8 @@ function routeTo(route, options = {}) {
   if (route === "profile") void refreshCapabilityStatus();
   if (route === "collection" && state.gradingActivityStatus === "idle")
     void refreshGradingActivity();
-  if (route === "detail") {
-    renderDetail();
-    // Only enter on navigation. A quote arriving should never replay the reveal.
-    if (changed && motionPreference !== "reduce" && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      $("#detailContent .detail-identity")?.animate?.(
-        [{ opacity: 0.72, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
-        { duration: 240, easing: "cubic-bezier(.2,.72,.25,1)" },
-      );
-    }
-  }
+  if (route === "detail") renderDetail();
+  if (changed && !options.instant) revealWorkspace(route);
   // A newly selected workspace should never inherit the previous page's
   // scroll position. Smooth scrolling exposed half-rendered transitions.
   const collectionScroll =
@@ -6307,7 +6346,18 @@ function renderPortfolioHistory() {
   if ((state.profile?.onboardingCompletedAt || (state.profile?.id && state.profile.id === state.session?.user?.id)) && !state.accountLoading && !state.accountLoadError && !state.items.length && !state.largeInventory.active && !saved?.history?.length && !state.portfolioHistory.length) {
     destroyPortfolioHistoryChart();
     portfolioRenderKey = null;
-    root.innerHTML = '<div class="portfolio-first-card"><h2>Add your first card</h2><p>Scan a card to see its price and start your collection.</p><div class="first-card-actions"><button type="button" class="primary" data-first-card>Scan your first card</button><button type="button" class="secondary" data-first-photo>Choose photo</button><button type="button" class="secondary" data-first-search>Search by name</button></div></div>';
+    root.innerHTML = `<div class="portfolio-first-card">
+      <div class="first-card-art" aria-hidden="true"><div class="edition-fan"><i></i></div></div>
+      <div class="first-card-copy">
+        <h2>Start your collection</h2>
+        <p>Scan a card or slab to find matching sales and track its value.</p>
+        <div class="first-card-actions">
+          <button type="button" class="primary" data-first-card>Scan your first card</button>
+          <button type="button" class="secondary" data-first-photo>Choose photo</button>
+          <button type="button" class="secondary" data-first-search>Search by name</button>
+        </div>
+      </div>
+    </div>`;
     $("[data-first-card]", root).onclick = () => void openAutoCapture();
     $("[data-first-photo]", root).onclick = chooseCardPhoto;
     $("[data-first-search]", root).onclick = openManualSearch;
@@ -20238,8 +20288,13 @@ function updateTradeSummary() {
   $("#tradeReceiveTotal").textContent = money(analysis.receiveTotalMinor / 100);
   if (!state.trade.give.length || !state.trade.receive.length) {
     verdict.className = "trade-verdict neutral";
+    const next = state.trade.give.length
+      ? "Add a card you’ll receive"
+      : state.trade.receive.length
+        ? "Add a card you’ll give"
+        : "Add a card to each side";
     verdict.innerHTML =
-      '<span>Ready when you are</span><strong>Add what you give and what you receive.</strong><small id="tradeBalanceHelp">Mica will compare the exact matching values.</small>';
+      `<span>Trade balance</span><strong>${next}</strong><small id="tradeBalanceHelp">Adjust values or add cash to compare the totals.</small>`;
     return;
   }
   const copy =
@@ -21126,7 +21181,9 @@ function bindQuickCardSearch() {
               exactPrinting: true,
             });
             const identityLabel = `${item.name} from ${item.set}, number ${item.number}, ${languageName(item.language || language.value)}, ${item.variant || "Version unknown"}`;
-            return `<div class="quick-card-result-wrap"><button class="quick-card-result" type="button" data-quick-card="${esc(item.id)}" aria-describedby="quick-trend-${esc(encodeURIComponent(item.id))}" aria-label="View ${esc(identityLabel)}${owned.quantity ? `, ${owned.quantity} already owned` : ""}"><img src="${esc(item.thumb || item.image || "")}" alt="${esc(item.name)} card"><span><strong>${esc(item.name)}</strong><small>${esc(item.set || "Set unavailable")} · ${esc(item.number || "Number unavailable")}</small><em>${esc(item.rarity || "Rarity unavailable")} · ${esc(languageName(item.language || language.value))} · ${esc(item.variant || "Version unknown")}</em>${ownedSearchStatus(item)}${renderCardPreviewTrend(item, { catalogPreview: true, descriptionId: `quick-trend-${encodeURIComponent(item.id)}` })}</span></button><div class="quick-card-actions"><button type="button" data-add-search-card="${esc(item.id)}" aria-label="${owned.quantity ? "Add another" : "Add"} ${esc(identityLabel)}">${owned.quantity ? "Add another" : "Add"}</button><button type="button" data-queue-search-card="${esc(item.id)}" aria-label="Queue ${esc(identityLabel)} for batch review">Queue</button></div></div>`;
+            const description = [item.rarity, languageName(item.language || language.value), item.variant || "Version unknown"]
+              .filter(Boolean).join(" · ");
+            return `<div class="quick-card-result-wrap"><button class="quick-card-result" type="button" data-quick-card="${esc(item.id)}" aria-describedby="quick-trend-${esc(encodeURIComponent(item.id))}" aria-label="View ${esc(identityLabel)}${owned.quantity ? `, ${owned.quantity} already owned` : ""}"><img src="${esc(item.thumb || item.image || "")}" alt="${esc(item.name)} card"><span><strong>${esc(item.name)}</strong><small>${esc(item.set || "Set unavailable")} · ${esc(item.number || "Number unavailable")}</small><em>${esc(description)}</em>${ownedSearchStatus(item)}${renderCardPreviewTrend(item, { catalogPreview: true, descriptionId: `quick-trend-${encodeURIComponent(item.id)}` })}</span></button><div class="quick-card-actions"><button type="button" data-add-search-card="${esc(item.id)}" aria-label="${owned.quantity ? "Add another" : "Add"} ${esc(identityLabel)}">${owned.quantity ? "Add another" : "Add"}</button><button type="button" data-queue-search-card="${esc(item.id)}" aria-label="Queue ${esc(identityLabel)} for batch review">Queue</button></div></div>`;
           })
           .join("")}`
       : '<div class="find-empty"><strong>No matching cards</strong><span>Try a name, set or collector number.</span></div>';
@@ -22724,7 +22781,7 @@ export function openOnboarding({ afterComplete } = {}) {
     } catch {
       if (ownerId && !accountRequestIsCurrent(ownerId, loadVersion)) { closeOnboarding(false); return; }
       $("#onboardingForm").removeAttribute("aria-busy");
-      $("#onboardingTitle").textContent = "Let’s try that again";
+      $("#onboardingTitle").textContent = "Account setup";
       $("#onboardingDescription").textContent = "Your saved information is unchanged.";
       saving = false;
       controls.forEach((control) => (control.disabled = false));
