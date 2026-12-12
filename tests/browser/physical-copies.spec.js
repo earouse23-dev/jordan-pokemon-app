@@ -2368,7 +2368,7 @@ test('saved slab pricing survives partial metadata enrichment during a backgroun
  expect(salesRequests).toBe(0);
 });
 
-test("slab history switches from weekly sale medians to daily prices without refetching or losing the sale table", async ({page}) => {
+test("slab history switches from weekly sale medians to daily prices without refetching or losing the sale table", async ({page, browserName}) => {
   await setup(page);
   const day = 86400000;
   const today = Math.floor(Date.now() / day) * day;
@@ -2406,13 +2406,34 @@ test("slab history switches from weekly sale medians to daily prices without ref
   expect(weekly.radius).toEqual([0, 0, 0, 0, 2.5]);
   expect(weekly.tooltip[1]).toBe("Weekly median · 5 sales");
   await expect(chart.locator(".history-interval-key")).toHaveText("41 days between recorded sales");
-  await expect.poll(() => page.evaluate(() => {
+  await chart.locator("canvas").evaluate(el => el.scrollIntoView({block: "center"}));
+  // Check the actual stroke at three positions independent of rasterization.
+  // Also sample Chromium pixels and retain a WebKit render for visual review.
+  await expect.poll(() => page.evaluate(checkPixels => {
     const c = globalThis.fixtureCopyApp.chartInstance;
     const p = c.getDatasetMeta(0).data, scale = c.currentDevicePixelRatio;
-    const x = (p[2].x + p[4].x) / 2, y = (p[2].y + p[4].y) / 2;
-    const pixels = c.ctx.getImageData(Math.round(scale * x) - 2, Math.round(scale * y) - 2, 5, 5).data;
-    return pixels.some((r, i) => i % 4 === 0 && pixels[i + 1] > r + 18 && pixels[i + 3] > 85);
-  })).toBe(true);
+    const samples = [0.25, 0.5, 0.75].map(t => [
+      scale * (p[2].x + t * (p[4].x - p[2].x)),
+      scale * (p[2].y + t * (p[4].y - p[2].y)),
+    ]);
+    const ctx = c.ctx, stroke = ctx.stroke;
+    let connected = false;
+    ctx.stroke = function (...args) {
+      if (this.globalAlpha > 0.4 && this.globalAlpha < 0.8 && this.lineWidth > 1 &&
+          samples.every(([x, y]) => this.isPointInStroke(x, y))) connected = true;
+      return stroke.apply(this, args);
+    };
+    try { c.draw(); } finally { delete ctx.stroke; }
+    return connected && (!checkPixels || samples.every(([x, y]) => {
+      const pixels = ctx.getImageData(Math.round(x) - 2, Math.round(y) - 2, 5, 5).data;
+      return pixels.some((r, i) => i % 4 === 0 && pixels[i + 1] > r + 18 && pixels[i + 3] > 85);
+    }));
+  }, browserName === "chromium")).toBe(true);
+  if (browserName === "webkit") {
+    await test.info().attach("weekly-history", {
+      body: await chart.locator("canvas").screenshot(), contentType: "image/png",
+    });
+  }
   await chart.locator(".history-values > summary").click();
   await expect(chart.locator("tbody tr")).toHaveCount(14);
   await chart.locator('#cardHistoryRange [data-range="1m"]').click();
