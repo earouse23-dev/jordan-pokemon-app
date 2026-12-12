@@ -601,8 +601,7 @@ test("a missing-label retry cannot replace an existing exact price or make anoth
   assert.equal(failed.summaries[0].total,410);
 });
 
-test("daily history covers only active products, resumes older pages and protects interactive quota", async t => {
-  const { pkmnPricesRequests: gateway } = await import("../lib/pkmnprices-requests.js");
+test("scheduled and manual refresh make no market calls when no portfolios are due", async t => {
   for (const [key, value] of Object.entries({
     NEXT_PUBLIC_SUPABASE_URL: "https://market-cycle.supabase.co", SUPABASE_SECRET_KEY: "test-service",
     CRON_SECRET: "cron-test", PORTFOLIO_DISPATCH_TOKEN: "manual-test",
@@ -612,46 +611,11 @@ test("daily history covers only active products, resumes older pages and protect
     process.env[key] = value;
     t.after(() => old == null ? delete process.env[key] : (process.env[key] = old));
   }
-  gateway.cache.clear();
-  t.after(() => gateway.cache.clear());
-  const saved = new Map(), calls = [], ledger = [], claimed = [];
-  let used = 9900, leases = 0, halted = false;
-  const day = new Date().toISOString().slice(0, 10);
-  t.mock.method(gateway, "claim", async url => claimed.push(String(url)));
-  t.mock.method(gateway, "readCache", async key => saved.get(key));
-  t.mock.method(gateway, "claimCache", async () => { leases++; return "lease"; });
-  t.mock.method(gateway, "saveCache", async (key, body, token, options) => {
-    assert.equal(token, "lease");
-    saved.set(key, { body: structuredClone(body), expires: options.pending ? 0 : Date.now() + 86400000 });
-  });
-  t.mock.method(gateway, "releaseCache", async () => {});
-  t.mock.method(gateway, "recordUsage", async () => {});
+  const calls = [];
   t.mock.method(globalThis, "fetch", async input => {
     const url = new URL(input.url || input);
-    if (url.hostname === "api.pkmnprices.com") {
-      calls.push(url);
-      if (halted) return Response.json({}, {status: 429});
-      const cursor = url.searchParams.get("cursor");
-      const more = url.pathname.includes("/51/") && !url.searchParams.has("updated_since") &&
-        !url.searchParams.has("since") && !cursor;
-      const data = more ? [{id: 51, price: 45, currency: "USD", sold_at: "2026-01-05",
-        attribution: "exact", variant: "Holofoil", ingested_at: "2026-01-10T00:00:00Z",
-        listing_url: "https://www.ebay.com/itm/100000000051"}] : [];
-      return Response.json({data, pagination: {has_more: more, next_cursor: more ? "next" : null}});
-    }
-    assert.equal(url.hostname, "market-cycle.supabase.co");
-    if (url.pathname.endsWith("/rpc/due_portfolio_refreshes")) return Response.json([]);
-    if (url.pathname.endsWith("/provider_sync_status")) return Response.json({
-      enabled: true, daily_credit_budget: 20000, daily_credit_day: day, daily_credit_reserved: used,
-    });
-    if (url.pathname.endsWith("/provider_request_usage")) {
-      ledger.push(url);
-      const events = ["/v1/sealed/3", "/v1/cards/4/listings/ebay", "/v1/cards/0000", "/v1/cards",
-        "/v1/cards/51/population", "/v1/cards/53/prices/history", "/v1/cards/51", "/v1/cards/52",
-        ...Array.from({length: 7}, (_, n) => "/v1/cards/" + (53 + n))];
-      return Response.json(events.map(endpoint => ({endpoint})));
-    }
-    throw Error("Unexpected query");
+    calls.push(url.hostname + url.pathname);
+    return Response.json([]);
   });
   const run = async (secret = "cron-test") => {
     const res = {setHeader(){},status(code) { this.statusCode = code; return this; },json(body) { this.body = body; }};
@@ -662,34 +626,5 @@ test("daily history covers only active products, resumes older pages and protect
   };
   assert.equal(await run("manual-test"), undefined);
   assert.equal(await run(), undefined);
-  assert.equal(leases, 0);
-  used = 1200;
-  assert.deepEqual(await run(), {day, attempted: 8, complete: 7, pages: 16});
-  assert.equal(ledger[0].searchParams.get("select"), "endpoint");
-  assert.equal(ledger[0].searchParams.get("limit"), "1000");
-  assert.equal(claimed.length, 16);
-  assert.equal(calls.length, 16);
-  assert(calls.every(url => /^\/v1\/cards\/5[1-8]\/listings\/ebay$/.test(url.pathname) &&
-    !url.searchParams.has("grader") && !url.searchParams.has("graded") && url.searchParams.get("limit") === "20"));
-  assert.equal(await run(), undefined, "A retry must not spend a second daily batch");
-  const nextDay = () => {
-    for (const value of saved.values()) {
-      if (value.body.day) value.body.day = "2020-01-01";
-      if (value.body.day || value.body.allGrades && value.body.hasMore) {
-        value.expires = 0;
-        value.body.checkedDay = value.body.correctionsCheckedDay = "2020-01-01";
-      }
-    }
-  };
-  nextDay();
-  const continued = await run();
-  assert.equal(continued.attempted, 8);
-  assert.equal(continued.complete, 7);
-  assert.equal(calls[16].pathname, "/v1/cards/59/listings/ebay", "Rotation must include products outside batch one");
-  assert.equal(calls[18].searchParams.get("cursor"), "next", "A day boundary must not starve historical pages");
-  assert.equal(calls.length, 20, "Completed fresh cards cost nothing");
-  nextDay();
-  halted = true;
-  assert.deepEqual(await run(), {interrupted: true});
-  assert.equal(calls.length, 21, "Throttling must not trigger retries");
+  assert.deepEqual(calls, Array(2).fill("market-cycle.supabase.co/rest/v1/rpc/due_portfolio_refreshes"));
 });

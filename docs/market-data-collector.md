@@ -44,11 +44,9 @@ PkmnPrices' [sold listings endpoint](https://www.pkmnprices.com/docs/ebay-listin
 
 The local `coverage` evidence contains counts, date bounds and the longest interval between sales for each populated tier and currency. A missing grade has no qualifying sale in the scanned data. A gap in this feed does not prove there were no sales elsewhere. Raw eBay condition is unspecified. Keep these transactions separate from raw condition-specific quotes, asking prices, auction references and population counts. The app preserves sale dates and counts, including when the chart connects widely separated observations.
 
-### Background collection
+### Daily refresh
 
-After it processes the due portfolios, the existing daily portfolio job can spend up to 27 seconds collecting sales for active products. It reads only endpoint paths from the latest 1,000 successful card, history, population and offer requests in the past 30 days. It discards unrelated paths and duplicates. The collector's own eBay requests cannot put a product back into rotation. A saved cursor advances before each product so a busy or discontinued card cannot block the rest of the list.
-
-Only the scheduled job can start this pass. A manual refresh or a retry on the same UTC day does not run another pass. The job skips collection when customer updates fail, owners remain in the queue, time is short, or the existing allowance cannot leave half of the daily budget for the app. Each pass has at most eight products with two pages of 20 records each. The maximum reservation is 320 credits from the existing 20,000 daily allocation. Every request still uses the shared rate and credit limits. The backfill resumes at the saved page on another pass. A partial archive cannot replace a targeted quote.
+The daily job processes due portfolios only. It never crawls previously viewed products. The optional coverage command above consumes provider credits and runs only when explicitly invoked.
 
 Sales remain separate by printing, language, company, grade, slab label and currency. The selector supports PSA, BGS, CGC, TAG, SGC, ACE, DSG, GSG, KSA and PGS. A market match does not imply that population or certificate information is available for that grader. Listings that name an additional grading company or conflict with the provider grade are excluded. A raw listing's wear shorthand never establishes a verified condition.
 
