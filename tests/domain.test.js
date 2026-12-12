@@ -1994,6 +1994,35 @@ test("canonical identity separates same-name cards by set, language, number, and
   );
 });
 
+test("different companies, grades and slab labels never share observations", () => {
+  const standard = { cardState:"graded", currency:"USD", grade:"10", gradeQualifier:"", amount:100 };
+  const companies = ["PSA", "BGS", "CGC", "TAG", "SGC", "ACE", "DSG", "GSG", "KSA", "PGS"];
+  const observations = companies.map(gradingCompany => ({ ...standard, gradingCompany }));
+  assert.equal(new Set(observations.map(observationKey)).size, companies.length);
+  for (const row of observations) {
+    for (const grader of companies) {
+      assert.equal(isCompatibleObservation(row, { ...standard, grader, grade:"10.0" }), row.gradingCompany === grader);
+    }
+    assert.equal(isCompatibleObservation(row, { ...row, grade:"9.5" }), false);
+    assert.equal(isCompatibleObservation({ ...row, amount:undefined }, row), false);
+    assert.equal(isCompatibleObservation({ ...row, amount:Infinity }, row), false);
+  }
+  for (const [grader, label] of [["BGS","Black Label"],["CGC","Pristine"]]) {
+    const base = { ...standard, grader };
+    const special = { ...base, gradeQualifier:label };
+    const unknown = { ...base, gradeQualifier:null };
+    assert.equal(new Set([base, special, unknown].map(observationKey)).size, 3);
+    assert.ok(isCompatibleObservation({ ...special, gradeQualifier:label.toLowerCase().replace(" ","_") }, special));
+    assert.equal(isCompatibleObservation(base, special), false);
+    assert.equal(isCompatibleObservation(special, base), false);
+    assert.equal(isCompatibleObservation(unknown, unknown), false);
+  }
+  assert.ok(isCompatibleObservation({ ...standard, grader:"ACE Grading" }, { ...standard, grader:"ACE" }));
+  assert.equal(isCompatibleObservation({ ...standard, grader:"Unknown1" }, { ...standard, grader:"Unknown2" }), false);
+  assert.notEqual(observationKey({ ...standard, grader:"Unknown1" }), observationKey({ ...standard, grader:"Unknown2" }));
+  assert.ok(observationKey({ cardId:"x", variant:"y", rawCondition:"nm", amount:1 }).startsWith("x|y|raw|near_mint|||USD|"));
+});
+
 test("compatible observations never cross raw and graded state, grader, grade, condition, or currency", () => {
   const psa10 = {
     cardState: "graded",

@@ -1109,7 +1109,10 @@ test("CLIENT-05F expires an open equivalent at UTC midnight and guards pending r
   page,
 }) => {
   await setup(page);
-  await page.clock.install({ time: new Date("2026-09-29T23:59:58Z") });
+  // A slow browser can cross the two-second expiry window during the clicks.
+  // Hold UTC steady until the response is rendered, then run the real timer.
+  await page.clock.install({ time: new Date("2026-09-29T23:55:00Z") });
+  await page.clock.pauseAt(new Date("2026-09-29T23:59:58Z"));
   await page.route("https://www.ecb.europa.eu/**", (route) => route.abort());
   await page.route("https://api.pkmnprices.com/**", (route) => route.abort());
   await page.route(soldEvidenceRequest, (route) => {
@@ -2358,11 +2361,17 @@ test('saved slab pricing survives partial metadata enrichment during a backgroun
  let release,salesRequests=0;
  await page.route('**/api/capabilities?surface=portfolio',async route=>{await new Promise(resolve=>{release=resolve;});await route.fulfill({contentType:'application/json',body:JSON.stringify({view})});});
  await page.route(soldEvidenceRequest,route=>{salesRequests++;return route.abort();});
- await page.evaluate(({legacy})=>{const a=globalThis.fixtureCopyApp;a.state.items=[legacy];window.fixtureEnrichmentRefresh=a.refreshLivePricing();a.openCardDetail(legacy,true);},{legacy});
+ await page.evaluate(({legacy})=>{
+  const a=globalThis.fixtureCopyApp;
+  a.state.items=[legacy];
+  a.refreshLivePricing().then(()=>{document.body.dataset.refreshFinished='yes';});
+  a.openCardDetail(legacy,true);
+ },{legacy});
  await expect.poll(()=>Boolean(release)).toBe(true);
  await expect(page.locator('.exact-sold-value > strong')).toHaveText('Loading price…');
  await page.evaluate(()=>{const a=globalThis.fixtureCopyApp;a.state.items=a.state.items.map(item=>({...item,externalIds:{...item.externalIds,pkmnprices:'17262'}}));});
- release();await page.evaluate(()=>window.fixtureEnrichmentRefresh);
+ release();
+ await expect(page.locator('body')).toHaveAttribute('data-refresh-finished','yes');
  await expect(page.locator('.exact-sold-value > strong')).toHaveText('$110.00');
  await expect(page.locator('#detailTitle')).toContainText('Unlimited');
  await expect(page.locator('#positionChart')).toBeVisible();
@@ -2434,7 +2443,8 @@ test("slab history switches from weekly sale medians to daily prices without ref
   }, browserName === "chromium")).toBe(true);
   if (browserName === "webkit") {
     await test.info().attach("weekly-history", {
-      body: await chart.locator("canvas").screenshot(), contentType: "image/png",
+      body: await chart.locator("canvas").screenshot({ path: test.info().outputPath("weekly-history.png") }),
+      contentType: "image/png",
     });
   }
   await chart.locator(".history-values > summary").click();

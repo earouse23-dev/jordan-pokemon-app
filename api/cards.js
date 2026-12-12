@@ -278,7 +278,7 @@ export async function retainedHandler(request, response, publicOnly = false, pro
                 ? "365d"
                 : "90d"
               : null,
-            requestedLanguages: proHistory ? ["en", "ja", "de"] : ["en"],
+            requestedLanguages: proHistory ? ["en", "ja", "de", "es"] : ["en"],
             requestedCurrencies: proHistory ? ["USD", "EUR"] : ["USD"],
           },
         },

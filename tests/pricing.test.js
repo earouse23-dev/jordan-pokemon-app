@@ -3294,6 +3294,72 @@ test("printed series survive zero padding, tags and subset fractions without cro
   }
 });
 
+test("grader, grade and finish stay exact across smaller grading services", () => {
+  for (const [grader, grade, name, set, number, rarity, title, variant = "Holofoil", providerName = name] of [
+    ["PGS", "9.5", "Lugia V", "SWSH12: Silver Tempest", "186/195", "Ultra Rare", "Pokemon PGS 9.5 Lugia V 186/195 Alternate Full Art Ultra Rare Silver Tempest EN", "Holofoil", "Lugia V (Alternate Full Art)"],
+    ["ACE", "10", "Venusaur ex", "SV: Scarlet & Violet 151", "198/165", "Special Illustration Rare", "ACE 10 Venusaur ex 198/165 SV 151 English Pokemon Card"],
+    ["KSA", "8", "Ninetales", "Dragon Frontiers", "8/101", "Holo Rare", "2006 Pokemon EX Dragon Frontiers #8 Ninetales Reverse Holo KSA 8 NMM", "Reverse Holofoil", "Ninetales (Delta Species)"],
+    ["TAG", "10", "Giratina V", "SWSH11: Lost Origin", "186/196", "Ultra Rare", "TAG 10 GIRATINA V 186/196 LOST ORIGIN POKEMON", "Holofoil", "Giratina V (Alternate Full Art)"],
+    ["SGC", "7.5", "Blastoise", "Base Set", "2/102", "Holo Rare", "Blastoise 2/102 Base Set Holo SGC7.5"],
+    ["DSG", "6", "Blastoise", "Base Set", "2/102", "Holo Rare", "1999 Pokémon Base BLASTOISE #2/102 Holo DSG 6 EX/NM"],
+    ["GSG", "2", "Blastoise", "Base Set", "2/102", "Holo Rare", "BLASTOISE POKEMON BASE SET HOLO ENG 2/102 1999 GSG 2"],
+  ]) {
+    const card = { name: providerName, set: { name: set }, number: number.split("/")[0], total_set_number: number.split("/")[1], rarity };
+    const lookup = { grader, grade, name, set, number, language:"en", variant, gradeQualifier:"" };
+    const sale = normalizePkmnPricesSale({ title, price:15, sold_at:"2026-11-01", currency:"USD",
+      listing_url:"https://www.ebay.com/itm/123456789010", attribution:"exact", variant, grader, grade });
+    assert.ok(saleMatchesLookup(sale, lookup), title);
+    assert.ok(saleMatchesCanonicalIdentity(sale, card, lookup), title);
+    assert.equal(saleMatchesLookup(sale, { ...lookup, grade:"1" }), false);
+    assert.equal(saleMatchesLookup({ ...sale, title:title + " PSA" }, lookup), false);
+    assert.equal(saleMatchesLookup({ ...sale, grade:null, gradingCompany:null }, { ...lookup, grader:"", grade:"" }), false);
+  }
+});
+
+test("raw ACE SPEC and TAG TEAM cards are not treated as a grader, and Spanish sales require a matching language", () => {
+  const lookup = { name:"Prime Catcher", set:"Temporal Forces", number:"157/162", language:"en", variant:"Holofoil" };
+  const raw = normalizePkmnPricesSale({ title:"Prime Catcher ACE SPEC 157/162 Temporal Forces", price:15,
+    sold_at:"2026-11-01", currency:"USD", listing_url:"https://www.ebay.com/itm/123456789010",
+    attribution:"exact", variant:lookup.variant, language:"English" });
+  const card = { name:lookup.name, number:"157", total_set_number:"162", set:{ name:lookup.set }, rarity:"ACE SPEC Rare" };
+  assert.ok(saleMatchesLookup(raw, lookup));
+  assert.ok(saleMatchesCanonicalIdentity(raw, card, lookup));
+  for (const word of ["ACE 8", "ACE8", "ACE Grading", "PGS", "SLABBED", "graded", "BGS", "TAG10"]) {
+    assert.equal(saleMatchesLookup({ ...raw, title:raw.title+" "+word }, lookup), false, word);
+  }
+  const tagTeam = { ...raw, title:"Pikachu & Zekrom GX Tag Team 33/181 Team Up" };
+  const context = { ...lookup, name:"Pikachu & Zekrom GX", number:"33/181", set:"Team Up" };
+  assert.ok(saleMatchesLookup(tagTeam, context));
+  assert.ok(saleMatchesCanonicalIdentity(tagTeam, { name:context.name, number:"33", total_set_number:"181", set:{ name:"Team Up" } }, context));
+  const spanish = { ...raw, title:raw.title+" Español", language:"Spanish" };
+  assert.ok(saleMatchesLookup(spanish, { ...lookup, language:"es" }));
+  assert.ok(saleMatchesCanonicalIdentity(spanish, card, { ...lookup, language:"es" }));
+  assert.equal(saleMatchesLookup(spanish, lookup), false);
+  assert.equal(saleMatchesCanonicalIdentity(spanish, card, lookup), false);
+});
+
+test("post-grade descriptions and raw wear do not override the card, number, grade, or company", () => {
+  const card = { name:"Blastoise", number:"2", set:{ name:"Base Set" }, total_set_number:"102", rarity:"Holo Rare" };
+  const accepts = (title, grader = "", grade = "") => {
+    const sale = { title, gradingCompany:grader, grade, currency:"USD", printing:"Holofoil",
+      sourceUrl:"https://www.ebay.com/itm/123456789010", attribution:"exact" };
+    const lookup = { name:card.name, number:"2/102", set:card.set.name, language:"en", variant:"Holofoil", edition:"unlimited",
+      grader, grade, gradeQualifier:"" };
+    return saleMatchesLookup(sale,lookup) && saleMatchesCanonicalIdentity(sale,card,lookup);
+  };
+  for (const condition of ["LP", "Heavily Played", "Moderately Played", "NM-/LP+ Condition", "HP / DMG", "VG/Excellent"])
+    assert.ok(accepts("1999 Pokemon Blastoise Holo 2/102 Base Set " + condition), condition);
+  assert.ok(accepts("1999 Pokemon Blastoise Holo 2/102 Base Set PSA 8.5 NM-MT+","PSA","8.5"));
+  assert.ok(accepts("Graded Blastoise Holo 2/102 Base Set Beckett 8 NM-MT","BGS","8"));
+  assert.ok(accepts("1999 Pokemon Blastoise Holo 2/102 Base Set PSA 5 EX","PSA","5"));
+  assert.equal(accepts("1999 Blastoise EX Holo 2/102 Base Set PSA 5 EX","PSA","5"), false);
+  assert.equal(accepts("1999 Blastoise Holo 2/102 Base Set Beckett 7 NM","BGS","8"), false);
+  assert.equal(accepts("1999 Blastoise Holo 2/102 Base Set ACE Grading 8 NM","ACE","9"), false);
+  assert.equal(accepts("1999 Blastoise Holo 2/102 Base Set Beckett 7 NM"), false);
+  for (const extra of ["No Stage", "First Edition", "Reverse Holo", "Base Set 2", "2/130", "JP", "PSA 9", "graded", "reprint"])
+    assert.equal(accepts("1999 Blastoise 2/102 Base Set LP " + extra), false, extra);
+});
+
 test("slab descriptions stay separate from the card name, grade, and number", () => {
   const card = {name:"Pikachu", number:"25", set:{name:"Base Set"}, total_set_number:"102"};
   for (const [label, grade] of [["POOR",1],["GOOD",2],["VG",3],["VG-EX",4],["EX",5],["EX-MT",6],["NM",7],["NM-MT",8],["MINT",9],["GEM MT",10]]) {

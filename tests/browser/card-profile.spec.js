@@ -513,6 +513,33 @@ test("catalog profile loads a labeled reference without assessing the owned cond
   ).toBeLessThanOrEqual(0);
 });
 
+test("catalog profile loads the same market grader and half grade in watch and add forms", async ({ page }) => {
+  await setup(page);
+  const lookups = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/cards" && url.searchParams.has("lookups"))
+      lookups.push(...JSON.parse(url.searchParams.get("lookups")));
+  });
+  await openCard(page);
+  await chooseGraded(page, "PGS", "9.5");
+  await expect(page.locator("#detailTitle")).toContainText("PGS 9.5");
+  await expect.poll(() => lookups.at(-1)).toMatchObject({ grader:"PGS", grade:"9.5" });
+  const graders = ["PSA", "BGS", "CGC", "TAG", "SGC", "ACE", "DSG", "GSG", "KSA", "PGS"];
+  const options = selector => page.locator(selector + " option").evaluateAll(nodes =>
+    nodes.map(option => option.value).filter(Boolean));
+  expect(await options("#detailValuationGrader")).toEqual(graders);
+  await page.locator("#addLibraryButton").click();
+  await expect(page.locator("#positionGrader")).toHaveValue("PGS");
+  expect(await options("#positionGrader")).toEqual(graders);
+  await expect(page.locator("#positionGrade")).toHaveValue("9.5");
+  await page.locator("#positionCancel").click();
+  await page.locator("#watchCardButton").click();
+  await expect(page.locator("#watchGrader")).toHaveValue("PGS");
+  expect(await options("#watchGrader")).toEqual(graders);
+  await expect(page.locator("#watchGrade")).toHaveValue("9.5");
+});
+
 test("raw profile rejects graded-only evidence, then prices the matching slab context", async ({
   page,
 }) => {

@@ -225,7 +225,7 @@ def inventory(inputs):
         c["cardState"] = item.get("cardState") or ("graded" if c["grader"] else "raw")
         c["pending"] = bool(item.get("catalogMatchPending") or item.get("identityStatus") in ("needs_review", "conflict")
                             or c["grader"] and (not isinstance(item.get("gradeQualifier"), str) or c["gradeQualifier"] == "unknown"))
-        c["language"] = {"english": "en", "japanese": "ja", "german": "de"}.get(c["language"].lower(), c["language"].lower())
+        c["language"] = {"english": "en", "japanese": "ja", "jp": "ja", "german": "de", "spanish": "es"}.get(c["language"].lower(), c["language"].lower())
         c["currency"] = c["currency"].upper() or "USD"
         for key in ("pkmnprices", "tcgplayer", "cardmarket"):
             value = str(ids.get(key) or item.get(key + "Id") or "")

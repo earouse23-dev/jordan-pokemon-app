@@ -977,9 +977,9 @@ test("retained title review recovers only eligible transactions without a listin
 });
 
 test("one mixed card archive serves raw, half grades and label-specific sales only after completion", async t => {
-  const { fetchPkmnPricesCoverage, fetchPkmnPricesSalesHistory, fetchPkmnPricesSales } =
+  const { fetchPkmnPricesCoverage, fetchPkmnPricesSalesHistory, fetchPkmnPricesSales, normalizePkmnPricesSale } =
     await import("../lib/providers/pkmnprices.js");
-  const cache = new Map(), reads = [], apiKey = "mixed-card-archive";
+  const cache = new Map(), reads = [], savedBatches = [], apiKey = "mixed-card-archive";
   const identity = { name: "Blastoise", number: "2/102", set: "Base Set", language: "en",
     pkmnpricesId: "12933", variant: "Holofoil", finish: "holofoil", edition: "unlimited",
     promoType: "none", currency: "USD", grader: "PSA", grade: "9", gradeQualifier: "" };
@@ -993,6 +993,7 @@ test("one mixed card archive serves raw, half grades and label-specific sales on
   t.mock.method(pkmnPricesRequests, "claimCache", async () => true);
   t.mock.method(pkmnPricesRequests, "readCache", async k => cache.get(k));
   t.mock.method(pkmnPricesRequests, "saveCache", async (k, body, _, opts) => {
+    if (body.allGrades) savedBatches.push([body.pagesRead, opts.hold, opts.pending]);
     cache.set(k, {body: structuredClone(body), fetchedAt: Date.now(), expires: opts.pending ? 0 : Date.now() + 86400000});
   });
   let round = 1;
@@ -1035,6 +1036,7 @@ test("one mixed card archive serves raw, half grades and label-specific sales on
   const full = await fetchPkmnPricesCoverage(apiKey, {...identity, grader:"CGC",grade:"10"});
   assert.equal(full.hasMore, false);
   assert.equal(full.pagesRead, 3);
+  assert.deepEqual(savedBatches, [[1, true, true], [2, false, true], [3, false, false]]);
   const group = full.groups.find(g => g.grader === "PSA" && g.currency === "USD");
   assert.deepEqual([group.sales,group.days,group.longestIntervalDays], [2,2,62]);
   assert.equal(full.groups.length, 6);
@@ -1055,8 +1057,17 @@ test("one mixed card archive serves raw, half grades and label-specific sales on
     correctionsThrough:"2026-01-01T00:00:00Z"});
   shared.expires = 0;
   await fetchPkmnPricesCoverage(apiKey, identity);
+  // A targeted grade cache from earlier today can still be fresh when a
+  // later correction moves one of those listings into another grade.
+  const gradeKey = apiKey + "\0ebay-archive-v6:" + JSON.stringify([
+    identity.pkmnpricesId, identity.name, identity.set, identity.number, identity.language, identity.variant,
+    identity.finish, identity.edition, identity.promoType, identity.grader, identity.grade, identity.gradeQualifier, identity.currency,
+  ]);
+  cache.set(gradeKey, { expires:Date.now()+60000, body:{ cardId:"12933", initialized:true, retrievedAt:"2026-01-01T00:00:00Z",
+    sales:[normalizePkmnPricesSale(raw(1,"PSA","9",100)), normalizePkmnPricesSale(raw(26,"PSA","9",110))] } });
   const updated = await fetchPkmnPricesSalesHistory(apiKey, identity);
   assert.equal(updated.sales.some(x => x.providerSaleId === "1"), false);
+  assert.equal(updated.sales.some(x => x.providerSaleId === "26"), true);
   assert.equal(updated.sales.some(x => x.providerSaleId === "14"), true);
   assert.deepEqual((await fetchPkmnPricesSalesHistory(apiKey, {...identity, grade:"8"})).sales.map(s => s.amount), [70]);
   assert.equal((await fetchPkmnPricesSalesHistory(apiKey, {...identity, grader:"BGS",grade:"9.5"})).sales.length, 0);
