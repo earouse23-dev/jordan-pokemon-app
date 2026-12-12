@@ -11,7 +11,7 @@ import { portfolioPricingKey, compactPortfolioView } from "../../lib/portfolio-v
 import { collectibleIdentitySnapshot } from "../../lib/identity.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=124";
+const appUrl = "/app.js?v=125";
 const soldEvidenceRequest = url => url.pathname === "/api/sales" && url.searchParams.get("phase") !== "population";
 const ownerId = "11111111-1111-4111-8111-111111111111";
 const copyIds = {
@@ -176,7 +176,7 @@ test("CLIENT-05I form saves to disposable database and fresh browser login reope
     noncriticalErrors: 0,
   };
   const routePage = async (target) => {
-    await target.route("**/app.js?v=124", (route) =>
+    await target.route("**/app.js?v=125", (route) =>
       route.fulfill({
         contentType: "application/javascript",
         body: instrumentedApp,
@@ -490,7 +490,7 @@ function gradedCopy(key, { sold = false } = {}) {
 }
 
 async function setup(page, { soldB = false, onSale } = {}) {
-  await page.route("**/app.js?v=124", (route) =>
+  await page.route("**/app.js?v=125", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -2852,4 +2852,232 @@ test("visible saved and watched slabs share one archive read and keep their own 
   await reload(false);
   await expect(receipts).toHaveCount(0);
   await expect.poll(() => page.evaluate(id => localStorage.getItem("mica:market-previews:" + id), ownerId)).toBe("[]");
+});
+
+function previewSlab(copy, ageHours = 1) {
+  const lookup = { clientId: copy.id, name: copy.name, number: copy.number, set: copy.set, language: copy.language,
+    variant: copy.variant, finish: copy.finish, edition: copy.edition, promoType: copy.promoType,
+    grader: copy.gradingCompany, grade: copy.grade, gradeQualifier: copy.gradeQualifier, currency: copy.currency };
+  const rows = soldRows(lookup,Array.from({length:36},(_,i)=>i===1 ? 885 : 830 + i),new Date().toISOString().slice(0,10));
+  if (copy.edition === "first_edition") rows.forEach(row => {row.printing = "1st Edition Holofoil";});
+  const latest = {...rows[1], transactionKey: "ebay:11001"};
+  const checkedAt = new Date(Date.now() - ageHours * 3600000).toISOString();
+  const evidence = {...soldPayload(lookup,rows), retrievedAt: checkedAt,salesStatus:"live"};
+  const full = {uid:copy.uid, key:portfolioPricingKey(copy), resolvedKey:portfolioPricingKey(copy), price:885,
+    finish: copy.finish, edition:copy.edition, promoType:copy.promoType, identityStatus:"exact",
+    gradeQualifier:copy.gradeQualifier, pricingStatus:"live", checkedAt, exactSaleEvidence:evidence,
+    soldValuation:{evidence:[latest],contributingEvidenceIds:[latest.transactionKey]}};
+  const view = { version:5, inventoryRevision:3, updatedAt:checkedAt, pricing:[full],
+    summaries:[{currency:"USD",total:885,knownTotal:885,missingUnits:0,history:[]}] };
+  return {copy, full, view, compact: compactPortfolioView(view)};
+}
+
+async function openPreviewSlab(page, {copy,compact}) {
+  await page.evaluate(({copy,compact}) => {
+    const a = globalThis.fixtureCopyApp;
+    a.state.session.access_token = "fixture";
+    a.state.items = [copy];
+    a.state.portfolioView = compact;
+    a.restorePortfolioPricing(compact);
+    a.openCardDetail(a.state.items[0], true);
+  },{copy,compact});
+}
+
+test("saved quote expands to every slab sale, survives offline reopen and never crosses a label or owner",async({page})=>{
+  await setup(page);
+  const fixture = previewSlab({...gradedCopy("a"),grade:"9"});
+  let online = true, positionReads = 0, paid = 0;
+  await page.route("https://mica-copy-test.supabase.co/rest/v1/portfolio_views?*",route=>{
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get("user_id")).toBe("eq."+ownerId);
+    expect(query.get("select")).toContain("pricing:view->pricing->0");
+    positionReads++;
+    return online ? route.fulfill({json:[{user_id:ownerId,inventory_revision:3,revision:3,pricing:fixture.full}]})
+      : route.fulfill({status:503,json:{}});
+  });
+  await page.route("**/api/capabilities?surface=portfolio", route=>route.fulfill({status:503,json:{}}));
+  page.on("request",req=>{const u=new URL(req.url());if(soldEvidenceRequest(u)||u.pathname==="/api/cards")paid++;});
+  await openPreviewSlab(page,fixture);
+  await expect(page.locator(".exact-sold-value > strong")).toHaveText("$885.00");
+  await expect(page.locator(".sale-comps summary").first()).toHaveText("Comps (36)");
+  await expect(page.locator("#positionChart")).toBeVisible();
+  await expect(page.locator(".detail-chart")).toContainText("36 recorded sales");
+  online = false;
+  await openPreviewSlab(page,fixture);
+  await expect.poll(()=>positionReads).toBe(2);
+  await expect(page.locator(".sale-comps summary").first()).toHaveText("Comps (36)");
+  await expect(page.locator("#positionChart")).toBeVisible();
+  const other = previewSlab({...fixture.copy,gradeQualifier:"OC"});
+  await openPreviewSlab(page,other);
+  await expect(page.locator("#retrySavedHistory")).toBeVisible();
+  await expect(page.locator(".sale-comps")).toHaveCount(0);
+  await page.evaluate(()=>globalThis.fixtureCopyApp.state.session.user.id="22222222-2222-4222-8222-222222222222");
+  await page.unroute("https://mica-copy-test.supabase.co/rest/v1/portfolio_views?*");
+  await openPreviewSlab(page,fixture);
+  await expect(page.locator("#retrySavedHistory")).toBeVisible();
+  await expect(page.locator("#positionChart")).toHaveCount(0);
+  await expect(page.locator(".exact-sold-value")).not.toContainText("1 matching sale");
+  await page.route("**/api/capabilities?surface=portfolio",route=>route.fulfill({json:{view:fixture.view}}));
+  await page.locator("#retrySavedHistory").click();
+  await expect(page.locator(".detail-chart")).toContainText("36 recorded sales");
+  expect(paid).toBe(0);
+});
+
+test("a newer single-sale refresh keeps all saved days without reviving a withdrawn transaction",async({page})=>{
+  await setup(page);
+  const fixture = previewSlab({...gradedCopy("a"),grade:"9"},25);
+  const prior = fixture.full.exactSaleEvidence;
+  let salesReads = 0;
+  await page.route("**/api/capabilities?surface=portfolio",route=>route.fulfill({json:{view:fixture.view}}));
+  await page.route(soldEvidenceRequest,route=>{
+    salesReads++;
+    return route.fulfill({json:{...prior,retrievedAt:new Date().toISOString(),sales:[{...prior.sales[1],amount:930}],
+      correctedSaleIds:[prior.sales[5].providerSaleId],correctionsThrough:new Date().toISOString(),historyScope:"archive"}});
+  });
+  await openPreviewSlab(page,fixture);
+  await expect(page.locator(".exact-sold-value > strong")).toHaveText("$930.00");
+  await expect(page.locator(".sale-comps summary").first()).toHaveText("Comps (35)");
+  await expect(page.locator("#positionChart")).toBeVisible();
+  const ids=await page.evaluate(()=>globalThis.fixtureCopyApp.state.items[0].exactSaleEvidence.sales.map(s=>s.providerSaleId));
+  expect(new Set(ids).size).toBe(35);
+  expect(ids).not.toContain(prior.sales[5].providerSaleId);
+  expect(salesReads).toBe(1);
+});
+
+
+async function openLegacyWatch(page,watch,copies,compact=null) {
+  await page.evaluate(({watch,copies,compact})=>{
+    const a=globalThis.fixtureCopyApp;
+    a.state.items=copies;
+    a.state.session.access_token="fixture";
+    a.state.portfolioView=compact;
+    if (compact) a.restorePortfolioPricing(compact);
+    a.state.watchlist=a.restoreWatchedSales([watch],a.state.session.user.id);
+    a.state.ledgerView="watchlist";
+    a.routeTo("collection");
+    a.renderCollection();
+  },{watch,copies,compact});
+  await page.locator(".watch-row").first().click();
+}
+
+test("legacy watch shows one labeled version for approval, preserves the alert and reopens exact history",async({page})=>{
+  await setup(page);
+  const {copy,full,compact}=previewSlab({...gradedCopy("a"),gradingCompany:"CGC",grade:"8.5",edition:"first_edition"});
+  const {uid, ...base}=copy;
+  const watch={...base,watchlistId:copyIds.b, variantId:null, collectibleId:null,cardId:null,legacyGradeLabel:true,
+    edition:"unknown",promoType:"unknown",identityStatus:"needs_review",gradeQualifier:null, targetPrice:160,currentPrice:null};
+  let failed=true, paid=0, row={id:watch.watchlistId,card_state:"graded",grader:"CGC",grade:8.5,currency:"USD",target_price:160,notes:"retained",
+    identity_snapshot:{name:watch.name,variant:watch.variant,providerCardId:watch.id}, updated_at:watch.updatedAt};
+  await page.route("https://mica-copy-test.supabase.co/rest/v1/card_watchlist?*",route=>{
+    const req=route.request(),url=new URL(req.url());
+    if(req.method()==="PATCH"){
+      expect(url.searchParams.get("id")).toBe("eq."+watch.watchlistId);
+      expect(url.searchParams.get("updated_at")).toBe("eq."+watch.updatedAt);
+      if(failed)return route.fulfill({status:503,json:{}});
+      row={...row,...req.postDataJSON()};
+    }
+    return route.fulfill({json:row});
+  });
+  page.on("request",req=>{
+    const url=new URL(req.url());
+    if(soldEvidenceRequest(url)||url.pathname==="/api/cards")paid++;
+  });
+  await openLegacyWatch(page,watch,[{...copy,...full}]);
+  await expect(page.locator(".watch-resolution")).toContainText("1st Edition");
+  await expect(page.locator(".watch-resolution")).toContainText("$885.00");
+  await expect(page.locator("#checkExactSalesButton")).toHaveCount(0);
+  await expect(page.locator(".detail-chart")).toBeHidden();
+  await expect(page.locator(".watch-banner")).not.toContainText("$885.00");
+  await expect(page.locator(".watch-banner")).toContainText("$160.00");
+  for (const mode of ["light","dark"]) {
+    const checks = await page.evaluate(mode=>{
+      document.body.dataset.appearance=mode;
+      function luminance(color) {
+        const [r,g,b]=color.match(/\d+/g).map(Number).map(v=>v/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4);
+        return .2126*r+.7152*g+.0722*b;
+      }
+      return [".watch-banner span",".watch-banner strong","#editWatchButton","#addLibraryButton","#useWatchCopy"].map(selector=>{
+        const el=document.querySelector(selector);
+        const style=getComputedStyle(el);
+        const bg=style.backgroundColor==="rgba(0, 0, 0, 0)"?getComputedStyle(el.closest(".watch-banner")).backgroundColor:style.backgroundColor;
+        const a=luminance(bg), b=luminance(style.color);
+        return [selector,(Math.max(a,b)+.05)/(Math.min(a,b)+.05)];
+      });
+    },mode);
+    for(const [selector,contrast] of checks)expect(contrast,mode+" "+selector).toBeGreaterThanOrEqual(4.5);
+  }
+  await page.locator("#useWatchCopy").click();
+  await expect(page.locator("#watchVersionError")).toBeVisible();
+  expect(row.identity_snapshot.edition).toBeUndefined();
+  failed=false;
+  await page.locator("#useWatchCopy").click();
+  await expect(page.locator(".exact-sold-value > strong")).toHaveText("$885.00");
+  await expect(page.locator(".detail-chart")).toContainText("36 recorded sales");
+  await expect(page.locator(".watch-banner")).toContainText("$160.00");
+  expect(row).toMatchObject({target_price:160,notes:"retained",starting_market_price:null,
+    identity_snapshot:{providerCardId:watch.id,edition:"first_edition",finish:"holofoil",promoType:"none",gradeQualifier:"",identityStatus:"exact"}});
+  const saved=await page.evaluate(()=>globalThis.fixtureCopyApp.state.watchlist[0]);
+  await openLegacyWatch(page,{...saved,exactSaleEvidence:null,currentPrice:null},[]);
+  await expect(page.locator(".watch-resolution")).toHaveCount(0);
+  await expect(page.locator("#detailTitle")).toContainText("1st Edition");
+  await expect(page.locator(".detail-chart")).toContainText("36 recorded sales");
+  // A second device has the same confirmed watch and the portfolio preview,
+  // but no local watch cache and a different collectible ID on the owned copy.
+  await page.evaluate(()=>localStorage.clear());
+  let reads=0;
+  await page.route("https://mica-copy-test.supabase.co/rest/v1/portfolio_views?*",route=>{
+    reads++;
+    return route.fulfill({json:[{user_id:ownerId,inventory_revision:3,revision:3,pricing:full}]});
+  });
+  await openLegacyWatch(page,{...saved,exactSaleEvidence:null,currentPrice:null},[copy],compact);
+  await expect(page.locator(".detail-chart")).toContainText("36 recorded sales");
+  expect(reads).toBe(1);
+  expect(paid).toBe(0);
+});
+
+test("a watch with ambiguous editions never borrows a price and its manual confirmation saves the chosen printing",async({page})=>{
+  await setup(page);
+  const {copy,full}=previewSlab({...gradedCopy("a"),gradingCompany:"CGC",grade:"8.5"});
+  const {uid, ...base}=copy;
+  const watch={...base,watchlistId:copyIds.c,variantId:null,collectibleId:null,cardId:null,legacyGradeLabel:true,gradeQualifier:null,
+    edition:"unknown",promoType:"unknown",identityStatus:"needs_review",targetPrice:160,currentPrice:null};
+  const other=previewSlab({...copy,uid:copyIds.b,edition:"first_edition"});
+  let row={id:watch.watchlistId,card_state:"graded",grader:"CGC",grade:8.5,currency:"USD",target_price:160,
+    identity_snapshot:{providerCardId:watch.id},updated_at:watch.updatedAt};
+  await page.route("https://mica-copy-test.supabase.co/rest/v1/card_watchlist?*",route=>{
+    if(route.request().method()==="PATCH")row={...row,...route.request().postDataJSON()};
+    return route.fulfill({json:row});
+  });
+  await openLegacyWatch(page,watch,[{...copy,...full},{...other.copy,...other.full}]);
+  await expect(page.locator("#useWatchCopy")).toHaveCount(0);
+  await expect(page.locator("#detailContent")).not.toContainText("$885.00");
+  await page.locator("#confirmPrintingButton").click();
+  await page.locator("#printingEdition").selectOption("unlimited");
+  await page.locator("#printingPromo").selectOption("none");
+  await page.locator("#printingQualifier").selectOption("none");
+  await page.locator("#confirmPrintingForm button[type=submit]").click();
+  await expect(page.locator("#confirmPrintingForm")).not.toBeVisible();
+  await expect(page.locator("#detailTitle")).toContainText("Unlimited");
+  await expect(page.locator(".exact-sold-value > strong")).toHaveText("$885.00");
+  expect(row).toMatchObject({target_price:160,identity_snapshot:{edition:"unlimited",gradeQualifier:"",finish:"holofoil"}});
+});
+
+test("a known slab label with no edition cannot request comps or silently use the owned edition",async({page})=>{
+  await setup(page);
+  const {copy,full}=previewSlab({...gradedCopy("a"),gradingCompany:"CGC",gradeQualifier:"Pristine"});
+  const {uid,...base}=copy;
+  const lookups=[];
+  page.on("request",req=>{
+    const url=new URL(req.url());
+    if(url.pathname==="/api/cards" || url.pathname==="/api/sales") lookups.push(url.pathname);
+  });
+  await openLegacyWatch(page,{...base,watchlistId:copyIds.b,edition:"unknown",
+    identityStatus:"needs_review",targetPrice:160,currentPrice:null},[{...copy,...full}]);
+  await expect(page.locator("#detailTitle")).toContainText("CGC 10 Pristine");
+  await expect(page.locator("#useWatchCopy")).toHaveCount(0);
+  await expect(page.locator("#detailContent")).not.toContainText("$885.00");
+  await page.locator("#confirmPrintingButton").click();
+  await expect(page.locator("#printingEdition")).toBeVisible();
+  await expect(page.locator("#printingQualifier")).toHaveValue("Pristine");
+  expect(lookups).toEqual([]);
 });

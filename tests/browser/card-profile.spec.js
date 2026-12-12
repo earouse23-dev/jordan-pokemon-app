@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 import { normalizeTcgdexCard } from "../../lib/providers/tcgdex.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=124";
+const appUrl = "/app.js?v=125";
 const ownerId = "11111111-1111-4111-8111-111111111111";
 const otherOwnerId = "99999999-9999-4999-8999-999999999999";
 const baselineFile = process.env.MICA_CARD_PROFILE_BASELINE_FILE;
@@ -170,7 +170,7 @@ async function setup(
   page,
   { onCards, onSupabase, accountProfiles = null, signedOut = false } = {},
 ) {
-  await page.route("**/app.js?v=124", (route) =>
+  await page.route("**/app.js?v=125", (route) =>
     route.fulfill({ contentType: "application/javascript", body: bundle }),
   );
   if (baselineStyles)
@@ -2336,7 +2336,13 @@ test("watch label survives save and re-open and an unknown label cannot reuse th
     if (params.get("phase") !== "population") saleLookups.push(JSON.parse(params.get("lookup")));
     await route.fulfill({json:{sales:[], population:null}});
   });
-  await openCard(page);
+  // Isolate label changes from the separate, unresolved-printing workflow.
+  // The default fixture has an unknown edition and cannot request graded sales.
+  const confirmed = { edition:"unlimited", promoType:"none" };
+  await openCard(page, exactCard({
+    ...confirmed, identityStatus:"exact",
+    variantOptions:exactCard().variantOptions.map(option=>({...option,...confirmed,status:"exact"})),
+  }));
   await chooseGraded(page,"CGC",10);
   await expect(page.locator("#detailValuationQualifier")).toHaveValue("");
   expect(lookups).toEqual([]);
@@ -2354,7 +2360,8 @@ test("watch label survives save and re-open and an unknown label cannot reuse th
   await page.locator(".watch-row").click();
   await expect(page.locator("#detailTitle")).toContainText("CGC 10 Pristine");
   await expect.poll(()=>saleLookups.length).toBeGreaterThan(0);
-  expect(saleLookups.every(l=>l.gradeQualifier === "Pristine" && l.grader === "CGC" && l.grade === "10")).toBe(true);
+  expect(saleLookups.every(l=>l.gradeQualifier === "Pristine" && l.grader === "CGC" && l.grade === "10" &&
+    l.edition === "unlimited" && l.promoType === "none")).toBe(true);
   await page.locator("#watchCardButton").click();
   await page.locator("#watchQualifier").clear();
   await page.locator("#watchlistForm [type=submit]").click();

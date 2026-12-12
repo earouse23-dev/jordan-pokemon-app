@@ -27,6 +27,8 @@ test("Japanese catalog titles accept complete translated labels only in the corr
   for (const [code, year, set, local, number, name, translated] of [
     ["SV2a", 2023, "Pokemon 151", "ポケモンカード151", "168", "Charmander", "ヒトカゲ"],
     ["SV1a", 2023, "Triplet Beat", "トリプレットビート", "100", "Boss's Orders", "ボスの指令（ゲーチス）"],
+    ["SV4a", 2023, "Shiny Treasure EX", "シャイニートレジャーex", "350", "Iono", "ナンジャモ"],
+    ["SV9a", 2025, "Heat Wave Arena", "熱風のアリーナ", "044", "Cynthia's Garchomp EX", "シロナのガブリアスex"],
     ["M3", 2026, "Nullifying Zero", "ムニキスゼロ", "088", "Probopass", "ダイノーズ"],
     ["M2a", 2025, "Mega Dream EX", "MEGAドリームex", "246", "Mega Dragonite ex", "メガカイリューex"],
     ["SM12a", 2019, "Tag Team GX All Stars", "TAG TEAM GX タッグオールスターズ", "177", "Espeon & Deoxys GX", "エーフィ&デオキシスGX"],
@@ -36,6 +38,35 @@ test("Japanese catalog titles accept complete translated labels only in the corr
     assert.equal(matchingMarketSales(context, [row], now).length, 1, code);
     assert.equal(matchingMarketSales(context, [{...row, name:"N's "+name}], now).length, 0);
   }
+});
+
+test("English gallery numbers and expansion aliases require the same printing", () => {
+  for (const [id, year, name, set, number, label, expansion, printed] of [
+    ["swsh12.5gg-GG38", 2023, "Suicune V", "Crown Zenith Galarian Gallery", "GG38/70", "Suicune V", "Sword and Shield Crown Zenith", "GG38/GG70"],
+    ["sma-SV46", 2019, "Leafeon-GX", "Hidden Fates Shiny Vault", "SV46/94", "Leafeon GX", "Sun & Moon Hidden Fates", "SV46/SV94"],
+    ["ex15-62", 2006, "Seel δ", "Dragon Frontiers", "62/101", "Seel", "EX Dragon Frontiers", "62"],
+  ]) {
+    const card = {...exact, canonicalId:"tcgdex:en:"+id, language:"en", name, set, number};
+    const row = {...trade, year, name:label, set:expansion, number:printed, language:"en"};
+    assert.equal(matchingMarketSales(card, [row], now).length, 1, id);
+    for (const patch of [{year:year-1}, {set:"Dragon"}, {name:label+" V"}, {number:"TG38/TG30"},
+      {number:printed.split("/")[0]+"/99"}, {edition:"first_edition"}, {grade:"9.5"}, {micros:-10}])
+      assert.deepEqual(matchingMarketSales(card,[{...row,...patch}],now), [], id+JSON.stringify(patch));
+    assert.deepEqual(matchingMarketSales({...card,canonicalId:"tcgdex:en:swsh1-01"},[row],now),[]);
+  }
+});
+
+test("Celebrations reprints use their original number only within the exact Classic Collection", () => {
+  const card = {...exact, language:"en", name:"Blastoise", set:"Celebrations Classic Collection",
+    number:"CC001/25", canonicalId:"tcgdex:en:cel25cc-CC001"};
+  const row = {...trade, language:"en", name:card.name, set:card.set, year:2021, number:"2/102"};
+  assert.equal(marketBucket(card), "en.2.cgc.9");
+  assert.equal(matchingMarketSales(card, [row], now).length, 1);
+  for (const patch of [{number:"2/130"}, {set:"Base Set"}, {year:1999}, {edition:"shadowless"}])
+    assert.deepEqual(matchingMarketSales(card, [{...row, ...patch}], now), []);
+  for (const patch of [{canonicalId:"tcgdex:en:cel25cc-CC002"}, {number:"CC002"}, {number:"CC001/99"},
+    {canonicalId:"tcgdex:en:cel25cc-CC002",number:"2/102"}, {canonicalId:17}])
+    assert.deepEqual(matchingMarketSales({...card, ...patch}, [row], now), []);
 });
 
 test("the market key only selects a bucket, never the comparable", () => {

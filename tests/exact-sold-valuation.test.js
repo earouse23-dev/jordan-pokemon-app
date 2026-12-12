@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { toMinorUnits, positionPerformance } from "../lib/portfolio.js";
-import { exactSoldValuation } from "../lib/pricing.js";
+import { exactSoldValuation, mergeExactSaleHistory } from "../lib/pricing.js";
 
 const now = Date.parse("2026-09-24T12:00:00Z");
 const context = {
@@ -49,6 +49,38 @@ const sale = (id, amount, soldAt = "2026-09-20", extra = {}) => ({
 const options = { now, validatedContext, retrievedAt: "2026-09-24T00:00:00Z" };
 const evaluate = (rows, extra = {}) =>
   exactSoldValuation(rows, context, { ...options, ...extra });
+
+test("refreshes keep verified older transactions but honor revisions, withdrawals and transaction aliases", () => {
+  const previous = { ...options, salesStatus: "live", sales: [
+    sale(1001, 100), sale(1002, 110), sale(1003, 120), sale(1004, 125),
+    sale(1005, 200, "2026-09-19", { gradeQualifier: "OC" }),
+  ] };
+  const latest = { ...options, salesStatus: "live", retrievedAt: "2026-09-24T11:00:00Z",
+    sales: [sale(1001, 108), sale(2003, 119, "2026-09-20", { sourceUrl: "https://ebay.com/itm/1003" })],
+    correctedSaleIds: ["1004"], correctionsThrough: "2026-09-24T10:00:00Z" };
+  const result = mergeExactSaleHistory(previous, latest, context);
+  assert.deepEqual(result.sales.map(s => s.amount), [108, 119, 110]);
+  assert.deepEqual(previous.sales.map(s => s.amount), [100, 110, 120, 125, 200]);
+  assert.deepEqual(mergeExactSaleHistory(previous, { ...latest, sales: [] }, context).sales.map(s => s.amount),
+    [100, 110, 120]);
+  assert.deepEqual(mergeExactSaleHistory(result, latest, context).sales, result.sales);
+});
+
+test("full histories cannot migrate to a different label, printing, grade, provider product or unverified quote", () => {
+  const previous = { ...options, salesStatus: "live", sales: [sale(1001, 100)] };
+  const next = { ...options, salesStatus: "live", retrievedAt: "2026-09-24T11:00:00Z", sales: [sale(1002, 140)] };
+  for (const field of [{providerCardId:"11095"}, {edition:"first_edition"}, {gradeQualifier:"OC"},
+    {grade:"9"}, {grader:"CGC"}, {language:"ja"}, {completedSaleValidated:false}]) {
+    const different = { validatedContext: { ...validatedContext, ...field } };
+    assert.equal(mergeExactSaleHistory({ ...previous, ...different }, next, context), next);
+    const incoming = { ...next, ...different };
+    assert.equal(mergeExactSaleHistory(previous, incoming, context), incoming);
+  }
+  for (const change of [{summaryOnly:true}, {salesStatus:"error"}, {retrievedAt:"2026-09-23T10:00:00Z"}]) {
+    const incoming = { ...next, ...change };
+    assert.equal(mergeExactSaleHistory(previous, incoming, context), incoming);
+  }
+});
 
 test("stored evidence without a confirmed context label never counts as standard", () => {
   for (const gradeQualifier of [undefined, null]) {

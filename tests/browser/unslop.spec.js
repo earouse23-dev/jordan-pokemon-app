@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 let bundle;
-const appUrl = '/app.js?v=124';
+const appUrl = '/app.js?v=125';
 test.use({ serviceWorkers: 'block' });
 test.beforeAll(async () => {
   const source = await readFile(new URL('../../app.js', import.meta.url), 'utf8');
@@ -16,7 +16,7 @@ test.beforeAll(async () => {
 
 async function boot(page) {
   await page.route('**/app-config.js*', r => r.fulfill({contentType:'application/javascript',body:'globalThis.__APP_CONFIG__={};'}));
-  await page.route('**/app.js?v=124', r => r.fulfill({contentType:'application/javascript',body:bundle}));
+  await page.route('**/app.js?v=125', r => r.fulfill({contentType:'application/javascript',body:bundle}));
   await page.route('**/api/**', r => r.fulfill({json:{}}));
   await page.goto('/');
   await page.evaluate(async url => {

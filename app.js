@@ -73,6 +73,7 @@ import {
 import {
   exactSoldValuation,
   latestEbaySoldValuation,
+  mergeExactSaleHistory,
   micaSlabPrice,
   finishForVariant,
   mergePriceHistory,
@@ -190,6 +191,7 @@ import {
   deleteCollectionView,
   deletePosition,
   deleteWatchlistEntry,
+  confirmWatchedPrinting,
   loadDiagnostics,
   loadActionCenter,
   loadCollectionOrganization,
@@ -206,6 +208,7 @@ import {
   loadProfile,
   loadPortfolio,
   loadPortfolioPreview,
+  loadSavedPricingRow,
   loadPortfolioValuationHistory,
   loadWatchlist,
   recordGradingResult,
@@ -3885,12 +3888,15 @@ function matchingSaleEvidence(item, context, evidence) {
 function retainedSaleEvidence(item, context, incoming) {
   const saved = savedSaleEvidenceForContext(item, context);
   if (!matchingSaleEvidence(item, context, saved)) return incoming || saved;
+  if (incoming && ["loading", "error", "unconfigured", "plan_required"].includes(incoming.salesStatus))
+    return { ...saved, salesStatus: incoming.salesStatus };
   const corrected = incoming?.salesStatus === "live" && Number.isFinite(Date.parse(incoming.correctionsThrough)) && incoming.correctedSaleIds?.some(id => saved.sales?.some(sale => sale.providerSaleId === id));
   const contextValid = corrected && latestEbaySoldValuation(incoming.sales || [], exactSaleContext(item, context), { validatedContext: incoming.validatedContext }).status !== "unresolved_context";
   const sameCheck = Date.parse(incoming?.retrievedAt) === Date.parse(saved.retrievedAt);
   if (!corrected && sameCheck && (incoming.summaryOnly || incoming.quoteOnly) &&
       !saved.summaryOnly && !saved.quoteOnly && saved.sales.length >= incoming.sales?.length) return saved;
-  if ((matchingSaleEvidence(item, context, incoming) || contextValid) && Date.parse(incoming.retrievedAt) >= Date.parse(saved.retrievedAt)) return incoming;
+  if ((matchingSaleEvidence(item, context, incoming) || contextValid) && Date.parse(incoming.retrievedAt) >= Date.parse(saved.retrievedAt))
+    return mergeExactSaleHistory(saved, incoming, exactSaleContext(item, context));
   return { ...saved, ...(["loading", "error"].includes(incoming?.salesStatus) ? { salesStatus: incoming.salesStatus } : {}) };
 }
 
@@ -3993,7 +3999,7 @@ function renderExactSoldValue(item, context, sales, confirmSaved = false) {
   const eligibleIds = new Set(result.eligibleEvidenceIds);
   const comps = result.evidence.filter(row => eligibleIds.has(row.transactionKey))
     .sort((a, b) => String(b.soldAt).localeCompare(String(a.soldAt)));
-  const compList = comps.length ? `<details class="sale-comps" data-detail-tool="comps"><summary>Comps (${comps.length})</summary><ul>${comps.map(row => {
+  const compList = comps.length && !sales?.summaryOnly ? `<details class="sale-comps" data-detail-tool="comps"><summary>Comps (${comps.length})</summary><ul>${comps.map(row => {
     const url = safeMarketSourceUrl(row.sourceUrl, row.sourceMarket);
     const label = `${esc(shortPortfolioDate(row.soldAt, true))} · ${money(row.amount, row.currency)} · ${esc(row.sourceMarket === "ebay" ? "eBay" : row.sourceMarket)}`;
     const listing = url && row.sourceMarket === "ebay" && new URL(url).pathname.match(/^\/itm\/(?:[^/]+\/)?(\d+)\/?$/);
@@ -4032,7 +4038,7 @@ function renderExactSoldValue(item, context, sales, confirmSaved = false) {
     const converted = displayCurrencyMoney(amount, result.currency);
     return converted === "—" ? money(amount, result.currency) : converted;
   };
-  const compSummary = !hasEstimate || !recent ? "" : recent.count === 1
+  const compSummary = !hasEstimate || !recent || sales?.summaryOnly ? "" : recent.count === 1
     ? `1 matching ${sampleLabel}`
     : `Last ${recent.count} ${sampleLabel}s · median ${sampleMoney(recent.median)} · ${sampleMoney(recent.low)}–${sampleMoney(recent.high)}`;
   const summary = [saleDate, saleSummary].filter(Boolean).join(" · ");
@@ -4938,9 +4944,10 @@ async function loadSales(item, force = false, archivePass = 0) {
     applyWatchedSales(item, result);
     saveWatchedSales();
   }
-  if (owned && (owned.cardState === "graded" || owned.gradingCompany))
+  if (owned && (owned.cardState === "graded" || owned.gradingCompany)) {
     owned.exactSaleEvidence = { ...result, selectionKey, contextKey };
-  else if (matchingSaleEvidence(item, context, result)) {
+    if (result.salesStatus === "live") savedSlabHistory(owned, owner, true);
+  } else if (matchingSaleEvidence(item, context, result)) {
     const cacheKey = previewPricingKey(item, context);
     previewPricingCache.set(cacheKey, { ...previewPricingCache.get(cacheKey), sales: { ...result, selectionKey, contextKey }, expires: Date.now() + 86_400_000 });
     if (previewPricingCache.size > 50) previewPricingCache.delete(previewPricingCache.keys().next().value);
@@ -5481,15 +5488,95 @@ function matchingWatchEntry(card, context = null) {
   );
 }
 
+function watchNeedsVersion(item) {
+  if (!item?.watchlistId || item.cardState !== "graded") return false;
+  const printing = selectedPrinting(item);
+  return item.gradeQualifier == null || printing.status !== "exact" ||
+    [printing.finish, printing.edition, printing.promoType].includes("unknown");
+}
+
+// An old watch may predate edition and label fields. An owned copy can give
+// the user a shortcut, but must never silently change the watch or its alert.
+function suggestedWatchCopy(watch) {
+  if (!watch?.legacyGradeLabel || watch.gradeQualifier !== null || watch.catalogMatchPending ||
+      !watch.id || !watch.number || !watch.set || !watch.language || !watch.gradingCompany ||
+      (watch.gradingCompany !== "PSA" && Number(watch.grade) === 10)) return null;
+  const copies = state.items.filter(copy => copy.cardState === "graded" && copy.quantity > 0 &&
+    !copy.catalogMatchPending && Number(copy.grade) === Number(watch.grade) &&
+    ["id", "name", "set", "number", "language", "gradingCompany", "currency"].every(field => copy[field] === watch[field]) &&
+    (!watch.variantId || !copy.variantId || watch.variantId === copy.variantId) &&
+    ["finish", "edition", "promoType"].every(field => watch[field] === "unknown" || copy[field] === watch[field]) &&
+    (!watch.externalIds?.pkmnprices || String(watch.externalIds.pkmnprices) === String(copy.externalIds?.pkmnprices)));
+  if (copies.length !== 1) return null;
+  const [copy] = copies;
+  return copy.gradeQualifier === "" && copy.promoType === "none" &&
+    matchingSaleEvidence(copy, valuationContextForItem(copy), copy.exactSaleEvidence) ? copy : null;
+}
+
+// Ownership IDs differ for older watches. Reuse a quote only when its
+// validated receipt also matches the watch's *confirmed* printing and label.
+function ownedWatchSource(watch, copies = state.items) {
+  if (watch.cardState !== "graded" || watch.catalogMatchPending || watchNeedsVersion(watch)) return null;
+  const context = valuationContextForItem(watch);
+  const matches = copies.filter(copy => copy.cardState === "graded" && !copy.catalogMatchPending &&
+    copy.id === watch.id && copy.exactSaleEvidence &&
+    (!watch.variantId || !copy.variantId || watch.variantId === copy.variantId) &&
+    (!watch.externalIds?.pkmnprices || String(watch.externalIds.pkmnprices) === String(copy.exactSaleEvidence.validatedContext?.providerCardId)) &&
+    detailContextKey(valuationContextForItem(copy)) === detailContextKey(context) &&
+    matchingSaleEvidence(copy, context, copy.exactSaleEvidence) &&
+    matchingSaleEvidence(watch, context, copy.exactSaleEvidence));
+  if (new Set(matches.map(copy => String(copy.exactSaleEvidence.validatedContext.providerCardId))).size !== 1) return null;
+  return matches.sort((a, b) => Date.parse(b.exactSaleEvidence.retrievedAt) - Date.parse(a.exactSaleEvidence.retrievedAt) ||
+    Number(Boolean(a.exactSaleEvidence.summaryOnly)) - Number(Boolean(b.exactSaleEvidence.summaryOnly)))[0];
+}
+
+async function saveWatchVersion(watch, identity) {
+  const owner = state.session?.user?.id, version = sessionLoadVersion;
+  const selected = state.detailId, request = state.detailRequestVersion;
+  const updated = await confirmWatchedPrinting(supabase, watch, identity);
+  if (!accountRequestIsCurrent(owner, version)) return;
+  const index = state.watchlist.findIndex(row => row.watchlistId === watch.watchlistId);
+  if (index < 0) return;
+  const source = ownedWatchSource(updated);
+  state.watchlist[index] = source ? pricedWatch(updated, source.exactSaleEvidence) : updated;
+  saveWatchedSales();
+  if (state.route === "collection") renderCollection();
+  if (state.route !== "detail" || state.detailId !== selected || state.detailRequestVersion !== request) return;
+  if ($("#confirmPrintingForm")) closeSheet({ discardHistory: true });
+  openWatchlistDetail(state.watchlist[index]);
+  toast("Watch updated");
+}
+
+function watchVersionPrompt(watch, copy) {
+  const sold = copy && soldValuationForItem(copy);
+  const edition = copy?.edition === "first_edition" ? "1st Edition" : identityFieldLabel(copy?.edition);
+  const label = sold ? "From your collection" : "Watch price";
+  const title = sold ? `${edition} · ${identityFieldLabel(copy.finish)}` : "Confirm your slab";
+  const detail = sold
+    ? `${slabLabel(copy)} · Standard label`
+    : "Match the edition and slab label to see sales.";
+  return `<section class="watch-resolution" aria-label="Confirm the watched version">
+    <small>${label}</small><strong>${esc(title)}</strong><small>${esc(detail)}</small>
+    ${sold ? `<small>Last sale · ${money(sold.estimate, sold.currency)} · ${esc(shortPortfolioDate(sold.newestSoldAt, true))}</small>` : ""}
+    <div class="sold-actions">
+      ${sold ? '<button id="useWatchCopy" type="button">Use this version</button>' : ""}
+      <button id="confirmPrintingButton" type="button">${sold ? "Choose another" : "Confirm card version"}</button>
+    </div><small role="alert" id="watchVersionError" hidden></small></section>`;
+}
+
 function openWatchlistDetail(item) {
   if (!item) return;
+  const source = ownedWatchSource(item);
+  if (source) Object.assign(item, pricedWatch(item, source.exactSaleEvidence));
   clearDetailFx();
+  state.detailScanDraft = null;
   state.detailReturnRoute = "collection";
-  state.detailCanPop = state.route !== "detail";
+  if (state.route !== "detail") state.detailCanPop = true;
   state.detailId = `watch-${item.watchlistId}`;
   state.detailCard = {
     ...item,
     price: item.currentPrice,
+    historyStatus: item.exactSaleEvidence?.summaryOnly ? "loading" : item.historyStatus,
     quotes: item.quotes || [],
     pricingUpdatedAt: item.pricingUpdatedAt,
   };
@@ -5499,17 +5586,33 @@ function openWatchlistDetail(item) {
   state.detailSales = null;
   state.detailValuationContext = valuationContextForItem(item);
   routeTo("detail");
-  if (
-    item.cardState !== "sealed" &&
-    detailContextReady(state.detailValuationContext)
-  )
+  if (watchNeedsVersion(item)) return;
+  if (item.cardState !== "sealed" && detailContextReady(state.detailValuationContext) &&
+      !(item.cardState === "graded" && matchingSaleEvidence(item, state.detailValuationContext, item.exactSaleEvidence)))
     void loadCardPreviewPricing(
       item,
       state.detailValuationContext,
       beginDetailRequest(item, state.detailValuationContext),
     );
-  if (item.cardState === "graded" && detailContextReady(state.detailValuationContext) && state.session?.access_token)
-    void loadSales(item);
+  if (item.cardState === "graded" && detailContextReady(state.detailValuationContext) && state.session?.access_token) {
+    if (source && item.exactSaleEvidence?.summaryOnly) void loadWatchHistory(item, source);
+    else void loadSales(item);
+  }
+}
+
+async function loadWatchHistory(watch, source) {
+  const guard = beginDetailRequest(watch);
+  const copy = await loadSavedDetailPricing(source, guard);
+  if (!detailRequestIsCurrent(guard) || state.detailCard?.watchlistId !== watch.watchlistId) return;
+  if (ownedWatchSource(watch, [copy])) applyWatchedSales(watch, copy.exactSaleEvidence);
+  const updated = state.watchlist.find(row => row.watchlistId === watch.watchlistId);
+  if (!updated || watchPriceKey(updated) !== watchPriceKey(watch)) return;
+  state.detailCard = { ...updated, price: updated.currentPrice,
+    historyStatus: updated.exactSaleEvidence?.summaryOnly ? "unavailable" : "live" };
+  renderDetail();
+  if (updated.exactSaleEvidence?.summaryOnly && portfolioPriceIsFresh(updated)) return;
+  saveWatchedSales();
+  void loadSales(updated);
 }
 
 function renderWatchlistRows() {
@@ -9278,20 +9381,78 @@ async function loadCardPreviewPricing(
   }
 }
 
+// Keep recently opened histories separate from the one-quote portfolio preview.
+// No notes, purchase data or images. A compact quote may unlock only the same
+// checked archive, so an old cache cannot undo a correction or a label edit.
+function savedSlabHistory(item, owner, save = false) {
+  if (!owner || !item.uid || !item.gradingCompany) return null;
+  const current = item.exactSaleEvidence;
+  if (!current?.validatedContext || !current.retrievedAt || !current.sales?.length) return null;
+  const key = "mica:slab-history:" + owner;
+  const identity = portfolioPricingKey(item);
+  try {
+    const rows = JSON.parse(localStorage.getItem(key) || "[]");
+    if (!save) {
+      const last = rows.find(row => row.uid === item.uid && row.identity === identity)?.evidence;
+      if (!last || last.retrievedAt !== current.retrievedAt ||
+          last.validatedContext?.providerCardId !== current.validatedContext.providerCardId ||
+          !Array.isArray(last.sales)) return null;
+      const context = exactSaleContext(item, valuationContextForItem(item));
+      const saved = latestEbaySoldValuation(last.sales, context, last);
+      const preview = latestEbaySoldValuation(current.sales, context, current);
+      return saved.estimate && saved.estimate === preview.estimate &&
+        saved.contributingEvidenceIds[0] === preview.contributingEvidenceIds[0] ? last : null;
+    }
+    if (current.summaryOnly || current.quoteOnly || !matchingSaleEvidence(item, valuationContextForItem(item), current)) return null;
+    const { sales, validatedContext, retrievedAt, correctedSaleIds, correctionsThrough, hasMore, historyScope, receivedCount, nextCursor } = current;
+    const evidence = { sales, validatedContext, retrievedAt, correctedSaleIds, correctionsThrough, hasMore, historyScope, receivedCount, nextCursor, salesStatus: "live" };
+    const entry = JSON.stringify({ uid: item.uid, identity, evidence });
+    if (entry.length > 600_000) return null;
+    const entries = [entry];
+    let remaining = 600_000 - entry.length;
+    for (const row of rows) {
+      if (row.uid === item.uid || entries.length >= 32) continue;
+      const value = JSON.stringify(row);
+      if (value.length <= remaining) { entries.push(value); remaining -= value.length; }
+    }
+    localStorage.setItem(key, "[" + entries.join(",") + "]");
+  } catch { /* The signed-in saved row remains authoritative on storage failure. */ }
+  return null;
+}
+
 async function loadSavedDetailPricing(item, guard) {
-  if (!item.displayOnly || !state.session?.access_token) return item;
+  if ((!item.displayOnly && !item.exactSaleEvidence?.summaryOnly) || !state.session?.access_token) return item;
   const owner = state.session.user.id, version = sessionLoadVersion;
   try {
-    const response = await fetch("/api/capabilities?surface=portfolio", {
-      headers: providerRequestHeaders(), signal: AbortSignal.timeout(5000),
-    });
-    if (!response.ok) return item;
-    const { view } = await response.json();
+    if (item.exactSaleEvidence?.summaryOnly) {
+      const cached = savedSlabHistory(item, owner);
+      if (cached && detailRequestIsCurrent(guard)) {
+        item.exactSaleEvidence = cached;
+        if (state.detailId === item.uid) renderDetail();
+      }
+    }
+    const preview = state.portfolioView;
+    const index = preview?.displayPricing?.findIndex(row => row.uid === item.uid);
+    const row = item.gradingCompany && Number.isInteger(index)
+      ? await loadSavedPricingRow(supabase, owner, item.uid, index, preview.inventoryRevision).catch(() => null)
+      : null;
     if (!accountRequestIsCurrent(owner, version) || !detailRequestIsCurrent(guard)) return item;
+    let view = row?.exactSaleEvidence && !row.exactSaleEvidence.summaryOnly
+      ? { pricing: [row], updatedAt: preview.updatedAt } : null;
+    if (!view) {
+      const response = await fetch("/api/capabilities?surface=portfolio", {
+        headers: providerRequestHeaders(), signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) return item;
+      view = (await response.json()).view;
+      if (!accountRequestIsCurrent(owner, version) || !detailRequestIsCurrent(guard)) return item;
+    }
     restorePortfolioPricing(view);
     const restored = state.items.find(copy => copy.uid === item.uid) || item;
-    state.detailCard = restored;
-    renderDetail();
+    if (state.detailId === item.uid) {
+      state.detailCard = restored;
+      renderDetail();
+    }
     return restored;
   } catch { return item; }
 }
@@ -9305,7 +9466,18 @@ async function loadOwnedDetailPricing(
   const loadVersion = sessionLoadVersion;
   item = await loadSavedDetailPricing(item, guard);
   if (!accountRequestIsCurrent(ownerId, loadVersion) || !detailRequestIsCurrent(guard)) return;
-  if (includeSales && state.session?.access_token && (item.cardState === "graded" || item.gradingCompany)) void loadSales(item);
+  if (item.gradingCompany && item.exactSaleEvidence?.summaryOnly) {
+    item.historyStatus = "unavailable";
+    renderDetail();
+    if (portfolioPriceIsFresh({ checkedAt: item.exactSaleEvidence.retrievedAt })) return;
+  }
+  if (item.gradingCompany && !item.exactSaleEvidence?.summaryOnly) savedSlabHistory(item, ownerId, true);
+  if (includeSales && state.session?.access_token && (item.cardState === "graded" || item.gradingCompany)) {
+    void loadSales(item);
+    // The daily portfolio check owns reference prices. A compact preview or
+    // an already verified slab needs only the matching sale history here.
+    if (item.exactSaleEvidence?.validatedContext) return;
+  }
   const historyKey = JSON.stringify([ownerId, loadVersion, guard.selectionKey, guard.contextKey]);
   const reusable = copy => copy.cardState === "graded" || copy.gradingCompany
     ? freshSaleEvidence(copy, valuationContextForItem(copy), savedSaleEvidenceForContext(copy, valuationContextForItem(copy)))
@@ -9856,6 +10028,8 @@ function renderDetail() {
     : recordedSalesHistory.length ? recordedSalesHistory
     : detailContextKey(valuationContextForItem(baseItem)) === detailContextKey(context)
       ? recordedSlabPrices(baseItem, context) : [];
+  const savedHistoryOnly = (savedContextMatches || baseItem.watchlistId) && sales?.summaryOnly && detailHistory.length < 2;
+  const historyFailed = baseItem.historyStatus === "unavailable" || ["error", "unconfigured", "plan_required"].includes(sales?.salesStatus);
   const detailRoot = $("#detailContent");
   const detailKey = String(item.uid || item.id || state.detailId);
   const openTools =
@@ -10069,7 +10243,7 @@ function renderDetail() {
     : "";
   const watchedSection =
     watched && !owned
-      ? `<section class="watch-banner"><div><span>You’re watching this · ${esc(watchContextLabel(watched))}</span><strong>${watched.targetPrice === null ? "No target price set" : `Tell me at ${money(watched.targetPrice, watched.currency)}`}</strong><small>${watched.currentPrice === null ? "Matching price unavailable" : `Matching price now ${money(watched.currentPrice, watched.currency)}${esc(watchedMovement)}`}</small><small class="price-provenance">${esc(watchedProvenance)}</small></div><button id="editWatchButton" type="button">Edit alert</button></section>`
+      ? `<section class="watch-banner"><div><span>Price alert${watchNeedsVersion(watched) ? "" : ` · ${esc(watchContextLabel(watched))}`}</span><strong>${watched.targetPrice === null ? "No target price set" : `Tell me at ${money(watched.targetPrice, watched.currency)}`}</strong>${watchNeedsVersion(watched) ? "" : watched.currentPrice == null ? `<small>${watched.pricingStatus === "loading" ? "Checking sales…" : "No matching sale yet"}</small>` : `<small>Now ${money(watched.currentPrice, watched.currency)}${esc(watchedMovement)}</small><small class="price-provenance">${esc(watchedProvenance)}</small>`}</div><button id="editWatchButton" type="button">Edit alert</button></section>`
       : "";
   const listingSection =
     owned && item.status === "listed"
@@ -10089,13 +10263,15 @@ function renderDetail() {
     ? `<div><span>Product type</span><strong>${esc(productType)}</strong></div><div><span>Language</span><strong>${esc(item.language ? languageName(item.language) : "Unconfirmed")}</strong></div><div><span>Package variant</span><strong>${esc(item.sealedVariant || "Unconfirmed")}</strong></div><div><span>Region</span><strong>${esc(item.sealedRegion || "Unconfirmed")}</strong></div>`
     : `<div><span>Language</span><strong>${esc(item.language ? languageName(item.language) : "Unknown")}</strong></div><div><span>Variant</span><strong>${esc(identityFieldLabel(item.variant))}</strong></div>`;
   const releaseYear = /^(\d{4})(?:$|-\d{2}-\d{2}(?:T|$))/.exec(String(item.release || item.releaseYear || ""))?.[1] || "Unknown";
-  const confirmSaved = Boolean(owned && context.cardState === "graded" && !item.catalogMatchPending &&
+  const confirmWatch = !owned && watched && baseItem.watchlistId === watched.watchlistId && watchNeedsVersion(watched);
+  const proposedCopy = confirmWatch ? suggestedWatchCopy(watched) : null;
+  const confirmSaved = Boolean(confirmWatch || owned && context.cardState === "graded" && !item.catalogMatchPending &&
     detailContextKey(context) === detailContextKey(valuationContextForItem(owned)) &&
     (identityNeedsReview || context.gradeQualifier == null));
   const identityDetails = sealed
     ? `<details class="identity-details"><summary>Product details</summary><div class="detail-meta">${detailMeta}</div></details>`
     : `<details class="identity-details${identityNeedsReview ? " uncertain" : ""}"><summary><span>${identityNeedsReview ? "Printing details incomplete" : "Printing details"}</span></summary><div class="identity-secondary"><div class="detail-meta">${detailMeta}</div><div><span>Year</span><strong>${esc(releaseYear)}</strong></div><div><span>Rarity</span><strong>${esc(item.rarity || "Unknown")}</strong></div><div><span>Finish</span><strong>${esc(identityFieldLabel(printing.finish))}</strong></div><div><span>Edition / stamp</span><strong>${esc(identityFieldLabel(printing.edition))}</strong></div><div><span>Promo type</span><strong>${esc(identityFieldLabel(printing.promoType))}</strong></div><div><span>Printing treatment</span><strong>${esc(identityFieldLabel(item.printingTreatment || item.metadata?.printingTreatment))}</strong></div></div>${identityNeedsReview ? "<p>Confirm the printed version to price this copy accurately.</p>" : ""}</details>${identityNeedsReview && !confirmSaved && !scanNeedsPrintingReview(baseItem, context) ? '<button class="inline-retry" id="confirmPrintingButton" type="button">Confirm card version</button>' : ""}`;
-  const showPopulation = state.session?.access_token && !sealed && !identityNeedsReview && !item.catalogMatchPending &&
+  const showPopulation = state.session?.access_token && !sealed && !identityNeedsReview && !item.catalogMatchPending && !confirmWatch &&
     context.cardState === "graded" && context.grade &&
     ["PSA", "BGS", "CGC", "SGC"].includes(context.gradingCompany);
   const guideAvailable = !sealed && !item.catalogMatchPending && guideReference(item, printing);
@@ -10117,8 +10293,10 @@ function renderDetail() {
   const marketHero = `<section class="market-hero" data-price-state="${displayPrice == null ? "empty" : "ready"}" role="status"><span>${marketLabel}</span><strong>${displayPrice == null ? (pricingStatus === "loading" ? "Checking…" : "Price unavailable") : context.cardState === "graded" ? money(displayPrice, context.currency || valuationItem.currency || "USD") : individualPriceMoney(displayPrice, context.currency || valuationItem.currency || "USD")}</strong>${marketStatusCopy ? `<small>${marketStatusCopy}</small>` : ""}${displayPrice != null ? `<details class="price-source-details"><summary>Source</summary><small class="price-provenance">${esc(provenance)}</small></details>` : ""}${!sealed && context.cardState === "raw" ? '<button class="inline-retry" id="openRecentSalesButton" type="button" aria-label="View recent eBay sales">eBay sales</button>' : ""}${["error", "rate_limited"].includes(pricingStatus) ? '<button class="inline-retry" id="retryPricingButton" type="button">Try pricing again</button>' : ""}</section>`;
   $("#detailContent").innerHTML =
     `<div class="detail-navigation"><button class="detail-back" id="detailBack" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>${backLabel}</button>${photo || physicalCopy ? '<button type="button" class="detail-back" id="scanNextFromResult"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M3 12h18"/></svg>Scan next</button>' : ""}</div>
-    <div class="detail-identity"><div class="detail-image"><img${privateCollectionPhoto(item) ? " data-private-photo" : ""} ${photo ? "" : `src="${esc(privateCollectionPhoto(item) || item.image || item.thumb || "./icons/icon.svg")}"`} data-fallback="${esc(item.thumb || "./icons/icon.svg")}" alt="${esc(item.name)} from ${esc(item.set)}"><span aria-hidden="true">Image unavailable</span></div><div class="detail-identity-content"><p class="eyebrow">${esc(sealed ? "Unopened product" : item.rarity || "Pokémon card")}</p><div class="detail-title-block"><h1 id="detailTitle">${titleMarkup}</h1><button class="detail-copy-title" id="copyCardTitle" type="button" aria-label="Copy full card title"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span class="sr-only" aria-live="polite">Copy title</span></button></div>${sealed ? `<p class="detail-set">${esc(item.set || "Set unknown")}</p>` : ""}${context.cardState === "graded" ? renderExactSoldValue(baseItem, context, sales, confirmSaved) : marketHero}</div></div>
-    <section class="detail-section detail-chart">${renderInteractiveHistory(valuationItem, displayPrice, detailHistory)}
+    <div class="detail-identity"><div class="detail-image"><img${privateCollectionPhoto(item) ? " data-private-photo" : ""} ${photo ? "" : `src="${esc(privateCollectionPhoto(item) || item.image || item.thumb || "./icons/icon.svg")}"`} data-fallback="${esc(item.thumb || "./icons/icon.svg")}" alt="${esc(item.name)} from ${esc(item.set)}"><span aria-hidden="true">Image unavailable</span></div><div class="detail-identity-content"><p class="eyebrow">${esc(sealed ? "Unopened product" : item.rarity || "Pokémon card")}</p><div class="detail-title-block"><h1 id="detailTitle">${titleMarkup}</h1><button class="detail-copy-title" id="copyCardTitle" type="button" aria-label="Copy full card title"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span class="sr-only" aria-live="polite">Copy title</span></button></div>${sealed ? `<p class="detail-set">${esc(item.set || "Set unknown")}</p>` : ""}${context.cardState === "graded" ? (confirmWatch ? watchVersionPrompt(watched, proposedCopy) : renderExactSoldValue(baseItem, context, sales, confirmSaved)) : marketHero}</div></div>
+    <section class="detail-section detail-chart"${confirmWatch ? " hidden" : ""}>${confirmWatch ? "" : savedHistoryOnly
+      ? `<div id="cardPriceHistory" class="saved-history-note" role="status">${historyFailed ? 'Saved price · History offline<button type="button" id="retrySavedHistory">Retry history</button>' : "Loading price history…"}</div>`
+      : renderInteractiveHistory(valuationItem, displayPrice, detailHistory)}
       <div class="direct-sale-slot" hidden></div>
     </section>
     ${showPopulation ? '<section class="detail-section slab-population" aria-label="Graded population">Checking population…</section>' : ""}
@@ -10192,7 +10370,29 @@ function renderDetail() {
       : routeTo(state.detailReturnRoute || (owned ? "collection" : "scan")),
   );
   $("#reviewScanPrinting")?.addEventListener("click", () => openPrintingConfirmationSheet(owned || item));
-  $("#confirmPrintingButton")?.addEventListener("click", () => openPrintingConfirmationSheet(owned || item));
+  $("#confirmPrintingButton")?.addEventListener("click", () => openPrintingConfirmationSheet(owned || (confirmWatch ? watched : item)));
+  $("#useWatchCopy")?.addEventListener("click", async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    const error = $("#watchVersionError");
+    try {
+      const identity = identitySnapshot(watched, selectedPrinting(proposedCopy));
+      await saveWatchVersion(watched, {
+        ...identity, variant: proposedCopy.variant, gradeQualifier: proposedCopy.gradeQualifier,
+        variantId: null, collectibleId: null, externalIds: proposedCopy.externalIds,
+      });
+    } catch (failure) {
+      button.disabled = false;
+      error.hidden = false;
+      error.textContent = failure.message || "Couldn’t save. Try again.";
+    }
+  });
+  $("#retrySavedHistory")?.addEventListener("click", () => {
+    if (!owned) return openWatchlistDetail(baseItem);
+    owned.historyStatus = "loading";
+    renderDetail();
+    void loadOwnedDetailPricing(owned, beginDetailRequest(owned, context), true);
+  });
   $("#editCopyButton")?.addEventListener("click", () =>
     openPositionEditSheet(item),
   );
@@ -12780,7 +12980,7 @@ function openPrintingConfirmationSheet(item) {
   const confirmed = field => !conflicts.includes(field.id) && field.options.find(([value]) => value === field.value);
   const choices = field => `<div class="field"><label for="${field.id}">${field.label}</label><select id="${field.id}" name="${field.id}" required><option value="">Choose from your card</option>${field.options.map(([value, label]) => `<option value="${value}"${confirmed(field)?.[0] === value ? " selected" : ""}>${label}</option>`).join("")}</select></div>`;
   const missing = fields.filter(field => !confirmed(field));
-  const focusMissing = scan || (item.uid && missing.length > 0);
+  const focusMissing = scan || ((item.uid || item.watchlistId) && missing.length > 0);
   const needsChoice = focusMissing ? missing : fields;
   const prefilled = focusMissing ? fields.filter(confirmed) : [];
   const known = prefilled.length ? `<details class="field full scan-prefilled-details"><summary>Review filled details</summary><div class="form-grid">${prefilled.map(choices).join("")}</div></details>` : "";
@@ -12802,6 +13002,17 @@ function openPrintingConfirmationSheet(item) {
     option.label = (option.edition === "first_edition" ? "1st Edition " : "") + printingLabel;
     const identity = { ...identitySnapshot(item, option), variantId: null, collectibleId: null, gradeQualifier: data.printingQualifier === "none" ? "" : data.printingQualifier || item.gradeQualifier || "" };
     try {
+      if (item.watchlistId && !item.uid && item.cardState === "graded") {
+        const ids = { ...item.externalIds };
+        // Exact provider product IDs may differ between first and unlimited.
+        if (identity.edition !== item.edition || identity.finish !== item.finish || identity.promoType !== item.promoType) {
+          delete ids.pkmnprices;
+          delete ids.tcgplayer;
+          delete ids.justtcg;
+        }
+        await saveWatchVersion(item, { ...identity, externalIds: ids });
+        return;
+      }
       if (!item.uid) {
         const card = { ...item, ...identity, variantOptions: [option], variant: option.label, finish: option.finish, edition: option.edition, promoType: option.promoType };
         const scan = state.detailScanDraft;
@@ -18220,6 +18431,7 @@ async function clearDeletedAccountClientData(ownerId) {
           key === `mica-target-alert-hits-${owner}` ||
           key === `mica-grading-coach-${owner}-v1` ||
           key === `mica:portfolio-view:${owner}` ||
+          key === "mica:slab-history:" + owner ||
           key === `mica:watch-prices:${owner}` ||
           key === `mica:market-previews:${owner}` ||
           key.startsWith(`mica-workflow-${owner}-`)
@@ -18939,10 +19151,22 @@ function restorePortfolioPricing(view) {
     if (!saved || !portfolioPricingKeyMatches(portfolioPricingKey(item), saved)) return item;
     if (item.price != null && Date.parse(item.checkedAt) > Date.parse(withdrawn ? view.updatedAt : saved.checkedAt || view.updatedAt)) return item;
     // A delayed compact response must not replace full evidence already loaded.
-    if (saved.displayOnly && !item.displayOnly && item.price != null) return item;
+    if (saved.displayOnly && item.price != null && !withdrawn && (!item.displayOnly ||
+        item.exactSaleEvidence && !item.exactSaleEvidence.summaryOnly &&
+        item.exactSaleEvidence.retrievedAt === saved.exactSaleEvidence?.retrievedAt)) return item;
     const restored = { ...item, ...saved, retainedPrice: saved.price != null, checkedAt: saved.checkedAt || view.updatedAt, displayOnly: Boolean(saved.displayOnly), pricingOwner: state.session?.user?.id, quantity:item.quantity, lots:item.lots, transactions:item.transactions };
-    if (state.detailId === item.uid && state.detailSelectionKey === detailIdentityKey(item))
+    if (!saved.displayOnly && item.exactSaleEvidence?.sales?.length && !item.exactSaleEvidence.summaryOnly &&
+        saved.exactSaleEvidence?.salesStatus === "live")
+      restored.exactSaleEvidence = mergeExactSaleHistory(item.exactSaleEvidence, saved.exactSaleEvidence,
+        exactSaleContext(restored, valuationContextForItem(restored)));
+    if (state.detailId === copy.uid && state.detailSelectionKey === detailIdentityKey(copy)) {
       state.detailSelectionKey = detailIdentityKey(restored);
+      if (restored.cardState === "graded" &&
+          detailContextKey(state.detailValuationContext || {}) === detailContextKey(valuationContextForItem(copy))) {
+        state.detailValuationContext = valuationContextForItem(restored);
+        if (!saved.displayOnly) savedSlabHistory(restored, state.session?.user?.id, true);
+      }
+    }
     return restored;
   });
 }
@@ -19394,8 +19618,12 @@ function applyWatchedSales(requested, result) {
 
 async function refreshWatchedSlabs(owner, version) {
   const pending = new Map();
-  const ownedSales = new Map(state.items.filter(copy => copy.exactSaleEvidence && copy.cardState === "graded")
-    .map(copy => [watchPriceKey(copy), copy.exactSaleEvidence]));
+  const copiesByCard = new Map();
+  for (const copy of state.items) {
+    if (copy.cardState !== "graded" || !copy.exactSaleEvidence) continue;
+    if (!copiesByCard.has(copy.id)) copiesByCard.set(copy.id, []);
+    copiesByCard.get(copy.id).push(copy);
+  }
   for (const item of state.watchlist) {
     if (item.cardState !== "graded") continue;
     const context = valuationContextForItem(item);
@@ -19406,7 +19634,7 @@ async function refreshWatchedSlabs(owner, version) {
       continue;
     }
     const key = watchPriceKey(item);
-    const saved = previewPricingCache.get(key)?.sales || ownedSales.get(key);
+    const saved = previewPricingCache.get(key)?.sales || ownedWatchSource(item, copiesByCard.get(item.id) || [])?.exactSaleEvidence;
     if (saved || item.exactSaleEvidence) Object.assign(item, pricedWatch(item, saved));
     if (item.exactSaleEvidence && item.currentPrice != null && portfolioPriceIsFresh(item)) continue;
     item.pricingStatus = item.currentPrice == null ? "loading" : "stale";
@@ -23009,6 +23237,7 @@ async function applySession(session) {
   if (previousOwnerId !== ownerId) {
     if (previousOwnerId) try {
       localStorage.removeItem(`mica:portfolio-view:${previousOwnerId}`);
+      localStorage.removeItem("mica:slab-history:" + previousOwnerId);
       localStorage.removeItem(`mica:watch-prices:${previousOwnerId}`);
       localStorage.removeItem(`mica:market-previews:${previousOwnerId}`);
     } catch {}
@@ -23535,7 +23764,7 @@ function bindPublicCatalog() {
         }),
       );
       status.textContent = rows.length
-        ? `${rows.length} card versions shown${nextCursor ? " · more available" : ""}.`
+        ? `${rows.length} card version${rows.length === 1 ? "" : "s"} shown${nextCursor ? " · more available" : ""}.`
         : nextCursor
           ? "More results are available. Continue to find the matching set."
           : "No matches. Try the card number or fewer words.";

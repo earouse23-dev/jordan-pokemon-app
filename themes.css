@@ -8775,6 +8775,86 @@ body[data-ui-theme="mica"] #appShell #detailContent .detail-image::after {
   z-index: -1;
 }
 body[data-ui-theme="mica"] #appShell #detailContent .detail-title-name { letter-spacing: -.04em; }
+body[data-ui-theme="mica"] #appShell #detailContent .detail-sticky-action #addLibraryButton {
+  background: var(--pine);
+  color: var(--paper);
+  box-shadow: none;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-sticky-action.split {
+  grid-template-columns: minmax(0, .78fr) minmax(0, 1fr);
+}
+body[data-ui-theme="mica"] #appShell #detailContent .watch-banner {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .watch-banner > div {
+  flex: 1 1 150px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .watch-banner :is(span, small),
+body[data-ui-theme="mica"] #appShell #detailContent .watch-resolution small {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.45;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .watch-banner strong {
+  color: var(--ink);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .watch-resolution {
+  display: grid;
+  grid-column: 1 / -1;
+  justify-items: start;
+  gap: 6px;
+  padding-block: 18px 4px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .watch-resolution > strong {
+  font-size: clamp(20px, 2vw, 26px);
+  line-height: 1.25;
+  letter-spacing: -.025em;
+  color: var(--ink);
+}
+body[data-ui-theme="mica"] #appShell #detailContent .watch-resolution .sold-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent :is(.watch-resolution, .watch-banner, .saved-history-note) button {
+  padding: 10px 14px;
+  min-height: 44px;
+  font: 600 14px/1.3 var(--font-sans);
+  color: var(--ink);
+  background: var(--paper-strong);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .watch-resolution button:first-child {
+  color: var(--paper);
+  background: var(--pine);
+  border-color: transparent;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .saved-history-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  min-height: 52px;
+  font-size: 14px;
+}
+@media (max-width: 759px) {
+  body[data-ui-theme="mica"]:has(#view-detail.active) #appShell .app-header { background: var(--paper); }
+  body[data-ui-theme="mica"] #appShell #detailContent .watch-resolution { padding-top: 2px; }
+}
 body[data-ui-theme="mica"] #appShell #detailContent .direct-sales {
   background: var(--paper);
   border: 1px solid var(--line);
