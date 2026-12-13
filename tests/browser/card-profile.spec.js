@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 import { normalizeTcgdexCard } from "../../lib/providers/tcgdex.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=125";
+const appUrl = "/app.js?v=126";
 const ownerId = "11111111-1111-4111-8111-111111111111";
 const otherOwnerId = "99999999-9999-4999-8999-999999999999";
 const baselineFile = process.env.MICA_CARD_PROFILE_BASELINE_FILE;
@@ -180,7 +180,7 @@ async function setup(
   page,
   { onCards, onSupabase, accountProfiles = null, signedOut = false } = {},
 ) {
-  await page.route("**/app.js?v=125", (route) =>
+  await page.route("**/app.js?v=126", (route) =>
     route.fulfill({ contentType: "application/javascript", body: bundle }),
   );
   if (baselineStyles)
@@ -1933,7 +1933,7 @@ for (const card of [
   });
 }
 
-test("focused valuation controls stay visible above the sticky actions", async ({
+test("focused valuation controls stay visible between navigation and card actions", async ({
   page,
 }) => {
   await setup(page);
@@ -1941,7 +1941,7 @@ test("focused valuation controls stay visible above the sticky actions", async (
   await openValueContext(page);
   await page.locator("#detailValuationCondition").selectOption("Near Mint");
   await expect(page.locator(".market-hero")).toContainText("$10.00");
-  const expectAboveActions = async (selector) => {
+  const expectClearOfActions = async (selector) => {
     const control = page.locator(selector);
     await expect(control).toBeFocused();
     await expect
@@ -1951,23 +1951,25 @@ test("focused valuation controls stay visible above the sticky actions", async (
           const actions = document.querySelector(".detail-sticky-action");
           const rect = element.getBoundingClientRect();
           const actionRect = actions.getBoundingClientRect();
-          return rect.top >= 0 && rect.bottom <= actionRect.top;
+          const docked = getComputedStyle(actions).position === "fixed";
+          const bar = document.querySelector(docked ? ".app-header" : ".detail-navigation");
+          return rect.top >= bar.getBoundingClientRect().bottom && rect.bottom <= (docked ? actionRect.top : innerHeight);
         }, selector),
       )
       .toBe(true);
   };
-  await expectAboveActions("#detailValuationCondition");
+  await expectClearOfActions("#detailValuationCondition");
   await openValueContext(page);
   await page.locator("#detailValuationState").selectOption("graded");
-  await expectAboveActions("#detailValuationState");
+  await expectClearOfActions("#detailValuationState");
   await openValueContext(page);
   await page.locator("#detailValuationGrader").selectOption("PSA");
-  await expectAboveActions("#detailValuationGrader");
+  await expectClearOfActions("#detailValuationGrader");
   await page.locator("#detailValuationGrade").evaluate((control) => {
     control.value = "10";
     control.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  await expectAboveActions("#detailValuationGrade");
+  await expectClearOfActions("#detailValuationGrade");
   await expect(page.locator("#addLibraryButton")).toBeVisible();
   expect(
     await page.evaluate(

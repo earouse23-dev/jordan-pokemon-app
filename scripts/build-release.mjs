@@ -56,6 +56,7 @@ const changes = [
   "styles.css",
   "assets/mica-edition.svg",
   "assets/mica-engraving.svg",
+  "assets/mica-foothills.svg",
   "assets/mica-valley.svg",
   "assets/ocr/README.md",
   "lib/card-ocr.js",

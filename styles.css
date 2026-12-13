@@ -734,17 +734,21 @@ svg {
   position: fixed;
   z-index: 1000;
   left: 12px;
-  top: -72px;
+  top: 0;
+  transform: translateY(-110%);
   display: inline-flex;
   min-height: 44px;
   align-items: center;
   padding: 10px 14px;
   background: var(--ink);
-  color: white;
+  color: var(--paper, white);
   border-radius: 4px;
 }
 .skip-link:focus {
-  top: 12px;
+  top: calc(12px + var(--safe-top, 0px));
+  transform: none;
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }
 :focus-visible {
   outline: 3px solid rgba(40, 91, 76, 0.38);
@@ -10072,14 +10076,6 @@ body[data-motion="full"] .set-progress-track i {
     margin-block: -12px;
     padding-inline: 2px;
   }
-  .collection-more > div {
-    position: fixed;
-    top: auto;
-    right: 12px;
-    bottom: calc(82px + var(--safe-bottom));
-    left: 12px;
-    width: auto;
-  }
   .seller-tools-disclosure > summary {
     padding: 15px;
   }
@@ -11608,22 +11604,6 @@ body[data-motion="full"] .set-progress-track i {
   border: 0;
   border-right: 1px solid var(--line-dark);
 }
-.catalog-set-filter {
-  margin: 8px 0;
-  color: var(--muted);
-}
-.catalog-set-filter summary {
-  min-height: 44px;
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-}
-.catalog-set-filter label,
-.catalog-set-filter small {
-  display: block;
-  margin: 8px 0;
-}
-.catalog-set-filter input,
 .intake-version select {
   width: 100%;
   min-width: 0;

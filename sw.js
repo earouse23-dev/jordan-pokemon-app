@@ -1,13 +1,13 @@
-const SHELL_CACHE = "mica-shell-design-178";
+const SHELL_CACHE = "mica-shell-design-179";
 const RUNTIME_CACHE = "mica-runtime-v2";
 const RUNTIME_LIMIT = 80;
 const CORE_SHELL = [
   "./",
   "./index.html",
-  "./styles.css?v=97",
-  "./themes.css?v=129",
+  "./styles.css?v=98",
+  "./themes.css?v=130",
   "./app-config.js?v=69",
-  "./app.js?v=125",
+  "./app.js?v=126",
   "./manifest.webmanifest",
   "./icons/icon.svg",
   "./icons/icon-192.png",
@@ -16,6 +16,7 @@ const CORE_SHELL = [
 const OPTIONAL_SHELL = [
   "./assets/mica-edition.svg",
   "./assets/mica-engraving.svg",
+  "./assets/mica-foothills.svg",
   "./assets/mica-valley.svg",
   "./assets/coach-parallel-pass.jpg",
   "./assets/coach-parallel-retake.jpg",

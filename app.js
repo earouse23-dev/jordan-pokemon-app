@@ -279,6 +279,9 @@ let activeCameraLifecycle = null;
 let nativePositionDraft = null;
 const UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 let chartInstance = null;
+// Keep the selected grade and merged history tied to their chart. The base
+// card may represent another copy, especially when reviewing a watch.
+const historyChartContext = new WeakMap();
 let chartMountVersion = 0;
 let portfolioChartInstance = null;
 let portfolioChartMountVersion = 0;
@@ -1890,7 +1893,7 @@ function applyWorkspaceMode(mode, { announce = false } = {}) {
   document.body.dataset.softwareMode = workspaceMode;
   const select = $("#softwareModeSelect");
   if (select) select.value = workspaceMode;
-  $$("[data-software-mode]").forEach((button) => {
+  $$("button[data-software-mode]").forEach((button) => {
     const active = button.dataset.softwareMode === workspaceMode;
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", String(active));
@@ -1901,7 +1904,7 @@ function applyWorkspaceMode(mode, { announce = false } = {}) {
       button.dataset.sidebarTarget === config.navigationTarget,
     ),
   );
-  renderSoftwareModeHome();
+  renderPortfolioPnl();
   syncWorkspaceChrome();
   if (announce) toast(`${config.label} mode is now your default`);
 }
@@ -1959,8 +1962,11 @@ function applyUiTheme(_theme, { announce = false } = {}) {
   if (picker) picker.value = appearancePreference;
   const meta = $('meta[name="theme-color"]');
   if (meta) meta.content = appearance === "dark" ? "#111814" : "#f6f7f4";
-  if (state.portfolioView || state.portfolioHistory.length) renderPortfolioHistory();
-  if (state.detailCard) void mountPriceChart(state.detailCard);
+  if (state.portfolioView || state.portfolioHistory.length || $("#portfolioHistoryChart")) renderPortfolioHistory();
+  if (state.route === "detail") {
+    const current = historyChartContext.get($("#positionChart"));
+    if (current) void mountPriceChart(current.item, current.history);
+  }
   if (announce) toast(`${appearance === "dark" ? "Dark" : "Light"} mode`);
 }
 
@@ -2330,7 +2336,7 @@ function marketPreviewCache(owner) {
   };
 }
 
-function showMarketPreview(target, item, sale, watched) {
+function showMarketPreview(target, item, sale) {
   const empty = target.querySelector("[data-market-placeholder]");
   if (!empty) return; // A saved price always takes precedence.
   const previous = target.querySelector(".market-latest");
@@ -2339,7 +2345,6 @@ function showMarketPreview(target, item, sale, watched) {
   if (note) note.hidden = Boolean(sale);
   if (!sale) {
     previous?.remove();
-    if (watched && empty.dataset.originalLabel) target.setAttribute("aria-label", empty.dataset.originalLabel);
     return;
   }
   const amount = sale.amount ? "≈ " + individualPriceMoney(sale.amount) : marketTradePrice(sale);
@@ -2348,13 +2353,10 @@ function showMarketPreview(target, item, sale, watched) {
   const label = `${marketName(sale.sourceMarket)} · ${caption} · ${amount}`;
   if (previous?.title === label) return;
   previous?.remove();
-  empty.insertAdjacentHTML("beforebegin", `<div class="holding-value market-latest" title="${esc(label)}">
-    <span class="holding-amount"><strong class="row-value">${esc(amount)}</strong></span>
-    <span class="row-move none">${esc(caption)}</span></div>`);
-  if (watched) {
-    empty.dataset.originalLabel ||= target.getAttribute("aria-label");
-    target.setAttribute("aria-label", `Open watched ${item.name} · ${watchContextLabel(item)} · ${label}`);
-  }
+  empty.insertAdjacentHTML("beforebegin", `<span class="holding-value market-latest" title="${esc(label)}">
+    <span class="sr-only">${esc(marketName(sale.sourceMarket))} · </span>
+    <span class="row-move none">${esc(caption)}</span>
+    <span class="holding-amount"><strong class="row-value">${esc(amount)}</strong></span></span>`);
 }
 
 let marketPreviewObserver;
@@ -2370,7 +2372,7 @@ function observeMarketPreviews(items, watched = false) {
   const paint = ({target, item, exact}, rows) => {
     const latest = rows && matchingMarketSales(exact, rows)[0];
     if (rows) cache.update(exact, latest, rows);
-    showMarketPreview(target, item, rows ? latest : cache.read(exact), watched);
+    showMarketPreview(target, item, rows ? latest : cache.read(exact));
   };
   const observer = marketPreviewObserver = !("IntersectionObserver" in window) ? null : new IntersectionObserver(entries => {
     if (marketPreviewObserver !== observer || state.route !== "collection") return;
@@ -3073,7 +3075,7 @@ function renderCardPreviewTrend(item, { catalogPreview = false, descriptionId = 
   const trend = priceTrendPreview(matched, source.currency || "USD") || (matched !== sold && priceTrendPreview(sold, source.currency || "USD")) || (sharedMatches ? shared : null);
   const spanDays = trend && (Date.parse(trend.lastDate) - Date.parse(trend.firstDate)) / 86_400_000;
   const period = `${reference ? "NM · " : ""}${trend?.savedRange ? "All" : spanDays > 0 && spanDays < 90 ? `${spanDays}d` : "3M"}`;
-  const description = descriptionId ? ` id="${esc(descriptionId)}"` : "";
+  const description = descriptionId ? ` id="${esc(descriptionId)}" aria-hidden="true"` : "";
   if (!trend && omitEmpty) return "";
   if (!trend) return `<span class="card-preview-trend empty"${description} role="img" aria-label="Insufficient matching price history"><span aria-hidden="true">—</span></span>`;
   const direction = { up: "Up", down: "Down", flat: "Unchanged" }[trend.direction];
@@ -3294,18 +3296,45 @@ function renderEntryPoints(item, currentPrice = item.price) {
 }
 
 function historyRangeControls(id, label, ranges, selected) {
-  return `<div id="${id}" class="history-range-buttons" role="group" aria-label="${label}" data-value="${selected}">${ranges.map(([value, text]) => `<button type="button" data-range="${value}" aria-label="${({all: "All time", "1d": "1 day", "1m": "1 month", "6m": "6 months", "1y": "1 year", ytd: "Year to date"})[value]}" aria-pressed="${value === selected}">${text}</button>`).join("")}</div>`;
+  const expanded = { all: "All time", "1d": "1 day", "1m": "1 month", "6m": "6 months", "1y": "1 year", ytd: "Year to date" };
+  const buttons = ranges.map(([value, text]) => {
+    const name = value === "all" ? expanded.all : `${text}, ${expanded[value]}`;
+    return `<button type="button" data-range="${value}" aria-label="${name}" aria-pressed="${value === selected}">${text}</button>`;
+  });
+  return `<div id="${id}" class="history-range-buttons" role="group" aria-label="${label}" data-value="${selected}">${buttons.join("")}</div>`;
+}
+
+function motionAllowed() {
+  return motionPreference !== "reduce" && !matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 function bindHistoryRange(root, id, change) {
   const control = $(`#${id}`, root);
   if (!control) return;
+  control.onkeydown = event => {
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+    const buttons = [...control.querySelectorAll("button[data-range]")];
+    const index = buttons.indexOf(event.target);
+    if (index < 0) return;
+    const next = { Home: 0, End: buttons.length - 1, ArrowRight: index + 1, ArrowLeft: index - 1 }[event.key];
+    if (next == null) return;
+    event.preventDefault();
+    const target = buttons[(next + buttons.length) % buttons.length];
+    if (target.getAttribute("aria-pressed") === "true") target.focus({ preventScroll: true });
+    else target.click();
+  };
   control.onclick = event => {
     const button = event.target.closest("button[data-range]");
     if (!button || button.getAttribute("aria-pressed") === "true") return;
     const range = button.dataset.range;
     change(range);
-    $(`#${id} [data-range="${range}"]`)?.focus({ preventScroll: true });
+    const next = $(`#${id} [data-range="${range}"]`);
+    next?.focus({ preventScroll: true });
+    if (motionAllowed()) {
+      const history = next?.closest("#portfolioHistory, #cardPriceHistory");
+      history?.querySelector(".chart-wrap, .portfolio-chart-shell, .unavailable-panel, .single-sale-day")
+        ?.animate?.([{ opacity: .56 }, { opacity: 1 }], { duration: 180, easing: "ease-out" });
+    }
   };
 }
 
@@ -3341,15 +3370,12 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
       : item.historyStatus === "plan_required"
         ? "Price history unavailable."
         : "No price history yet.";
-  const dateLabel = (x) =>
-    new Date(x).toLocaleString("en-US", {
-      timeZone: "UTC",
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
+  const dayLabel = new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC", year: "numeric", month: "short", day: "numeric",
+  });
+  const timeLabel = new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC", hour: "numeric", minute: "2-digit",
+  });
   const dailySales = points.some(point => point.granularity === "daily_median");
   const saleCount = dailySales ? points.reduce((sum, point) => sum + (point.saleCount || 1), 0) : 0;
   const trendLabel = model.rollingPoints ? "14-day median" : model.weeklyPoints ? "Weekly median" : "";
@@ -3361,12 +3387,18 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
     ? `<span class="history-interval-key">${model.intervals.length === 1
       ? `${model.intervals[0].days} days between recorded sales`
       : `${model.intervals.length} intervals over 30 days`}</span>` : "";
-  const rows = (dailySales ? model.observations : points)
-    .map(
-      (point) =>
-        `<tr><td>${esc(dailySales && point.recordedAt?.length === 10 ? shortPortfolioDate(point.recordedAt, true) : dateLabel(point.x))}</td><td>${esc(point.provider || "Recorded source")}</td><td>${money(point.amount, currency)}${point.settledAmount ? ` · ${esc(point.settledAmount)} ${esc(point.settledCurrency)}` : ""}${point.nativeCurrency !== currency ? ` · original ${money(point.nativeAmount, point.nativeCurrency)}` : ""}</td></tr>`,
-    )
-    .join("");
+  const rows = (dailySales ? model.observations : points).map(point => {
+    const dayOnly = dailySales && point.recordedAt?.length === 10;
+    const date = dayLabel.format(dayOnly ? Date.parse(point.recordedAt) : point.x);
+    const time = dayOnly ? "" : ` <small>${esc(timeLabel.format(point.x))}</small>`;
+    const settlement = point.settledAmount ? ` <small>· ${esc(point.settledAmount)} ${esc(point.settledCurrency)}</small>` : "";
+    const native = point.nativeCurrency !== currency ? ` <small>· original ${money(point.nativeAmount, point.nativeCurrency)}</small>` : "";
+    return `<tr><td>${esc(date)}${time}</td><td>${esc(point.provider || "Recorded source")}</td><td><strong>${money(point.amount, currency)}</strong>${settlement}${native}</td></tr>`;
+  }).join("");
+  const purchaseRows = model.purchases.map(({ x, y, transaction }) => {
+    const time = transaction.date?.length === 10 ? "" : `, ${timeLabel.format(x)}`;
+    return `<li>${esc(dayLabel.format(x) + time)} · Bought ${Number(transaction.quantity)} · ${money(y, currency)} each</li>`;
+  }).join("");
   const purchases = model.purchases.length
     ? `<p class="chart-purchases-note">${model.purchases.length} purchase${model.purchases.length === 1 ? "" : "s"} with a known date and amount in this range.</p>`
     : "";
@@ -3382,14 +3414,14 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
     <details class="history-values" data-detail-tool="history-values"><summary>View dated prices</summary>
     <div class="history-summary"><div><span>Change in this range</span><strong>${change}</strong></div><div><span>${dailySales ? "Average daily median" : "Average recorded price"}</span><strong>${money(summary.average, currency)}</strong></div><div><span>Lowest to highest</span><strong>${money(summary.low, currency)}–${money(summary.high, currency)}</strong></div><div><span>Days with prices</span><strong>${summary.days}</strong></div></div>
     <p class="chart-context">${esc(item.variant || "Matching version")} · ${esc(context)} · ${esc(currency)}. ${dailySales ? `${model.rollingPoints ? "Each point shows the median of sales on that day and the preceding 13 days within this range." : (model.weeklyPoints ? "Weekly" : "Daily") + " median of recorded sales."}${intervalKey ? " Light lines connect sales more than 30 days apart. No prices were recorded in between." : ""}` : "Recorded prices only. The line connects available records."} Dates in UTC.${model.rateRef ? ` Display conversion uses ECB rate ${lastValidatedFxRate.effectiveDate}, not historical exchange rates.` : model.conversionUnavailable ? ` Showing original ${esc(currency)} records; display conversion is unavailable. <button type="button" data-retry-history-fx>Retry conversion</button>` : ""}</p>${purchases}
-    <div class="history-table-scroll"><table><caption>Recorded matching prices in ${esc(currency)} · dates in UTC</caption><thead><tr><th scope="col">Date</th><th scope="col">Source</th><th scope="col">Price</th></tr></thead><tbody>${rows}</tbody></table></div>${model.purchases.length ? `<ul class="history-purchases">${model.purchases.map(({ x, y, transaction }) => `<li>${esc(dateLabel(x))} · Bought ${Number(transaction.quantity)} · ${money(y, currency)} each</li>`).join("")}</ul>` : ""}</details>` : ""}</div>`;
+    <div class="history-table-scroll" tabindex="0" role="region" aria-label="Recorded prices"><table><caption>Recorded matching prices in ${esc(currency)} · dates in UTC</caption><thead><tr><th scope="col">Date</th><th scope="col">Source</th><th scope="col">Price</th></tr></thead><tbody>${rows}</tbody></table></div>${purchaseRows ? `<ul class="history-purchases">${purchaseRows}</ul>` : ""}</details>` : ""}</div>`;
 
 }
 
 // Values change once, with a brief emphasis rather than fabricated intermediate prices.
 function emphasizePriceChange(node, previous) {
   if (!node || previous === node.textContent || !/\d/.test(previous || "") || !/\d/.test(node.textContent) ||
-      motionPreference === "reduce" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      !motionAllowed()) return;
   node.getAnimations().forEach(animation => animation.cancel());
   node.animate([{ backgroundColor: getComputedStyle(document.body).getPropertyValue("--mint").trim() }, { backgroundColor: "transparent" }], { duration: 320, easing: "ease-out" });
 }
@@ -3413,14 +3445,14 @@ const historyChartReveal = {
       revealedHistoryContexts.add(key);
       if (revealedHistoryContexts.size > 128) revealedHistoryContexts.delete(revealedHistoryContexts.values().next().value);
     }
-    if (motionPreference !== "reduce" && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+    if (motionAllowed())
       chart.$historyReveal = { startedAt: null, progress: 0, frame: null };
   },
   beforeDatasetsDraw(chart) {
     const reveal = chart.$historyReveal;
     if (!reveal || reveal.progress === 1) return;
     reveal.startedAt ??= performance.now();
-    reveal.progress = motionPreference === "reduce" || matchMedia("(prefers-reduced-motion: reduce)").matches
+    reveal.progress = !motionAllowed()
       ? 1 : Math.min(1, (performance.now() - reveal.startedAt) / 300);
     if (reveal.progress === 1) return;
     const { left, top, width, height } = chart.chartArea;
@@ -3446,39 +3478,109 @@ const historyChartReveal = {
       cancelAnimationFrame(chart.$historyReveal?.frame);
   },
 };
+// Keep keyboard, touch and pointer inspection on exactly the same plotted
+// observations. The dated table remains available when canvas is unavailable.
 const historyChartCursor = {
   id: "historyCursor",
   afterInit(chart) {
+    const { canvas } = chart;
+    const status = document.createElement("span");
+    status.className = "sr-only";
+    status.setAttribute("role", "status");
+    canvas.after(status);
+    canvas.tabIndex = 0;
+    canvas.setAttribute("aria-description", "Use the left and right arrows to inspect dates. Home and End jump to the first and last values.");
     const dismiss = event => {
-      if (event.type === "keydown" && event.key !== "Escape") return;
-      if (event.target === chart.canvas || !chart.tooltip?.getActiveElements().length) return;
+      if ((event.type === "keydown" && event.key !== "Escape") ||
+          (event.type === "pointerdown" && event.target === canvas)) return;
+      if (status.textContent) status.textContent = "";
+      if (!chart.tooltip?.getActiveElements().length) return;
       chart.setActiveElements([]);
       chart.tooltip.setActiveElements([], { x: 0, y: 0 });
       chart.draw();
     };
-    chart.$dismissHistoryCursor = dismiss;
-    document.addEventListener("pointerdown", dismiss, true);
-    document.addEventListener("keydown", dismiss);
+    const inspect = event => {
+      if (event.altKey || event.metaKey || event.ctrlKey ||
+          !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const { x } = chart.scales;
+      const positions = [];
+      for (const meta of chart.getSortedVisibleDatasetMetas()) {
+        meta.data.forEach((point, index) => {
+          if (!point.skip && point.x >= x.left - .5 && point.x <= x.right + .5)
+            positions.push({ datasetIndex: meta.index, index, point });
+        });
+      }
+      if (!positions.length) return;
+      if (chart.data.datasets.length > 1) positions.sort((a,b) => a.point.x - b.point.x);
+      const current = chart.tooltip.getActiveElements()[0]?.element;
+      const i = positions.findIndex(({ point }) => point === current);
+      const last = positions.length - 1;
+      const next = event.key === "Home" ? 0 : event.key === "End" ? last :
+        event.key === "ArrowLeft" ? (i === -1 ? last : Math.max(0, i - 1)) : Math.min(last, i + 1);
+      const { point, index, datasetIndex } = positions[next];
+      const active = [{ index, datasetIndex }];
+      chart.setActiveElements(active);
+      chart.tooltip.setActiveElements(active, { x: point.x, y: point.y });
+      chart.draw();
+      const { title, body } = chart.tooltip;
+      status.textContent = [...title, ...body.flatMap(row => row.lines)].join(", ");
+    };
+    const events = new AbortController();
+    chart.$cursorEvents = events;
+    chart.$cursorStatus = status;
+    const { signal } = events;
+    canvas.addEventListener("keydown", inspect, { signal });
+    canvas.addEventListener("blur", dismiss, { signal });
+    document.addEventListener("pointerdown", dismiss, { capture: true, signal });
+    document.addEventListener("keydown", dismiss, { signal });
   },
   afterDestroy(chart) {
-    document.removeEventListener("pointerdown", chart.$dismissHistoryCursor, true);
-    document.removeEventListener("keydown", chart.$dismissHistoryCursor);
+    chart.$cursorEvents?.abort();
+    chart.$cursorStatus?.remove();
   },
   afterDatasetsDraw(chart) {
     const active = chart.tooltip?.getActiveElements?.() || [];
     if (!active.length) return;
     const { ctx, chartArea } = chart;
+    const { x, y } = active[0].element;
     ctx.save();
     ctx.beginPath();
-    ctx.setLineDash([3, 4]);
-    ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue("--muted").trim();
+    ctx.strokeStyle = chart.options.scales.y.ticks.color;
+    ctx.globalAlpha = .58;
     ctx.lineWidth = 1;
-    ctx.moveTo(active[0].element.x, chartArea.top);
-    ctx.lineTo(active[0].element.x, chartArea.bottom);
+    ctx.moveTo(x, chartArea.top);
+    ctx.lineTo(x, chartArea.bottom);
     ctx.stroke();
+    ctx.fillStyle = chart.data.datasets[active[0].datasetIndex].borderColor;
+    ctx.globalAlpha = .18;
+    ctx.beginPath();
+    ctx.arc(x, y, 10, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   },
 };
+
+// Mark the actual time span, with room between labels even across a year
+// boundary. Never resample or shift the observations to fit the grid.
+function historyDateTicks(scale) {
+  const { min, max, chart } = scale;
+  if (!Number.isFinite(max - min) || max <= min) return;
+  const steps = Math.min(6, Math.max(2, Math.floor(chart.width / 134)));
+  const tickText = value => scale.options.ticks.callback.call(scale, value);
+  const endLabel = tickText(max);
+  const labels = new Set();
+  const ticks = [];
+  for (let i = 0; i <= steps; i++) {
+    const value = i === steps ? max : Math.round(min + (max - min) * i / steps);
+    const label = tickText(value);
+    if (labels.has(label) || (i !== steps && label === endLabel)) continue;
+    labels.add(label);
+    ticks.push({ value });
+  }
+  if (ticks.length > 1) scale.ticks = ticks;
+}
+
 // Explicit padded bounds can otherwise leave Chart.js with only one labeled gridline.
 function historyPriceTicks(scale) {
   const target = (scale.max - scale.min) / 4;
@@ -3491,47 +3593,64 @@ function historyPriceTicks(scale) {
   scale.ticks = Array.from({length: last - first + 1}, (_, i) => ({value: Number(((first + i) * step).toPrecision(12))}));
 }
 
-// Keep a phone chart full width. Try the same position above each price
-// guide first, then the other side of that guide if a line is in the way.
+// Prefer one edge for the entire mobile axis. Pick the edge with the most
+// space, then move individual labels only for an actual collision. Cache
+// the layout between pointer moves and during the initial chart reveal.
 function priceGuides(color) {
   return {
     id: "compactPriceGuides",
+    afterUpdate(chart) { chart.$priceLabels = null; },
     afterDatasetsDraw(chart) {
-      const { ctx, chartArea: area, scales: { y } } = chart;
+      const { ctx, scales: { y } } = chart;
       if (y.options.ticks.display) return;
       ctx.save();
       ctx.font = "12px -apple-system, BlinkMacSystemFont, system-ui, sans-serif";
       ctx.fillStyle = color;
+      ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      const lines = chart.getSortedVisibleDatasetMetas().map(meta => meta.data.filter(p => !p.skip));
-      const clear = (left, right, center) => lines.every(points => {
-        for (let i = 0; i < points.length; i++) {
-          const a = points[i], b = points[i + 1] || a;
-          if (a.x > right) break;
-          if (b.x < left) continue;
-          const slope = b.x === a.x ? 0 : (b.y - a.y) / (b.x - a.x);
-          const from = a.y + slope * Math.max(left - a.x, 0);
-          const to = b.y - slope * Math.max(b.x - right, 0);
-          if (center >= Math.min(from, to) - 12 && center <= Math.max(from, to) + 12) return false;
-        }
-        return true;
-      });
-      for (const [index, tick] of y.ticks.entries()) {
-        if (tick.label == null) continue;
-        const width = ctx.measureText(tick.label).width;
-        const guide = y.getPixelForTick(index);
-        const offsets = [guide - 10, guide + 10].filter(c => c >= area.top + 6 && c <= area.bottom - 6);
-        for (const x of [area.right - width - 3, area.left + 3]) {
-          const center = offsets.find(c => clear(x - 4, x + width + 4, c));
-          if (center == null) continue;
-          ctx.textAlign = "left";
-          ctx.fillText(tick.label, x, center);
-          break;
-        }
-      }
+      chart.$priceLabels ??= compactLabelLayout(chart);
+      for (const { label, x, center } of chart.$priceLabels) ctx.fillText(label, x, center);
       ctx.restore();
     },
   };
+}
+
+function compactLabelLayout(chart) {
+  const { ctx, chartArea: area, scales: { y } } = chart;
+  const lines = chart.getSortedVisibleDatasetMetas().map(meta => meta.data.filter(p => !p.skip));
+  const clear = (left, right, center) => lines.every(points => {
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i], b = points[i + 1] || a;
+      if (a.x > right) break;
+      if (b.x < left) continue;
+      // Monotone segments have control points at one and two thirds
+      // of the X interval. Sample the part under the text, not its chord.
+      const at = x => {
+        if (x <= a.x) return a.y;
+        if (x >= b.x) return b.y;
+        const t = (x - a.x) / (b.x - a.x), u = 1 - t;
+        if (!Number.isFinite(a.cp2y) || !Number.isFinite(b.cp1y)) return a.y * u + b.y * t;
+        return u ** 3 * a.y + 3 * u * t * (u * a.cp2y + t * b.cp1y) + t ** 3 * b.y;
+      };
+      const from = at(left);
+      const to = at(right);
+      if (center >= Math.min(from, to) - 12 && center <= Math.max(from, to) + 12) return false;
+    }
+    return true;
+  });
+  const choices = [];
+  for (const [index, tick] of y.ticks.entries()) {
+    if (tick.label == null) continue;
+    const width = ctx.measureText(tick.label).width;
+    const guide = y.getPixelForTick(index);
+    const offsets = [guide - 10, guide + 10].filter(c => c >= area.top + 6 && c <= area.bottom - 6);
+    choices.push([area.right - width - 3, area.left + 3].map(x => {
+      const center = offsets.find(c => clear(x - 4, x + width + 4, c));
+      return center == null ? null : { label: tick.label, x, center };
+    }));
+  }
+  const preferRight = choices.filter(([right]) => right).length >= choices.filter(([,left]) => left).length;
+  return choices.map(([right, left]) => preferRight ? right || left : left || right).filter(Boolean);
 }
 
 function historyChartFill({ chart, dataset }) {
@@ -3571,6 +3690,7 @@ async function mountPriceChart(item, history = historyForItem(item)) {
   const canvas = $("#positionChart", root);
   const collapsedPrices = canvas?.closest('[data-detail-tool="prices"]');
   if (!canvas || (collapsedPrices && !collapsedPrices.open)) return;
+  historyChartContext.set(canvas, { item, history });
   const model = displayHistoryCurrency(cardPriceHistoryWindow(item, history, state.chartRange), displayCurrency(), lastValidatedFxRate);
   const styles = getComputedStyle(document.body);
   const accent = styles.getPropertyValue("--history-stroke").trim() || "#087455";
@@ -3706,22 +3826,11 @@ async function mountPriceChart(item, history = historyForItem(item)) {
           type: "linear",
           min: model.start,
           max: model.end,
-          afterBuildTicks(scale) {
-            // An explicit "today" endpoint can share a day with a midnight tick.
-            // Remove duplicate labels, never the underlying observations.
-            const seen = new Set();
-            scale.ticks = scale.ticks.filter(({value}) => {
-              const date = dateLabel(value);
-              if (seen.has(date)) return false;
-              seen.add(date);
-              return true;
-            });
-          },
+          afterBuildTicks: historyDateTicks,
           grid: { display: false },
           border: { display: false },
           ticks: {
-            maxTicksLimit: 4,
-            stepSize: model.end - model.start >= 86_400_000 && model.end - model.start <= 7 * 86_400_000 ? 86_400_000 : undefined,
+            autoSkip: false,
             color: muted,
             padding: 6,
             align: "inner",
@@ -3978,7 +4087,7 @@ function renderExactSoldValue(item, context, sales, confirmSaved = false) {
     .filter((row) => row.sourceMarket === "ebay" && result.contributingEvidenceIds.includes(row.transactionKey) && safeMarketSourceUrl(row.sourceUrl, "ebay"))
     .sort((left, right) => String(right.soldAt).localeCompare(String(left.soldAt)))[0];
   const lastSoldLink = latestEbay
-    ? `<a class="inline-source-link" href="${esc(safeMarketSourceUrl(latestEbay.sourceUrl, "ebay"))}" target="_blank" rel="noopener noreferrer" aria-label="View eBay comp · ${esc(latestEbay.soldAt.slice(0, 10))} · ${money(latestEbay.amount, latestEbay.currency)}${latestEbay.outlierReview?.flagged ? " · differs from older comps" : " · comparable"}">View on eBay</a>`
+    ? `<a class="inline-source-link" href="${esc(safeMarketSourceUrl(latestEbay.sourceUrl, "ebay"))}" target="_blank" rel="noopener noreferrer" aria-label="View on eBay · ${esc(latestEbay.soldAt.slice(0, 10))} · ${money(latestEbay.amount, latestEbay.currency)}${latestEbay.outlierReview?.flagged ? " · differs from older comps" : " · comparable"}">View on eBay</a>`
     : "";
   const upstream = Array.isArray(sales?.upstreamExclusions)
     ? sales.upstreamExclusions
@@ -5011,8 +5120,8 @@ async function loadOffers(item, force = false) {
 
 // Animate stationary content, never the page containing fixed controls. Background
 // prices and filter changes refresh the current view without replaying its entrance.
-function revealWorkspace(route) {
-  if (motionPreference === "reduce" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+function revealWorkspace(route, sourceRect) {
+  if (!motionAllowed()) return;
   const panels = {
     dashboard: [".portfolio-hero", ".portfolio-history-head"],
     collection: [".view-tabs", ".ledger-tools"],
@@ -5022,6 +5131,22 @@ function revealWorkspace(route) {
     trade: [".trade-verdict", ".trade-sides"],
   }[route];
   const view = document.getElementById("view-" + route);
+  // Animate the destination in place. No duplicate photo, network request
+  // or layer over the controls, even when the new image loads slowly.
+  const frame = sourceRect && view?.querySelector(".detail-image");
+  if (frame && sourceRect.width > 0 && sourceRect.bottom > 0 && sourceRect.top < innerHeight) {
+    const to = frame.getBoundingClientRect();
+    if (to.width > 0 && to.height > 0) {
+      const x = sourceRect.x + sourceRect.width / 2 - to.x - to.width / 2;
+      const y = sourceRect.y + sourceRect.height / 2 - to.y - to.height / 2;
+      const fraction = Math.min(1, 180 / Math.max(1, Math.hypot(x, y)));
+      const scale = Math.max(.62, Math.min(1, sourceRect.height / to.height));
+      frame.animate?.([
+        { transform: `translate(${x * fraction}px,${y * fraction}px) scale(${scale})`, opacity: .24 },
+        { transform: "none", opacity: 1 },
+      ], { id: "mica-card-arrival", duration: 320, easing: "cubic-bezier(.19,.85,.24,1)" });
+    }
+  }
   panels?.forEach((selector, index) => {
     const panel = view?.querySelector(selector);
     if (!panel || panel.hidden) return;
@@ -5030,6 +5155,21 @@ function revealWorkspace(route) {
       { duration: 230, delay: index * 30, easing: "cubic-bezier(.2,.76,.21,1)", fill: "backwards" },
     );
   });
+}
+
+// Store only a stable button selector, never a private photo or a detached
+// ledger row. A price refresh can replace the row before Back is pressed.
+let detailOrigin = null;
+function rememberDetailOrigin(origin) {
+  const attr = ["data-open-position", "data-watch-id", "data-detail", "data-mover-id", "data-quick-card"]
+    .find(name => origin?.hasAttribute(name));
+  detailOrigin = attr ? {
+    route: state.route,
+    selector: `[${attr}="${CSS.escape(origin.getAttribute(attr))}"]`,
+    scrollY: window.scrollY,
+  } : null;
+  if (!attr || !motionAllowed()) return null;
+  return (origin.closest(".ledger-row") || origin).querySelector("img")?.getBoundingClientRect();
 }
 
 function routeTo(route, options = {}) {
@@ -5044,7 +5184,13 @@ function routeTo(route, options = {}) {
     $("#firstScanAnother").hidden = true;
   }
   const changed = state.route !== route;
-  if (route !== "detail") clearDetailFx();
+  const returning = state.route === "detail" && detailOrigin?.route === route ? detailOrigin : null;
+  const sourceRect = changed && route === "detail" ? rememberDetailOrigin(options.origin) : null;
+  if (route !== "detail") {
+    detailOrigin = null;
+    closeArtwork();
+    clearDetailFx();
+  }
   state.route = route;
   if (options.sidebarTarget) state.sidebarTarget = options.sidebarTarget;
   else if (route !== "detail")
@@ -5085,14 +5231,19 @@ function routeTo(route, options = {}) {
   if (route === "collection" && state.gradingActivityStatus === "idle")
     void refreshGradingActivity();
   if (route === "detail") renderDetail();
-  if (changed && !options.instant) revealWorkspace(route);
   // A newly selected workspace should never inherit the previous page's
   // scroll position. Smooth scrolling exposed half-rendered transitions.
   const collectionScroll =
     route === "collection" ? restoreCollectionViewState() : 0;
-  window.scrollTo({ top: collectionScroll, behavior: "auto" });
+  window.scrollTo({ top: returning?.scrollY ?? collectionScroll, behavior: "auto" });
+  if (changed && !options.instant) revealWorkspace(route, sourceRect);
   if (changed && options.focus !== false)
-    requestAnimationFrame(() => $("#main").focus({ preventScroll: true }));
+    requestAnimationFrame(() => {
+      if (state.route !== route || !$("#bottomSheet").hidden || document.querySelector("dialog[open]")) return;
+      const origin = returning && $(returning.selector, $("#view-" + route));
+      const target = origin && origin.getClientRects().length && !origin.disabled ? origin : $("#main");
+      target.focus({ preventScroll: true });
+    });
   const url =
     route === "dashboard"
       ? `/${location.search}`
@@ -5564,7 +5715,7 @@ function watchVersionPrompt(watch, copy) {
     </div><small role="alert" id="watchVersionError" hidden></small></section>`;
 }
 
-function openWatchlistDetail(item) {
+function openWatchlistDetail(item, origin = null) {
   if (!item) return;
   const source = ownedWatchSource(item);
   if (source) Object.assign(item, pricedWatch(item, source.exactSaleEvidence));
@@ -5585,7 +5736,7 @@ function openWatchlistDetail(item) {
   state.detailPricing = null;
   state.detailSales = null;
   state.detailValuationContext = valuationContextForItem(item);
-  routeTo("detail");
+  routeTo("detail", { origin });
   if (watchNeedsVersion(item)) return;
   if (item.cardState !== "sealed" && detailContextReady(state.detailValuationContext) &&
       !(item.cardState === "graded" && matchingSaleEvidence(item, state.detailValuationContext, item.exactSaleEvidence)))
@@ -5699,13 +5850,6 @@ function renderWatchlistRows() {
   });
   $("#resultCount").textContent =
     `${visible.length} watched item${visible.length === 1 ? "" : "s"}`;
-  $("#sortButton").firstChild.textContent =
-    {
-      "value-desc": "Most valuable first ",
-      name: "Name, A to Z ",
-      "updated-desc": "Recently updated ",
-      location: "Storage location ",
-    }[state.sort] || "Name, A to Z ";
   $("#cardLedger").innerHTML = visible
     .map((item) => {
       const hasTarget = item.targetPrice !== null;
@@ -5727,14 +5871,14 @@ function renderWatchlistRows() {
         : performance ? `${performance.changeMinor >= 0 ? "+" : "−"}${display(Math.abs(performance.changeMinor) / 100)} since watching`
         : item.exactSaleEvidence ? "Last eBay sold" : "Guide price";
       const context = watchContextLabel(item);
-      return `<article class="ledger-row watch-row" tabindex="0" role="button" aria-label="Open watched ${esc(item.name)} · ${esc(context)} · ${price == null ? esc(note) : esc(display(price))}" data-watch-id="${esc(item.watchlistId)}">
-      <img class="card-thumb" src="${esc(item.thumb)}" alt="${esc(item.name)} from ${esc(item.set)}" loading="lazy">
-      <div class="card-main"><div class="card-name-line"><span class="card-name">${esc(item.name)}</span>${targetReached && !pendingLabel ? '<span class="target-hit">Target reached</span>' : ""}</div><span class="card-set">${esc(item.set)} · ${esc(item.number)}${item.variant ? " · " + esc(item.variant) : ""}</span><div class="card-tags"><span class="micro-tag ${item.cardState === "graded" ? "graded" : ""}">${esc(context)}</span></div></div>
-      <div class="position-price-grid compact"><div class="holding-value"${!pendingLabel && price == null && item.cardState === "graded" ? " data-market-placeholder" : ""}>
+      return `<button type="button" class="ledger-row watch-row" data-watch-id="${esc(item.watchlistId)}">
+      <img class="card-thumb" src="${esc(item.thumb)}" alt="" loading="lazy">
+      <span class="card-main"><span class="card-name-line"><span class="card-name"><span class="sr-only">Open watched </span>${esc(item.name)}</span>${targetReached && !pendingLabel ? '<span class="target-hit">Target reached</span>' : ""}</span><span class="card-set">${esc(item.set)} · ${esc(item.number)}${item.variant ? " · " + esc(item.variant) : ""}</span><span class="card-tags"><span class="micro-tag ${item.cardState === "graded" ? "graded" : ""}">${esc(context)}</span></span></span>
+      <span class="position-price-grid compact"><span class="holding-value"${!pendingLabel && price == null && item.cardState === "graded" ? " data-market-placeholder" : ""}>
         ${price == null ? "" : `<span class="holding-amount"><strong class="row-value">${esc(display(price))}</strong></span>`}
         <span class="row-move none">${esc(note)}</span>
-      </div>${pendingLabel ? "" : renderCardPreviewTrend(item, { omitEmpty: true })}</div>
-    </article>`;
+      </span>${pendingLabel ? "" : renderCardPreviewTrend(item, { omitEmpty: true })}</span>
+    </button>`;
     })
     .join("");
   observeMarketPreviews(visible, true);
@@ -5745,29 +5889,21 @@ function renderWatchlistRows() {
     ? "You are not watching any cards yet"
     : "No watched items match";
   $("#collectionEmptyCopy").textContent = trulyEmpty
-    ? "Find a card or unopened product and choose Watch. Mica can tell you when it reaches the price you want."
+    ? "Choose Watch on a card or unopened product to set a price alert."
     : "Clear the search or filters.";
   $("#emptyAddCard").classList.toggle("hidden", !trulyEmpty);
   $("#emptyAddCard").textContent = trulyEmpty
     ? "Find an item to watch"
     : "Add your first item";
   $("#clearFilters").classList.toggle("hidden", trulyEmpty);
-  $("#filterLabel").textContent =
-    state.setFilter || state.conditionFilter ? "Filter · active" : "Filter";
   $$(".watch-row").forEach((row) => {
     const open = () =>
       openWatchlistDetail(
         state.watchlist.find(
           (item) => item.watchlistId === row.dataset.watchId,
-        ),
+        ), row,
       );
     row.addEventListener("click", open);
-    row.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        open();
-      }
-    });
   });
 }
 
@@ -5886,8 +6022,6 @@ function renderSetRows() {
   );
   $("#resultCount").textContent =
     `${groups.length} set${groups.length === 1 ? "" : "s"} in progress`;
-  $("#sortButton").firstChild.textContent =
-    state.sort === "value-desc" ? "Closest to complete " : "Name, A to Z ";
   $("#cardLedger").innerHTML = groups
     .map((group) => {
       const loading = state.setCatalogLoading.has(group.key);
@@ -6416,7 +6550,9 @@ async function mountPortfolioHistoryChart({
   });
   canvas.dataset.historyRevealKey = `portfolio:${state.session?.user?.id || "preview"}:${currency}:${marketMode}:${pnlMode}`;
   const dates = points.map(point => Date.parse(`${point.date}T00:00:00Z`));
-  const continuous = values.every(Number.isFinite) && continuousHistory(dates);
+  // A saved timeline can have empty days before the first price. They
+  // should not change the shape of the visible, uninterrupted portion.
+  const continuous = continuousHistory(dates.filter((_, i) => Number.isFinite(values[i])));
   portfolioChartInstance = new Chart(canvas, {
     type: "line",
     plugins: [historyChartReveal, priceGuides(muted), historyChartCursor],
@@ -6495,13 +6631,12 @@ async function mountPortfolioHistoryChart({
           type: "linear",
           grid: { display: false },
           border: { display: false },
+          afterBuildTicks: historyDateTicks,
           min: Date.parse(`${dateDomain?.start || chartDates[0]}T00:00:00Z`),
           max: Date.parse(`${dateDomain?.end || chartDates.at(-1)}T00:00:00Z`),
           ticks: {
             color: muted,
-            autoSkip: true,
-            stepSize: Date.parse(chartDates.at(-1)) - Date.parse(chartDates[0]) <= 7 * 86_400_000 ? 86_400_000 : undefined,
-            maxTicksLimit: 4,
+            autoSkip: false,
             align: "inner",
             maxRotation: 0,
             padding: 4,
@@ -6682,7 +6817,7 @@ function renderPortfolioHistory() {
       if (saved.length) points = portfolioHistoryRangePoints(saved, state.portfolioHistoryRange);
     }
     const complete = point => pnlMode ? point.historyComplete : point.valueComplete;
-    const key = JSON.stringify([state.session?.user?.id, currency, state.portfolioHistoryRange, pnlMode, points, needsConversion, state.displayFxStatus]);
+    const key = JSON.stringify([state.session?.user?.id, currency, state.portfolioHistoryRange, pnlMode, points, needsConversion, state.displayFxStatus, appearance]);
     if (portfolioRenderKey === key && $("#portfolioHistoryChart", root)) return;
     portfolioRenderKey = key;
     const latest = points.at(-1);
@@ -6702,7 +6837,7 @@ function renderPortfolioHistory() {
           ? "Loading recorded history"
           : "No recorded history in this range";
     const nativeRows = points.flatMap(point => point.native.map(group => `<tr><td>${esc(point.date)}</td><td>${esc(group.currency)}</td><td>${group.pricedUnits || group.knownZeroActive ? money(group.valueMinor / 100, group.currency) : "—"}</td><td>${group.comparableUnits || group.knownZeroActive ? money(group.unrealizedMinor / 100, group.currency) : "—"}</td></tr>`)).join("");
-    const nativeDetails = `<details class="portfolio-native-history"><summary>Chart details &amp; original amounts</summary>${controls}<div class="history-table-scroll"><table><caption>Recorded dates · original known value and unrealized P/L before display conversion</caption><thead><tr><th scope="col">Date</th><th scope="col">Currency</th><th scope="col">Value</th><th scope="col">P/L</th></tr></thead><tbody>${nativeRows}</tbody></table></div></details>`;
+    const nativeDetails = `<details class="portfolio-native-history"><summary>Chart details &amp; original amounts</summary>${controls}<div class="history-table-scroll" tabindex="0" role="region" aria-label="Portfolio history"><table><caption>Recorded dates · original known value and unrealized P/L before display conversion</caption><thead><tr><th scope="col">Date</th><th scope="col">Currency</th><th scope="col">Value</th><th scope="col">P/L</th></tr></thead><tbody>${nativeRows}</tbody></table></div></details>`;
     const metrics = latest
       ? pnlMode
         ? `<div><span>Known unrealized P/L</span><strong>${latest.comparableUnits ? money(latest.unrealizedMinor / 100, currency) : latest.knownZeroActive ? money(0, currency) : "—"}${latest.unrealizedPercent === null ? "" : ` (${latest.unrealizedPercent.toFixed(1)}%)`}</strong></div><div><span>Known realized P/L</span><strong>${latest.knownRealizedSales ? money(latest.realizedMinor / 100, currency) : "—"}</strong></div>`
@@ -7073,7 +7208,7 @@ function renderPortfolioPnl() {
   const output = $("#portfolioReturn");
   const note = $("#portfolioPnlNote");
   const color = (amount) => { output.dataset.pnlSign = note.dataset.pnlSign = amount == null ? "unknown" : amount >= 0 ? "positive" : "negative"; };
-  $("#portfolioPnlLabel").textContent = { all: "All time", "1m": "Month", ytd: "YTD", "1y": "Year", "1d": "Day" }[state.portfolioPnlRange];
+  $("#portfolioPnlRange").value = state.portfolioPnlRange;
   if (displayPortfolioView(state.portfolioView, displayCurrency(), lastValidatedFxRate)?.fxUnavailable) {
     output.textContent = "—"; note.textContent = "Currency conversion unavailable"; color(null); return;
   }
@@ -7103,45 +7238,6 @@ function renderPortfolioPnl() {
   color(change);
 }
 
-function renderSoftwareModeHome() {
-  const dashboard = $("#view-dashboard");
-  const chart = $("#portfolioHistory");
-  const kpis = $("#view-dashboard > .dashboard-kpis");
-  const details = $("#dashboardMoneyDetails");
-  if (chart && kpis) {
-    dashboard.insertBefore(chart, kpis);
-    const hero = $("#portfolioValue")?.closest("article");
-    if (hero) { hero.classList.add("portfolio-hero"); dashboard.insertBefore(hero, chart); }
-  }
-  const accounting = $("#dashboardAccountingKpis");
-  for (const id of ["ownedCount", "gradedOwnedCount", "sealedOwnedCount"]) {
-    const card = $(`#${id}`)?.closest("article");
-    if (card && accounting) accounting.append(card);
-  }
-  const returnMetric = $("#portfolioReturn")?.parentElement;
-  if (returnMetric && kpis) {
-    returnMetric.classList.add("portfolio-return-summary");
-    $("#portfolioValue")?.closest("article")?.append(returnMetric);
-    const picker = $("#portfolioPnlRange");
-    picker.value = state.portfolioPnlRange;
-    picker.onchange = () => { state.portfolioPnlRange = picker.value; renderPortfolioPnl(); };
-    renderPortfolioPnl();
-  }
-  const panel = $(".portfolio-detail-panel");
-  if (panel && details) details.append(panel);
-  const supportingCards = $(".dashboard-owned-tools");
-  if (supportingCards && kpis) kpis.after(supportingCards);
-  if ($(".dashboard-analytics-grid")) $(".dashboard-analytics-grid").hidden = true;
-  if (details) { details.open = false; dashboard.append(details); }
-  const business = $("#dashboardBusinessPerformance")?.closest("section");
-  if (business) business.hidden = true;
-  const modeHome = $("#softwareModeHome");
-  if (modeHome) { modeHome.replaceChildren(); modeHome.hidden = true; }
-  if ($("#dashboardTitle")) $("#dashboardTitle").textContent = "Portfolio";
-  if ($("#dashboardSubtitle")) $("#dashboardSubtitle").textContent = "Your collection, over time";
-  if ($("#dashboardHighestTitle")) $("#dashboardHighestTitle").textContent = "Most valuable";
-}
-
 function renderDashboardHighlights() {
   const highest = $("#dashboardHighestCards");
   const activity = $("#dashboardRecentActivity");
@@ -7154,7 +7250,7 @@ function renderDashboardHighlights() {
     highest.innerHTML = notice;
     activity.innerHTML = notice;
     business.innerHTML = notice;
-    renderSoftwareModeHome();
+    renderPortfolioPnl();
     return;
   }
   const savedHoldings = collector && hasPortfolioValue(state.portfolioView) ? state.portfolioView.dashboard?.holdings : null;
@@ -7252,10 +7348,10 @@ function renderDashboardHighlights() {
         const item = state.items.find(
           (candidate) => candidate.uid === button.getAttribute("data-detail"),
         );
-        if (item) openCardDetail(item, true);
+        if (item) openCardDetail(item, true, null, null, button);
       }),
     );
-  renderSoftwareModeHome();
+  renderPortfolioPnl();
 }
 
 function currentOrganizationView() {
@@ -7863,8 +7959,81 @@ function updateCollectionRows(markup) {
   }
 }
 
+// Give the same sorting choices in the list and in the full filter sheet.
+// The large-inventory endpoint and set progress support different orders.
+function syncSortOptions(sort, view, selected) {
+  const sets = view === "sets";
+  const value = $('option[value="value-desc"]', sort);
+  const recent = $('option[value="updated-desc"]', sort);
+  value.disabled = state.largeInventory.active && view !== "watchlist";
+  value.textContent = sets ? "Closest to complete" : "Highest value";
+  recent.disabled = recent.hidden = sets;
+  sort.value = sets && selected !== "name" ? "value-desc" : selected;
+  if (sort.selectedIndex < 0 || sort.selectedOptions[0]?.disabled) sort.value = "name";
+}
+
+function syncCollectionTools() {
+  const sets = state.ledgerView === "sets";
+  const watching = state.ledgerView === "watchlist";
+  syncSortOptions($("#sortButton"), state.ledgerView, state.sort);
+
+  // Only show extra criteria. The current tab and the text in Search
+  // already explain themselves. Never include private organization IDs.
+  const entries = [];
+  const add = (key, label) => {
+    if (state[key] != null && state[key] !== "") entries.push([key, label ?? state[key]]);
+  };
+  if (!sets) {
+    const view = {favorites: "Favorites", "for-sale": "For sale", unpriced: "Missing price", graded: "Graded"}[state.ledgerView];
+    if (view) add("ledgerView", view);
+    if (state.conditionFilter && (state.ledgerView !== "all" || !["Graded", "Sealed"].includes(state.conditionFilter))) {
+      add("conditionFilter", { Raw: "Ungraded", Graded: "Graded", Sealed: "Unopened" }[state.conditionFilter] || conditionLabel(state.conditionFilter));
+    }
+    add("setFilter");
+    if (state.languageFilter) add("languageFilter", languageName(state.languageFilter));
+    add("graderFilter");
+    add("gradeFilter", `Grade ${state.gradeFilter}`);
+    add("performanceFilter", {gain:"Gain", loss:"Loss", unknown:"Unknown return"}[state.performanceFilter]);
+    if (state.acquisitionFilter) add("acquisitionFilter", state.acquisitionFilter.replaceAll("_", " "));
+    add("minimumValue", `Value ≥ ${state.minimumValue}`);
+    add("maximumValue", `Value ≤ ${state.maximumValue}`);
+    if (!watching) {
+      add("movementFilter", {rising:"Rising", falling:"Falling", flat:"Flat"}[state.movementFilter]);
+      add("coverageFilter", state.coverageFilter === "missing" ? "Missing price" : "Stale price");
+      add("minimumProfitLoss", `Return ≥ ${state.minimumProfitLoss}`);
+      add("maximumProfitLoss", `Return ≤ ${state.maximumProfitLoss}`);
+      add("purchaseDateFrom", `Bought from ${state.purchaseDateFrom}`);
+      add("purchaseDateTo", `Bought through ${state.purchaseDateTo}`);
+      if (state.groupBy && state.groupBy !== "none") add("groupBy", `By ${state.groupBy === "condition" ? "condition or grade" : state.groupBy}`);
+    }
+  }
+  const applied = $("#appliedFilters");
+  applied.hidden = !entries.length;
+  $("#filterLabel").textContent = entries.length ? `Filter · ${entries.length}` : "Filter";
+  const key = JSON.stringify(entries);
+  if (applied.dataset.filters === key) return;
+  applied.dataset.filters = key;
+  applied.replaceChildren(...entries.map(([field, label], index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.setAttribute("aria-label", `Remove filter: ${label}`);
+    button.onclick = () => {
+      state[field] = field === "ledgerView" ? "all" : field === "groupBy" ? "none" : "";
+      saveCollectionViewState();
+      if (state.largeInventory.active && state.ledgerView !== "watchlist") {
+        syncCollectionTools();
+        void refreshLargeCollectionPage();
+      } else renderCollection();
+      (applied.children[index] || applied.lastElementChild || $("#filterButton")).focus({preventScroll:true});
+    };
+    return button;
+  }));
+}
+
 function renderCollection() {
   syncTabs();
+  syncCollectionTools();
   renderCollectionOrganization();
   $("#filterButton").classList.remove("hidden");
   const sellerDesk = $("#sellerDesk");
@@ -8348,7 +8517,10 @@ function renderCollection() {
     (sum, item) => sum + Number(item.quantity || 0),
     0,
   );
-  const groupedLabel = `${windowed.total} item${windowed.total === 1 ? "" : "s"} · ${visibleCopies} cop${visibleCopies === 1 ? "y" : "ies"}`;
+  const itemCount = `${windowed.total} item${windowed.total === 1 ? "" : "s"}`;
+  const groupedLabel = visibleCopies === windowed.total
+    ? itemCount
+    : `${itemCount} · ${visibleCopies} cop${visibleCopies === 1 ? "y" : "ies"}`;
   $("#resultCount").textContent = state.largeInventory.active
     ? state.largeInventory.loading
       ? "Loading matching inventory…"
@@ -8366,13 +8538,6 @@ function renderCollection() {
     state.items.length >= LARGE_INVENTORY_RENDER_LIMIT
       ? "Narrow filters to continue"
       : `${state.largeInventory.loading ? "Loading" : "Show"} ${Math.min(100, remaining)} more · ${remaining.toLocaleString()} remaining`;
-  $("#sortButton").firstChild.textContent =
-    {
-      "value-desc": "Most valuable first ",
-      name: "Name, A to Z ",
-      "updated-desc": "Recently updated ",
-      location: "Storage location ",
-    }[state.sort] || "Name, A to Z ";
   const copyGroups = new Map();
   const displayedRows = [];
   const groupedCopyKeys = new Set();
@@ -8452,7 +8617,7 @@ function renderCollection() {
       ${state.bulkMode ? "" : `<button class="ledger-favorite${favorite ? " selected" : ""}" type="button" data-toggle-favorite="${esc(item.uid)}" aria-pressed="${String(favorite)}" aria-label="${favorite ? "Remove from favorites" : "Add to favorites"}">${favoriteIcon}</button>`}
       <img class="card-thumb" data-source-key="${esc(privateCollectionPhoto(item) || item.thumb || item.image || "./icons/icon.svg")}"${privateCollectionPhoto(item) ? " data-private-photo" : ""} src="${esc(privateCollectionPhoto(item) || item.thumb || item.image || "./icons/icon.svg")}" data-fallback="${esc(item.image || "./icons/icon.svg")}" alt="${esc(item.name)} from ${esc(item.set)}" loading="lazy">
       <div class="card-main"><div class="card-name-line"><span class="card-name">${esc(item.name)}</span>${activeCopies > 1 ? `<span class="quantity">×${activeCopies}</span>` : ""}</div><span class="card-set">${esc(item.set)} · ${esc(item.number || "Number unavailable")}</span><div class="card-tags">${tags.map((tag, i) => `<span class="micro-tag ${i === 0 && item.gradingCompany ? "graded" : ""}">${esc(tag)}</span>`).join("")}</div></div>
-      <div class="position-price-grid compact" aria-label="Card value"><div class="holding-value"${!state.bulkMode && total == null && item.cardState === "graded" && item.status !== "archived" ? " data-market-placeholder" : ""}><span class="holding-amount"><small class="${copyGroup?.copies.length > 1 || activeCopies > 1 ? "" : "sr-only"}">${copyGroup?.copies.length > 1 ? "Each" : activeCopies > 1 ? "Total" : "Value"}</small><strong title="${esc(displayPriceSource(copyGroup?.copies.length > 1 ? portfolioUnitPrice(item) : total, item.currency))}">${total == null ? "—" : individualPriceMoney(copyGroup?.copies.length > 1 ? portfolioUnitPrice(item) : total, item.currency)}</strong></span>${movementLabel ? `<span class="row-move ${moveClass}" title="Gain/loss since purchase">${esc(movementLabel)}</span>` : ""}</div>${renderCardPreviewTrend(item)}</div>
+      <div class="position-price-grid compact" role="group" aria-label="Card value"><div class="holding-value"${!state.bulkMode && total == null && item.cardState === "graded" && item.status !== "archived" ? " data-market-placeholder" : ""}><span class="holding-amount"><small class="${copyGroup?.copies.length > 1 || activeCopies > 1 ? "" : "sr-only"}">${copyGroup?.copies.length > 1 ? "Each" : activeCopies > 1 ? "Total" : "Value"}</small><strong title="${esc(displayPriceSource(copyGroup?.copies.length > 1 ? portfolioUnitPrice(item) : total, item.currency))}">${total == null ? "—" : individualPriceMoney(copyGroup?.copies.length > 1 ? portfolioUnitPrice(item) : total, item.currency)}</strong></span>${movementLabel ? `<span class="row-move ${moveClass}" title="Gain/loss since purchase">${esc(movementLabel)}</span>` : ""}</div>${renderCardPreviewTrend(item)}</div>
       <div class="price-cell">${item.pricingStatus === "stale" || total == null ? `<span class="row-unit price-provenance">${item.pricingStatus === "stale" ? "Older price" : "Price unavailable"}</span>` : ""}</div>${state.bulkMode ? "" : `<div class="ledger-row-actions">${canDigitalGrade ? `<button class="ledger-grade-action" type="button" data-digital-grade="${esc(item.uid)}" aria-label="${item.digitalGrade ? "Regrade" : "Digitally grade"} ${esc(item.name)}"><svg class="ledger-grade-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="m8 12 3 3 5-6"/></svg><span>${item.digitalGrade ? `Regrade · DG ${esc(dgNumber || "")}` : "Digital grade"}</span></button>` : ""}<button class="ledger-quick-add" type="button" data-add-purchase="${esc(item.uid)}" aria-label="Add another ${esc(item.name)}">+</button></div>`}
     </article>`;
   };
@@ -8479,29 +8644,6 @@ function renderCollection() {
   $("#emptyAddCard").classList.toggle("hidden", !trulyEmpty);
   $("#emptyAddCard").textContent = "Add your first item";
   $("#clearFilters").classList.toggle("hidden", trulyEmpty);
-  const activeFilterCount =
-    (state.ledgerView !== "all" ? 1 : 0) +
-    (state.setFilter ? 1 : 0) +
-    (state.conditionFilter ? 1 : 0) +
-    (state.labelFilter ? 1 : 0) +
-    (state.collectionFilter ? 1 : 0) +
-    (state.locationFilter ? 1 : 0) +
-    (state.languageFilter ? 1 : 0) +
-    (state.graderFilter ? 1 : 0) +
-    (state.gradeFilter ? 1 : 0) +
-    (state.performanceFilter ? 1 : 0) +
-    (state.movementFilter ? 1 : 0) +
-    (state.coverageFilter ? 1 : 0) +
-    (state.acquisitionFilter ? 1 : 0) +
-    (state.minimumValue !== "" ? 1 : 0) +
-    (state.maximumValue !== "" ? 1 : 0) +
-    (state.minimumProfitLoss !== "" ? 1 : 0) +
-    (state.maximumProfitLoss !== "" ? 1 : 0) +
-    (state.purchaseDateFrom ? 1 : 0) +
-    (state.purchaseDateTo ? 1 : 0);
-  $("#filterLabel").textContent = activeFilterCount
-    ? `Filter · ${activeFilterCount}`
-    : "Filter";
   syncBulkControls();
   $$(".ledger-row").forEach((row) => {
     if (!state.bulkMode) return;
@@ -8516,7 +8658,7 @@ function renderCollection() {
     button.onclick = () =>
       openCardDetail(
         state.items.find((item) => item.uid === button.dataset.openPosition),
-        true,
+        true, null, null, button,
       ),
   );
   $$("[data-add-purchase]").forEach((button) =>
@@ -8567,7 +8709,7 @@ function openAnotherPhysicalCopy(item) {
   });
 }
 
-function openCardDetail(card, preferOwned = false, initialContext = null, scanDraft = null) {
+function openCardDetail(card, preferOwned = false, initialContext = null, scanDraft = null, origin = null) {
   if (!card) return;
   clearDetailFx();
   state.detailScanDraft = scanDraft;
@@ -8590,7 +8732,7 @@ function openCardDetail(card, preferOwned = false, initialContext = null, scanDr
   if (!owned && state.detailValuationContext.cardState === "raw" && !state.detailValuationContext.condition)
     state.detailValuationContext = { ...state.detailValuationContext, condition: "Near Mint", referenceOnly: true };
   const waitingForPrinting = scanNeedsPrintingReview(card, state.detailValuationContext);
-  routeTo("detail");
+  routeTo("detail", { origin });
   if ((owned || card).cardState === "sealed") {
     void loadSealedDetailPricing(owned || card);
     if (owned) void loadOwnedCollectionAttachments(owned);
@@ -9932,12 +10074,15 @@ function restoreDetailValuationFocus(focusId) {
     )
       return;
     control.focus({ preventScroll: true });
-    const stickyAction = $(".detail-sticky-action");
-    if (!stickyAction) return;
+    const bar = $(".detail-navigation");
+    const actions = $(".detail-sticky-action, .owned-actions", bar);
+    if (!actions) return;
     const controlBounds = control.getBoundingClientRect();
-    const stickyBounds = stickyAction.getBoundingClientRect();
-    const overlap = controlBounds.bottom - stickyBounds.top;
-    if (overlap > 0) window.scrollBy({ top: overlap + 12, behavior: "auto" });
+    const docked = getComputedStyle(actions).position === "fixed";
+    const top = (getComputedStyle(bar).position === "sticky" ? bar : $(".app-header")).getBoundingClientRect().bottom;
+    const bottom = docked ? actions.getBoundingClientRect().top : innerHeight;
+    const offset = Math.max(0, controlBounds.bottom - bottom + 12) || Math.min(0, controlBounds.top - top - 12);
+    if (offset) window.scrollBy({ top: offset, behavior: "instant" });
   });
 }
 
@@ -9956,6 +10101,95 @@ function renderDetailPreservingValuationFocus() {
 function scanPreviewPhoto(options) {
   const photo = options?.photoDataUrl;
   return typeof photo === "string" && /^data:image\/(?:jpeg|png|webp);base64,/.test(photo) ? photo : "";
+}
+
+// Use the decoded image already on screen. A signed or local photo never
+// needs another network request, a stored copy, or an exportable URL.
+function closeArtwork() {
+  const viewer = $("#cardViewer");
+  if (!viewer?.open) return;
+  viewer.close();
+  clearArtwork(viewer);
+}
+
+function clearArtwork(viewer) {
+  if (viewer.open) return;
+  const canvas = $("canvas", viewer);
+  canvas.width = canvas.height = 0;
+  canvas.removeAttribute("aria-label");
+  canvas.onclick = canvas.onpointerdown = canvas.onpointermove = canvas.onlostpointercapture = null;
+  viewer.onclick = null;
+  viewer.removeAttribute("data-zoom");
+  $("#viewerTitle").textContent = "";
+  $("#viewerZoom").onclick = null;
+  $("#viewerClose").onclick = null;
+}
+
+function inspectArtwork(image, title) {
+  const viewer = $("#cardViewer");
+  if (!viewer?.showModal || viewer.open || !image.isConnected || !image.naturalWidth) return;
+  const viewport = $(".artwork-viewport", viewer);
+  const canvas = $("canvas", viewport);
+  const scale = Math.min(1, 2560 / Math.max(image.naturalWidth, image.naturalHeight));
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) { clearArtwork(viewer); toast("Image preview unavailable"); return; }
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  canvas.setAttribute("aria-label", image.alt);
+  canvas.style.setProperty("--artwork-ratio", canvas.width / canvas.height);
+  $("#viewerTitle").textContent = title;
+  const zoom = $("#viewerZoom");
+  zoom.textContent = "Zoom in";
+  viewport.tabIndex = -1;
+  // Touch/trackpads use native scrolling. A mouse can also grab the enlarged image.
+  let start;
+  let dragged = false;
+  canvas.onpointerdown = event => {
+    dragged = false;
+    if (event.pointerType !== "mouse" || event.button !== 0 || !viewer.hasAttribute("data-zoom")) return;
+    start = { x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop };
+    canvas.setPointerCapture(event.pointerId);
+  };
+  canvas.onpointermove = event => {
+    if (!start || !canvas.hasPointerCapture(event.pointerId)) return;
+    const dx = event.clientX - start.x, dy = event.clientY - start.y;
+    if (!dragged && Math.hypot(dx, dy) < 4) return;
+    dragged = true;
+    viewport.scrollLeft = start.left - dx;
+    viewport.scrollTop = start.top - dy;
+  };
+  canvas.onlostpointercapture = () => { start = null; };
+  const toggleZoom = event => {
+    if (event.target === canvas && dragged) return;
+    const zooming = !viewer.hasAttribute("data-zoom");
+    const bounds = canvas.getBoundingClientRect();
+    const onImage = event.target === canvas;
+    const x = onImage ? (event.clientX - bounds.left) / bounds.width : .5;
+    const y = onImage ? (event.clientY - bounds.top) / bounds.height : .5;
+    viewer.toggleAttribute("data-zoom", zooming);
+    viewport.tabIndex = zooming ? 0 : -1;
+    zoom.textContent = zooming ? "Zoom out" : "Zoom in";
+    viewport.scrollLeft = zooming ? canvas.offsetWidth * x - viewport.clientWidth / 2 : 0;
+    viewport.scrollTop = zooming ? canvas.offsetHeight * y - viewport.clientHeight / 2 : 0;
+    if (zooming && event.detail === 0) viewport.focus({ preventScroll: true });
+    if (motionAllowed()) canvas.animate([{ opacity: .8 }, { opacity: 1 }], { duration: 140 });
+  };
+  canvas.onclick = zoom.onclick = toggleZoom;
+  $("#viewerClose").onclick = closeArtwork;
+  viewer.onclick = event => {
+    if (event.target === viewer || event.target === viewport) closeArtwork();
+  };
+  viewer.onclose = () => {
+    clearArtwork(viewer);
+    // A refresh may have replaced the button Safari originally focused.
+    if (state.route === "detail" && [document.body, $("#main")].includes(document.activeElement))
+      $("#inspectArtwork")?.focus({ preventScroll: true });
+  };
+  viewer.showModal();
+  if (motionAllowed()) canvas.animate([
+    { opacity: .65, transform: "scale(.93)" }, { opacity: 1, transform: "none" },
+  ], { duration: 240, easing: "cubic-bezier(.15,.79,.25,1)" });
 }
 
 function renderDetail() {
@@ -10032,6 +10266,11 @@ function renderDetail() {
   const historyFailed = baseItem.historyStatus === "unavailable" || ["error", "unconfigured", "plan_required"].includes(sales?.salesStatus);
   const detailRoot = $("#detailContent");
   const detailKey = String(item.uid || item.id || state.detailId);
+  if (detailRoot.dataset.itemKey !== detailKey) closeArtwork();
+  const focusedAction = detailRoot.dataset.itemKey === detailKey
+    ? document.activeElement?.closest("#detailContent .detail-navigation button")?.id : null;
+  const arrival = detailRoot.dataset.itemKey === detailKey &&
+    $(".detail-image", detailRoot)?.getAnimations?.().find(animation => animation.id === "mica-card-arrival");
   const openTools =
     detailRoot.dataset.itemKey === detailKey
       ? new Set(
@@ -10153,7 +10392,7 @@ function renderDetail() {
     item.cost = copyAcquisitionCost;
   }
   const copyNavigation = copyGroup
-    ? `<section class="copy-navigation${copyGroup.copies.length === 1 ? " single-copy" : ""}" aria-labelledby="copyNavigationTitle"><div class="copy-navigation-head"><div><span>Physical copies</span><strong id="copyNavigationTitle">Copy ${copyGroup.selectedIndex + 1} of ${copyGroup.copies.length}</strong><small>${copyGroup.activeCount} active · ${copyGroup.copies.length - copyGroup.activeCount} sold${copyGroup.copies.length > 1 ? " · swipe to switch" : ""}</small></div><div><button type="button" id="previousCopyButton" aria-label="Previous physical copy" ${copyGroup.copies.length < 2 ? "disabled" : ""}>←</button><button type="button" id="nextCopyButton" aria-label="Next physical copy" ${copyGroup.copies.length < 2 ? "disabled" : ""}>→</button></div></div><div class="copy-navigation-strip" role="list" aria-label="Copies in this graded context">${copyGroup.copies.map((copy, index) => `<button type="button" role="listitem" data-copy-id="${esc(copy.uid)}" aria-current="${copy.uid === item.uid ? "true" : "false"}"><strong>Copy ${index + 1}</strong><span>${Number(copy.quantity) === 1 ? "Active" : "Sold"}${copy.certificationNumber ? ` · cert ${esc(copy.certificationNumber)}` : " · no cert"}</span></button>`).join("")}</div><div class="copy-facts"><div><span>Status</span><strong>${copyStatus}</strong></div><div><span>Certificate</span><strong>${esc(item.certificationNumber || "Not recorded")}</strong></div><div><span>Grade</span><strong>${esc(`${item.gradingCompany} ${item.grade}${item.gradeQualifier ? ` · ${item.gradeQualifier}` : ""}`)}</strong></div><div><span>Record source</span><strong>${item.gradeClaimSource === "official" ? "Official provider" : "User entered · not provider verified"}</strong></div><div><span>Acquired</span><strong>${esc(item.purchaseDate || "Not recorded")}</strong></div><div><span>Paid</span><strong>${item.costBasis == null ? "Not recorded" : money(item.costBasis, item.currency)}</strong></div></div></section>`
+    ? `<section class="copy-navigation${copyGroup.copies.length === 1 ? " single-copy" : ""}" aria-labelledby="copyNavigationTitle"><div class="copy-navigation-head"><div><span>Physical copies</span><strong id="copyNavigationTitle">Copy ${copyGroup.selectedIndex + 1} of ${copyGroup.copies.length}</strong><small>${copyGroup.activeCount} active · ${copyGroup.copies.length - copyGroup.activeCount} sold${copyGroup.copies.length > 1 ? " · swipe to switch" : ""}</small></div><div><button type="button" id="previousCopyButton" aria-label="Previous physical copy" ${copyGroup.copies.length < 2 ? "disabled" : ""}>←</button><button type="button" id="nextCopyButton" aria-label="Next physical copy" ${copyGroup.copies.length < 2 ? "disabled" : ""}>→</button></div></div><div class="copy-navigation-strip" role="group" aria-label="Copies in this graded context">${copyGroup.copies.map((copy, index) => `<button type="button" data-copy-id="${esc(copy.uid)}" aria-current="${copy.uid === item.uid ? "true" : "false"}"><strong>Copy ${index + 1}</strong><span>${Number(copy.quantity) === 1 ? "Active" : "Sold"}${copy.certificationNumber ? ` · cert ${esc(copy.certificationNumber)}` : " · no cert"}</span></button>`).join("")}</div><div class="copy-facts"><div><span>Status</span><strong>${copyStatus}</strong></div><div><span>Certificate</span><strong>${esc(item.certificationNumber || "Not recorded")}</strong></div><div><span>Grade</span><strong>${esc(`${item.gradingCompany} ${item.grade}${item.gradeQualifier ? ` · ${item.gradeQualifier}` : ""}`)}</strong></div><div><span>Record source</span><strong>${item.gradeClaimSource === "official" ? "Official provider" : "User entered · not provider verified"}</strong></div><div><span>Acquired</span><strong>${esc(item.purchaseDate || "Not recorded")}</strong></div><div><span>Paid</span><strong>${item.costBasis == null ? "Not recorded" : money(item.costBasis, item.currency)}</strong></div></div></section>`
     : "";
   const backLabel =
     {
@@ -10203,7 +10442,7 @@ function renderDetail() {
     ? selectedGain / (Number(item.allocatedSoldCost) * 100) * 100
     : performance?.returnPercent;
   const performanceSummary = owned
-    ? `<div class="detail-performance" aria-label="Selected copy performance"><span>${Number(item.quantity) === 0 ? "Realized P/L" : "Profit or loss"}</span><strong>${selectedReturn == null ? "—" : (selectedReturn >= 0 ? "+" : "") + selectedReturn.toFixed(1) + "%"}</strong><span>${selectedGain == null ? "Purchase cost or matching value missing" : individualPriceMoney(selectedGain / 100, item.currency)}</span></div>`
+    ? `<div class="detail-performance" role="group" aria-label="Selected copy performance"><span>${Number(item.quantity) === 0 ? "Realized P/L" : "Profit or loss"}</span><strong>${selectedReturn == null ? "—" : (selectedReturn >= 0 ? "+" : "") + selectedReturn.toFixed(1) + "%"}</strong><span>${selectedGain == null ? "Purchase cost or matching value missing" : individualPriceMoney(selectedGain / 100, item.currency)}</span></div>`
     : "";
   const unitNoun = sealed ? "product" : "card";
   const incompleteLot =
@@ -10216,9 +10455,12 @@ function renderDetail() {
   const favorite =
     owned &&
     (item.tags || []).some((tag) => String(tag).toLowerCase() === "favorites");
-  const action = owned
-    ? `<div class="owned-banner"><div><span>${Number(item.quantity) === 0 ? "Sold copy" : item.status === "listed" ? "Listed for sale" : "In your collection"}</span><strong>${physicalCopy ? `${copyGroup.activeCount} active ${copyGroup.activeCount === 1 ? "copy" : "copies"}` : `${item.quantity} owned`} · ${ownedValuationPrice == null ? "Current price unavailable" : `${individualPriceMoney(ownedValuationPrice, owned.currency)} each`}</strong></div><div class="owned-actions"><button class="favorite-heart${favorite ? " selected" : ""}" id="favoriteCopyButton" type="button" aria-pressed="${String(favorite)}" aria-label="${favorite ? "Remove from favorites" : "Add to favorites"}">${favoriteIcon}</button><button id="duplicateCopyButton" type="button">Add copy</button><button id="editCopyButton" type="button">Edit</button></div></div>${physicalCopy && copyGroup.copies.length === 1 ? `<details class="single-copy-details"><summary>Your copy</summary>${copyNavigation}</details>` : copyNavigation}${!sealed && !item.gradingCompany && item.status === "owned" ? `<section class="detail-digital-grade"><div><span>${item.digitalGrade ? "Digital grade" : "Ungraded card"}</span><strong>${item.digitalGrade ? `DG ${esc(dgNumber || `${item.digitalGrade.low}–${item.digitalGrade.high}`)}` : "Check condition before you submit"}</strong><small>${item.digitalGrade ? "Your latest photo estimate" : "Four guided views · one uninterrupted grader"}</small></div><button id="detailDigitalGradeButton" type="button">${item.digitalGrade ? "Regrade" : "Digital grade"}</button></section>` : ""}`
+  const primaryActions = owned
+    ? `<div class="owned-actions"><button class="favorite-heart${favorite ? " selected" : ""}" id="favoriteCopyButton" type="button" aria-pressed="${String(favorite)}" aria-label="${favorite ? "Remove from favorites" : "Add to favorites"}">${favoriteIcon}</button><button id="editCopyButton" type="button">Edit</button><button id="duplicateCopyButton" type="button">Add copy</button></div>`
     : state.detailScanDraft ? `<div class="detail-sticky-action scan-add-action"><button id="addLibraryButton" type="button">${sealed ? "Add product" : "Add card"}</button></div>` : `<div class="detail-sticky-action split"><button class="secondary" id="watchCardButton" type="button">${watched ? "Edit watch" : sealed ? "Watch product" : "Watch card"}</button><button id="addLibraryButton" type="button">Add card</button></div>`;
+  const action = owned
+    ? `<div class="owned-banner"><div><span>${Number(item.quantity) === 0 ? "Sold copy" : item.status === "listed" ? "Listed for sale" : "In your collection"}</span><strong>${physicalCopy ? `${copyGroup.activeCount} active ${copyGroup.activeCount === 1 ? "copy" : "copies"}` : `${item.quantity} owned`} · ${ownedValuationPrice == null ? "Current price unavailable" : `${individualPriceMoney(ownedValuationPrice, owned.currency)} each`}</strong></div></div>${physicalCopy && copyGroup.copies.length === 1 ? `<details class="single-copy-details"><summary>Your copy</summary>${copyNavigation}</details>` : copyNavigation}${!sealed && !item.gradingCompany && item.status === "owned" ? `<section class="detail-digital-grade"><div><span>${item.digitalGrade ? "Digital grade" : "Ungraded card"}</span><strong>${item.digitalGrade ? `DG ${esc(dgNumber || `${item.digitalGrade.low}–${item.digitalGrade.high}`)}` : "Check condition before you submit"}</strong><small>${item.digitalGrade ? "Your latest photo estimate" : "Four guided views · one uninterrupted grader"}</small></div><button id="detailDigitalGradeButton" type="button">${item.digitalGrade ? "Regrade" : "Digital grade"}</button></section>` : ""}`
+    : "";
   const watchedPerformance = watched
     ? watchPerformance({
         startingPrice: watched.startingMarketPrice,
@@ -10290,10 +10532,10 @@ function renderDetail() {
     .filter(parts => parts.length)
     .map(parts => `<span class="detail-title-context detail-title-attributes">${parts.map(esc).join(" · ")}</span>`).join(' <span class="sr-only">·</span> ');
   const titleMarkup = nameAt < 0 ? esc(listingTitle) : `<span class="detail-title-context detail-title-year">${esc(listingTitle.slice(0, nameAt))}</span><span class="detail-title-line"><span class="detail-title-name">${esc(item.name)}</span> ${badge}</span> ${lines}`;
-  const marketHero = `<section class="market-hero" data-price-state="${displayPrice == null ? "empty" : "ready"}" role="status"><span>${marketLabel}</span><strong>${displayPrice == null ? (pricingStatus === "loading" ? "Checking…" : "Price unavailable") : context.cardState === "graded" ? money(displayPrice, context.currency || valuationItem.currency || "USD") : individualPriceMoney(displayPrice, context.currency || valuationItem.currency || "USD")}</strong>${marketStatusCopy ? `<small>${marketStatusCopy}</small>` : ""}${displayPrice != null ? `<details class="price-source-details"><summary>Source</summary><small class="price-provenance">${esc(provenance)}</small></details>` : ""}${!sealed && context.cardState === "raw" ? '<button class="inline-retry" id="openRecentSalesButton" type="button" aria-label="View recent eBay sales">eBay sales</button>' : ""}${["error", "rate_limited"].includes(pricingStatus) ? '<button class="inline-retry" id="retryPricingButton" type="button">Try pricing again</button>' : ""}</section>`;
+  const marketHero = `<section class="market-hero" data-price-state="${displayPrice == null ? "empty" : "ready"}" role="status"><span>${marketLabel}</span><strong>${displayPrice == null ? (pricingStatus === "loading" ? "Checking…" : "Price unavailable") : context.cardState === "graded" ? money(displayPrice, context.currency || valuationItem.currency || "USD") : individualPriceMoney(displayPrice, context.currency || valuationItem.currency || "USD")}</strong>${marketStatusCopy ? `<small>${marketStatusCopy}</small>` : ""}<div class="market-actions">${!sealed && context.cardState === "raw" ? '<button class="inline-retry" id="openRecentSalesButton" type="button" aria-label="View recent eBay sales">eBay sales</button>' : ""}${displayPrice != null ? `<details class="price-source-details"><summary>Source</summary><small class="price-provenance">${esc(provenance)}</small></details>` : ""}${["error", "rate_limited"].includes(pricingStatus) ? '<button class="inline-retry" id="retryPricingButton" type="button">Try pricing again</button>' : ""}</div></section>`;
   $("#detailContent").innerHTML =
-    `<div class="detail-navigation"><button class="detail-back" id="detailBack" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>${backLabel}</button>${photo || physicalCopy ? '<button type="button" class="detail-back" id="scanNextFromResult"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M3 12h18"/></svg>Scan next</button>' : ""}</div>
-    <div class="detail-identity"><div class="detail-image"><img${privateCollectionPhoto(item) ? " data-private-photo" : ""} ${photo ? "" : `src="${esc(privateCollectionPhoto(item) || item.image || item.thumb || "./icons/icon.svg")}"`} data-fallback="${esc(item.thumb || "./icons/icon.svg")}" alt="${esc(item.name)} from ${esc(item.set)}"><span aria-hidden="true">Image unavailable</span></div><div class="detail-identity-content"><p class="eyebrow">${esc(sealed ? "Unopened product" : item.rarity || "Pokémon card")}</p><div class="detail-title-block"><h1 id="detailTitle">${titleMarkup}</h1><button class="detail-copy-title" id="copyCardTitle" type="button" aria-label="Copy full card title"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span class="sr-only" aria-live="polite">Copy title</span></button></div>${sealed ? `<p class="detail-set">${esc(item.set || "Set unknown")}</p>` : ""}${context.cardState === "graded" ? (confirmWatch ? watchVersionPrompt(watched, proposedCopy) : renderExactSoldValue(baseItem, context, sales, confirmSaved)) : marketHero}</div></div>
+    `<div class="detail-navigation"><button class="detail-back" id="detailBack" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>${backLabel}</button>${photo || physicalCopy ? '<button type="button" class="detail-back" id="scanNextFromResult"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M3 12h18"/></svg>Scan next</button>' : ""}${primaryActions}</div>
+    <div class="detail-identity"><div class="detail-image"><img${privateCollectionPhoto(item) ? " data-private-photo" : ""} ${photo ? "" : `src="${esc(privateCollectionPhoto(item) || item.image || item.thumb || "./icons/icon.svg")}"`} data-fallback="${esc(item.thumb || "./icons/icon.svg")}" alt="${esc(item.name)} from ${esc(item.set)}"><span aria-hidden="true">Image unavailable</span><button type="button" id="inspectArtwork" aria-label="Enlarge card image" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></button></div><div class="detail-identity-content"><p class="eyebrow">${esc(sealed ? "Unopened product" : item.rarity || "Pokémon card")}</p><div class="detail-title-block"><h1 id="detailTitle">${titleMarkup}</h1><button class="detail-copy-title" id="copyCardTitle" type="button" aria-label="Copy full card title"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span class="sr-only" aria-live="polite">Copy title</span></button></div>${sealed ? `<p class="detail-set">${esc(item.set || "Set unknown")}</p>` : ""}${context.cardState === "graded" ? (confirmWatch ? watchVersionPrompt(watched, proposedCopy) : renderExactSoldValue(baseItem, context, sales, confirmSaved)) : marketHero}</div></div>
     <section class="detail-section detail-chart"${confirmWatch ? " hidden" : ""}>${confirmWatch ? "" : savedHistoryOnly
       ? `<div id="cardPriceHistory" class="saved-history-note" role="status">${historyFailed ? 'Saved price · History offline<button type="button" id="retrySavedHistory">Retry history</button>' : "Loading price history…"}</div>`
       : renderInteractiveHistory(valuationItem, displayPrice, detailHistory)}
@@ -10321,7 +10563,19 @@ function renderDetail() {
   if (guideAvailable) bindCardmarketGuide(detailRoot.querySelector(".cardmarket-guide"), guideAvailable);
   const populationSlot = detailRoot.querySelector(".slab-population");
   if (populationSlot) void showGradedPopulation(populationSlot, saleLookupForItem(valuationItem), openTools.has("population"), context.gradeQualifier != null);
-  if (photo) detailRoot.querySelector(".detail-image img").src = photo;
+  // If pricing replaced the markup mid-flight, finish the original
+  // transition on the current frame without ever restarting its clock.
+  if (arrival?.effect && motionAllowed()) arrival.effect.target = $(".detail-image", detailRoot);
+  const artwork = $(".detail-image img", detailRoot);
+  const expand = $("#inspectArtwork");
+  if (photo) artwork.src = photo;
+  const syncArtwork = () => {
+    expand.hidden = !artwork.naturalWidth || artwork.src.endsWith("/icons/icon.svg");
+  };
+  artwork.addEventListener("load", syncArtwork);
+  artwork.addEventListener("error", syncArtwork);
+  syncArtwork();
+  expand.onclick = () => inspectArtwork(artwork, item.name);
   const conditionTool = detailRoot.querySelector(".detail-digital-grade");
   $("#copyCardTitle").addEventListener("click", async () => {
     const button = $("#copyCardTitle");
@@ -10567,6 +10821,7 @@ function renderDetail() {
   $$("[data-copy-id]").forEach((button) =>
     button.addEventListener("click", () => openCopy(button.dataset.copyId)),
   );
+  if (focusedAction) document.getElementById(focusedAction)?.focus({ preventScroll: true });
   if (focusedCopyId && focusedCopyId === state.detailId)
     $$("[data-copy-id]", detailRoot).find(button => button.dataset.copyId === focusedCopyId)?.focus({ preventScroll: true });
   const copySwipeArea = $(".copy-facts");
@@ -13355,6 +13610,7 @@ function openFilterSheet() {
     ...new Set(source.map((item) => item.gradingCompany).filter(Boolean)),
   ].sort();
   openSheet(`<div class="sheet-heading"><div><h2 id="sheetTitle">Filter & sort</h2></div><button class="sheet-close" aria-label="Close">×</button></div>
+    <div class="collection-filter-fields">
     <div class="field"><label for="sheetView">Show</label><select id="sheetView"><option value="all">All items</option><option value="favorites">Favorites only</option><option value="graded">Professionally graded only</option><option value="unpriced">Missing a matching price</option><option value="for-sale">For sale</option><option value="watchlist">Cards I’m watching</option><option value="sets">Set progress</option></select></div>
     <div class="field"><label for="sheetSet">Set</label><select id="sheetSet"><option value="">Every set</option>${sets.map((set) => `<option value="${esc(set)}">${esc(set)}</option>`).join("")}</select></div>
     <div class="field"><label for="sheetCardType">Card type</label><select id="sheetCardType"><option value="">All types</option><option value="Raw">Ungraded</option><option value="Graded">Graded</option><option value="Sealed">Unopened</option></select></div>
@@ -13371,6 +13627,7 @@ function openFilterSheet() {
     <div class="field"><label>Purchase date</label><div class="value-range"><input id="sheetPurchaseDateFrom" type="date" aria-label="Purchase date from"><input id="sheetPurchaseDateTo" type="date" aria-label="Purchase date to"></div></div>
     <div class="field"><label for="sheetGroup">Group by</label><select id="sheetGroup"><option value="none">No grouping</option><option value="set">Set</option><option value="language">Language</option><option value="condition">Condition or grade</option></select></div>
     <div class="field"><label for="sheetSort">Sort by</label><select id="sheetSort"><option value="value-desc">Most valuable first</option><option value="name">Name, A to Z</option><option value="updated-desc">Recently updated</option></select></div>
+    </div>
     <div class="sheet-actions"><button class="secondary" id="resetSheet">Reset</button><button class="primary" id="applySheet">Apply filters</button></div>`);
   const conditionField = $("#sheetCondition").closest(".field");
   const cardType = $("#sheetCardType");
@@ -13412,14 +13669,17 @@ function openFilterSheet() {
   $("#sheetPurchaseDateFrom").value = state.purchaseDateFrom;
   $("#sheetPurchaseDateTo").value = state.purchaseDateTo;
   $("#sheetGroup").value = state.groupBy;
-  $("#sheetSort").value = state.sort;
+  const sheetSort = $("#sheetSort");
+  syncSortOptions(sheetSort, state.ledgerView, state.sort);
+  $("#sheetView").addEventListener("change", event => {
+    syncSortOptions(sheetSort, event.target.value, sheetSort.value);
+  });
   advancedFilters.open = [state.performanceFilter, state.movementFilter, state.coverageFilter, state.acquisitionFilter, state.minimumValue, state.maximumValue, state.minimumProfitLoss, state.maximumProfitLoss, state.purchaseDateFrom, state.purchaseDateTo].some(value => value !== "") || state.groupBy !== "none";
   if (state.largeInventory.active) {
     ["unpriced", "sets"].forEach((value) => {
       const option = $("#sheetView").querySelector(`option[value="${value}"]`);
       if (option) option.disabled = true;
     });
-    $("#sheetSort").querySelector('option[value="value-desc"]').disabled = true;
     [
       "#sheetPerformance",
       "#sheetMovement",
@@ -13438,33 +13698,9 @@ function openFilterSheet() {
     });
   }
   $("#resetSheet").addEventListener("click", () => {
-    state.ledgerView = "all";
-    state.setFilter = "";
-    state.conditionFilter = "";
-    state.labelFilter = "";
-    state.collectionFilter = "";
-    state.locationFilter = "";
-    state.languageFilter = "";
-    state.graderFilter = "";
-    state.gradeFilter = "";
-    state.performanceFilter = "";
-    state.movementFilter = "";
-    state.coverageFilter = "";
-    state.acquisitionFilter = "";
-    state.minimumValue = "";
-    state.maximumValue = "";
-    state.minimumProfitLoss = "";
-    state.maximumProfitLoss = "";
-    state.purchaseDateFrom = "";
-    state.purchaseDateTo = "";
-    state.groupBy = "none";
-    state.sort = "value-desc";
-    state.query = "";
-    $("#collectionSearch").value = "";
+    state.sort = state.largeInventory.active ? "name" : "value-desc";
     closeSheet();
-    syncTabs();
-    if (state.largeInventory.active) void refreshLargeCollectionPage();
-    else renderCollection();
+    clearCollectionFilters();
   });
   $("#applySheet").addEventListener("click", () => {
     state.ledgerView = $("#sheetView").value;
@@ -13596,6 +13832,21 @@ function cameraErrorMessage(error) {
   return "The live camera could not start. You can retry or choose a saved photo.";
 }
 
+function showCameraRecovery(help, retry, error) {
+  const [title, instruction] = {
+    NotAllowedError: ["Camera access is off", "Allow camera access for Mica in your device or browser settings, then try again."],
+    NotFoundError: ["No camera found", "Connect a camera or choose a photo from your library."],
+    NotReadableError: ["Camera is busy", "Close other apps using your camera, then try again."],
+    TimeoutError: ["Camera didn’t start", "Try again or choose a photo from your library."],
+  }[error?.name] || ["Camera unavailable", cameraErrorMessage(error)];
+  help.innerHTML = `<div class="camera-recovery">
+    <div class="edition-fan" aria-hidden="true"><i></i></div>
+    <div role="status"><h2>${esc(title)}</h2><p>${esc(instruction)}</p></div>
+  </div>`;
+  // Reuse the real retry button and its existing stream cleanup.
+  help.firstElementChild.append(retry);
+}
+
 async function openDeviceCamera({
   kind = "card",
   automatic = false,
@@ -13678,6 +13929,7 @@ async function openDeviceCamera({
     back.setAttribute("aria-label", "Back");
     back.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>';
     $(".camera-capture-actions").prepend(back);
+    $("#deviceCameraCapture i").innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M6 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14M9 4l1-1h4l2.5 3H20a2 2 0 0 1 2 2v10M9.1 9.1a4 4 0 0 0 5.8 5.8M13 8.1a4 4 0 0 1 2.9 2.9"/></svg>';
     const library = $(".camera-upload-fallback");
     library.setAttribute("aria-label", "Choose photo from library");
     library.tabIndex = 0;
@@ -13689,7 +13941,7 @@ async function openDeviceCamera({
       }
     });
     library.firstChild.replaceWith(document.createElement("span"));
-    library.firstChild.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 6-6 4 4 3-3 5 5"/></svg>';
+    library.firstChild.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 6-6 4 4 3-3 5 5"/></svg>Photos';
     const search = document.createElement("button");
     search.id = "deviceCameraSearch";
     search.type = "button";
@@ -14275,6 +14527,19 @@ async function openDeviceCamera({
     }, 180);
   };
 
+  // Only bound device operations after permission. The system prompt can stay
+  // open as long as the collector needs to make a choice.
+  const cameraStep = async (task, ms) => {
+    let timer;
+    try {
+      return await Promise.race([task, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new DOMException("Camera timed out", "TimeoutError")), ms);
+      })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   const startCamera = async (deviceId = "") => {
     if (!operationIsCurrent()) return;
     const currentStart = ++cameraStartVersion;
@@ -14299,14 +14564,19 @@ async function openDeviceCamera({
         return;
       }
       activeCameraStream = stream;
-      await configureCardCamera(stream.getVideoTracks()[0]);
+      status.textContent = "Starting camera…";
+      // Focus controls and camera switching are optional, even when a
+      // browser advertises support but never settles the request.
+      try {
+        await cameraStep(configureCardCamera(stream.getVideoTracks()[0]), 1200);
+      } catch {}
       if (!operationIsCurrent() || currentStart !== cameraStartVersion) {
         stream.getTracks().forEach((track) => track.stop());
         if (activeCameraStream === stream) activeCameraStream = null;
         return;
       }
       video.srcObject = stream;
-      await video.play();
+      await cameraStep(video.play(), 10_000);
       if (!operationIsCurrent() || currentStart !== cameraStartVersion) {
         stream.getTracks().forEach((track) => track.stop());
         if (activeCameraStream === stream) activeCameraStream = null;
@@ -14314,7 +14584,7 @@ async function openDeviceCamera({
       }
       let devices = [];
       try {
-        devices = await navigator.mediaDevices.enumerateDevices();
+        devices = await cameraStep(navigator.mediaDevices.enumerateDevices(), 1200);
       } catch {}
       if (!operationIsCurrent() || currentStart !== cameraStartVersion) {
         stream.getTracks().forEach((track) => track.stop());
@@ -14357,13 +14627,16 @@ async function openDeviceCamera({
       stream?.getTracks().forEach((track) => track.stop());
       if (activeCameraStream === stream) activeCameraStream = null;
       if (!operationIsCurrent() || currentStart !== cameraStartVersion) return;
+      if (video.srcObject === stream) video.srcObject = null;
+      if (switchButton) switchButton.hidden = true;
+      if (torchButton) torchButton.hidden = true;
       status.hidden = false;
       status.textContent = cameraErrorMessage(error);
       help.hidden = false;
-      help.innerHTML =
-        error?.name === "NotAllowedError"
-          ? "Select the camera icon near the address bar, allow camera access for Mica, then choose <strong>Try camera again</strong>."
-          : "The saved-photo option remains available and never grants ongoing camera access.";
+      if (experience === "intake") showCameraRecovery(help, retryButton, error);
+      else help.innerHTML = error?.name === "NotAllowedError"
+        ? "Select the camera icon near the address bar, allow camera access for Mica, then choose <strong>Try camera again</strong>."
+        : "The saved-photo option remains available and never grants ongoing camera access.";
       retryButton.hidden = false;
       logIngestionEvent({
         sessionId: operationId,
@@ -14524,10 +14797,11 @@ async function openDeviceCamera({
       : "Ready for another photo";
     startAutomaticCapture();
   });
-  retryButton.addEventListener(
-    "click",
-    () => void startCamera(currentCameraId),
-  );
+  retryButton.addEventListener("click", async event => {
+    await startCamera(currentCameraId);
+    if (experience === "intake" && !event.detail && operationIsCurrent() && document.activeElement === document.body)
+      (retryButton.hidden ? captureButton : retryButton).focus({ preventScroll: true });
+  });
   switchButton?.addEventListener("click", () => {
     if (cameras.length < 2) return;
     const currentIndex = Math.max(
@@ -14568,8 +14842,11 @@ async function openDeviceCamera({
   $("#deviceCameraUpload").addEventListener("change", (event) => {
     const file = event.target.files[0];
     event.target.value = "";
-    if (file) {
+    if (file && validateImageFile(file)) {
+      // A late permission response must not start video over a library photo.
+      cameraStartVersion += 1;
       stopAutoCaptureCamera({ preserveLifecycle: true });
+      video.srcObject = null;
       file.micaCaptureMetadata = {
         capturedAt: new Date().toISOString(),
         captureMethod: "file_upload",
@@ -16115,6 +16392,7 @@ function openVisionSearchFallback(query = "", language = "en", options = null) {
   routeTo("scan", { focus: false });
   const input = $("#quickCardSearch");
   $("#quickSearchLanguage").value = visionLanguage(language);
+  $("#quickSearchSet").value = "";
   input.value = query;
   input.dispatchEvent(new Event("input", { bubbles: true }));
   input.focus();
@@ -17360,7 +17638,12 @@ async function showProcessing(file) {
     `<img src="${previewUrl}" alt="Selected card photograph">`;
   $("#qualityChip").innerHTML = "<span></span> Preparing photo";
   openSheet(
-    `<div class="sheet-heading"><div><h2 id="sheetTitle">Find this card</h2><p>Checking the card and slab label</p></div><button class="sheet-close" aria-label="Close">×</button></div><div class="photo-assist vision-photo"><img id="photoAssistImage" src="${previewUrl}" alt="Selected card front"><p>Review the match before adding</p></div><div class="vision-local-check" id="visionLocalCheck" aria-live="polite">Checking photo quality…</div><div class="sheet-actions"><button class="primary" id="photoAssistRetry" type="button" hidden>Adjust or retake</button><button class="secondary" id="photoAssistSearch" type="button" hidden>Search myself</button></div>`,
+    `<div class="sheet-heading"><div><h2 id="sheetTitle">Card photo</h2></div><button class="sheet-close" aria-label="Close">×</button></div>
+    <div class="vision-photo">
+      <img id="photoAssistImage" src="${previewUrl}" alt="Selected card front">
+      <div id="visionLocalCheck" role="status">Checking photo quality…</div>
+    </div>
+    <div class="sheet-actions"><button class="primary" id="photoAssistRetry" type="button" hidden>Adjust or retake</button><button class="secondary" id="photoAssistSearch" type="button" hidden>Search myself</button></div>`,
   );
   $("#bottomSheet").dataset.sensitive = "true";
   $("#bottomSheet").dataset.visionOperation = operationId;
@@ -17394,10 +17677,8 @@ async function showProcessing(file) {
       ? "<span></span> Reading card"
       : "<span></span> Retake needed";
     $("#visionLocalCheck").innerHTML = front.blockers.length
-      ? `<strong>Retake this photo</strong> ${front.blockers.map((blocker) => `<span>${esc(blocker)}</span>`).join(" ")} <span></span>`
-      : front.warnings.length
-        ? `<strong>Improve accuracy if possible</strong> ${front.warnings.map((warning) => `<span>${esc(warning)}</span>`).join(" ")}`
-        : `<strong>Local quality check passed</strong><span>${front.width} × ${front.height} prepared · photo is sent privately for identification</span>`;
+      ? `<strong>Retake this photo</strong><span>${esc(front.blockers[0])}</span>`
+      : `<strong>Finding your card…</strong><span>${esc(front.warnings[0] || "Sent privately for identification")}</span>`;
     $("#photoAssistSearch").hidden = frontReady;
   } catch (error) {
     if (!$("#visionLocalCheck") || $("#bottomSheet").dataset.visionOperation !== operationId) return;
@@ -17551,6 +17832,52 @@ function setFilterMarkup(results, selected = "") {
   return `<div class="result-filters" role="group" aria-label="Filter search results by set"><button type="button" data-result-set="" aria-pressed="${String(!selected)}">All</button>${sets.map((set) => `<button type="button" data-result-set="${esc(set)}" aria-pressed="${String(selected === set)}">${esc(set)}</button>`).join("")}</div>`;
 }
 
+// The set is an explicit filter. Commit it on Enter or blur, exactly once.
+// Composition (including mobile Japanese keyboards) may emit input before a glyph is final.
+function bindCatalogInputs(input, language, setInput, { schedule, cancel, submit, refine, appliedSet }) {
+  input.addEventListener("compositionstart", cancel);
+  input.addEventListener("compositionend", schedule);
+  input.addEventListener("input", event => { if (!event.isComposing) schedule(); });
+  input.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    void submit();
+  });
+  language.addEventListener("change", refine);
+  const applySet = () => {
+    if (setInput.value.trim() !== appliedSet()) refine();
+  };
+  setInput.addEventListener("change", applySet);
+  setInput.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    applySet();
+    setInput.blur();
+  });
+}
+
+// Keep the next page in reading order for keyboard users. Do not pull focus
+// back if the collector has moved to a result, another screen or a dialog.
+function beginCatalogPage(root, firstNewIndex) {
+  const button = root.querySelector("[data-catalog-more],[data-public-more]");
+  if (!button) return;
+  const focused = document.activeElement === button;
+  button.disabled = true;
+  button.textContent = "Loading cards…";
+  return (failed = false) => {
+    if (failed) {
+      button.disabled = false;
+      button.textContent = "Try loading more cards";
+    }
+    if (!focused || ![document.body, button].includes(document.activeElement)) return;
+    const next = failed ? button :
+      root.querySelectorAll("[data-catalog-id],[data-quick-card],[data-public-save]")[firstNewIndex] ||
+      root.querySelector("[data-catalog-more],[data-public-more]");
+    next?.focus({ preventScroll: true });
+    next?.scrollIntoView({ block: "nearest" });
+  };
+}
+
 function openManualSearch({ returnToCamera = null } = {}) {
   openSheet(
     `<div class="sheet-heading"><div><h2 id="sheetTitle">Find a card</h2></div><button class="sheet-close" aria-label="Close">×</button></div><div class="form-grid"><label class="search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg><input id="catalogQuery" type="search" placeholder="Charizard 4/102" aria-label="Search by card name and bottom number"></label><div class="field"><label for="catalogLanguage">Language on the card</label><select id="catalogLanguage"><option value="en">English</option><option value="ja">Japanese</option><option value="fr">French</option><option value="de">German</option><option value="es">Spanish</option><option value="it">Italian</option><option value="pt">Portuguese</option><option value="zh-tw">Traditional Chinese</option><option value="id">Indonesian</option><option value="th">Thai</option></select></div><div class="field full"><label for="catalogSet">Set name · optional</label><input id="catalogSet" type="search" placeholder="All sets"></div></div><div class="manual-results" id="manualResults" aria-live="polite"><div class="unavailable-panel">Type at least two characters to search.</div></div>`,
@@ -17650,7 +17977,7 @@ function openManualSearch({ returnToCamera = null } = {}) {
       current === requestId &&
       input.value.trim() === q &&
       language.value === selectedLanguage &&
-      setInput.value.trim() === requestedSet;
+      selectedSet === requestedSet;
     if (q.length < 2) {
       resultsNode.setAttribute("aria-busy", "false");
       resultsNode.innerHTML =
@@ -17661,9 +17988,7 @@ function openManualSearch({ returnToCamera = null } = {}) {
     if (!append)
       resultsNode.innerHTML =
         '<div class="unavailable-panel">Finding matching cards…</div>';
-    resultsNode
-      .querySelector("[data-catalog-more]")
-      ?.setAttribute("disabled", "");
+    const finishPage = append && beginCatalogPage(resultsNode, allResults.length);
     try {
       const result = await searchCatalog(q, selectedLanguage, 12, {
         set: requestedSet,
@@ -17676,7 +18001,8 @@ function openManualSearch({ returnToCamera = null } = {}) {
       const rows = append ? [...allResults, ...result.items] : result.items;
       allResults = [...new Map(rows.map((item) => [item.id, item])).values()];
       bindResults();
-      if (
+      if (finishPage) finishPage();
+      else if (
         document.activeElement === document.body ||
         document.activeElement === focusBeforeSearch
       )
@@ -17684,11 +18010,7 @@ function openManualSearch({ returnToCamera = null } = {}) {
     } catch {
       if (!isCurrent()) return;
       if (append) {
-        bindResults();
-        resultsNode.insertAdjacentHTML(
-          "beforeend",
-          '<p role="status">Couldn’t load more. Try again; your results are kept.</p>',
-        );
+        if (finishPage) finishPage(true);
         return;
       }
       resultsNode.innerHTML =
@@ -17712,20 +18034,12 @@ function openManualSearch({ returnToCamera = null } = {}) {
       '<div class="unavailable-panel">Finding matching cards…</div>';
     timer = setTimeout(renderResults, 250);
   };
-  input.addEventListener("input", schedule);
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.isComposing) {
-      event.preventDefault();
-      void renderResults();
-    }
-  });
-  language.addEventListener("change", () => {
-    source = "";
-    renderResults();
-  });
-  setInput.addEventListener("change", () => {
-    source = "";
-    renderResults();
+  bindCatalogInputs(input, language, setInput, {
+    schedule,
+    cancel: () => { clearTimeout(timer); ++requestId; },
+    submit: renderResults,
+    refine: () => { source = ""; void renderResults(); },
+    appliedSet: () => selectedSet,
   });
   input.focus();
   if (input.value.trim().length >= 2) void renderResults();
@@ -18032,6 +18346,7 @@ function updateTargetAlertControl() {
   if (state.actionCenter.status === "ready") {
     const preferences = state.actionCenter.preferences;
     button.disabled = targetAlertSave?.owner === state.session?.user?.id;
+    button.setAttribute("aria-busy", String(button.disabled));
     const enabled = preferences.enabled && preferences.channels.inApp;
     button.setAttribute("role", "switch");
     button.setAttribute("aria-checked", String(Boolean(enabled)));
@@ -18042,6 +18357,7 @@ function updateTargetAlertControl() {
     return;
   }
   button.disabled = true;
+  button.setAttribute("aria-busy", "false");
   button.setAttribute("role", "switch");
   button.setAttribute("aria-checked", "false");
   $("#targetAlertState").textContent = "Unavailable";
@@ -19203,7 +19519,6 @@ function renderSavedPortfolio() {
   }
   $("#retryDisplayFx").hidden = true;
   if (saved.total === null && saved.knownTotal === null) return false;
-  renderSoftwareModeHome();
   $("#portfolioToplineLabel").textContent = saved.total === null ? "Known portfolio value" : "Total portfolio value";
   setPortfolioPrice(money(saved.total ?? saved.knownTotal, saved.currency));
   $("#portfolioValue").dataset.savedSnapshot = "true";
@@ -19211,7 +19526,6 @@ function renderSavedPortfolio() {
   $(".status-label").innerHTML = `<i></i> ${esc(savedPortfolioStatus(state.portfolioView.updatedAt, state.portfolioView))}`;
   renderPortfolioRetry();
   renderPortfolioHistory();
-  renderPortfolioPnl();
   renderDashboardHighlights();
   return true;
 }
@@ -20566,7 +20880,7 @@ function renderInsights() {
       button.addEventListener("click", () =>
         openCardDetail(
           state.items.find((item) => item.uid === button.dataset.moverId),
-          true,
+          true, null, null, button,
         ),
       ),
     );
@@ -21509,7 +21823,7 @@ function bindQuickCardSearch() {
             const identityLabel = `${item.name} from ${item.set}, number ${item.number}, ${languageName(item.language || language.value)}, ${item.variant || "Version unknown"}`;
             const description = [item.rarity, languageName(item.language || language.value), item.variant || "Version unknown"]
               .filter(Boolean).join(" · ");
-            return `<div class="quick-card-result-wrap"><button class="quick-card-result" type="button" data-quick-card="${esc(item.id)}" aria-describedby="quick-trend-${esc(encodeURIComponent(item.id))}" aria-label="View ${esc(identityLabel)}${owned.quantity ? `, ${owned.quantity} already owned` : ""}"><img src="${esc(item.thumb || item.image || "")}" alt="${esc(item.name)} card"><span><strong>${esc(item.name)}</strong><small>${esc(item.set || "Set unavailable")} · ${esc(item.number || "Number unavailable")}</small><em>${esc(description)}</em>${ownedSearchStatus(item)}${renderCardPreviewTrend(item, { catalogPreview: true, descriptionId: `quick-trend-${encodeURIComponent(item.id)}` })}</span></button><div class="quick-card-actions"><button type="button" data-add-search-card="${esc(item.id)}" aria-label="${owned.quantity ? "Add another" : "Add"} ${esc(identityLabel)}">${owned.quantity ? "Add another" : "Add"}</button><button type="button" data-queue-search-card="${esc(item.id)}" aria-label="Queue ${esc(identityLabel)} for batch review">Queue</button></div></div>`;
+            return `<div class="quick-card-result-wrap"><button class="quick-card-result" type="button" data-quick-card="${esc(item.id)}" aria-describedby="quick-trend-${esc(encodeURIComponent(item.id))}"><img src="${esc(item.thumb || item.image || "")}" alt=""><span><strong>${esc(item.name)}</strong><small>${esc(item.set || "Set unavailable")} · ${esc(item.number || "Number unavailable")}</small><em>${esc(description)}</em>${ownedSearchStatus(item)}${renderCardPreviewTrend(item, { catalogPreview: true, descriptionId: `quick-trend-${encodeURIComponent(item.id)}` })}</span></button><div class="quick-card-actions"><button type="button" data-add-search-card="${esc(item.id)}" aria-label="${owned.quantity ? "Add another" : "Add"} ${esc(identityLabel)}">${owned.quantity ? "Add another" : "Add"}</button><button type="button" data-queue-search-card="${esc(item.id)}" aria-label="Queue ${esc(identityLabel)} for batch review">Queue</button></div></div>`;
           })
           .join("")}`
       : '<div class="find-empty"><strong>No matching cards</strong><span>Try a name, set or collector number.</span></div>';
@@ -21547,7 +21861,7 @@ function bindQuickCardSearch() {
         const scan = pendingVisionSearch;
         pendingVisionSearch = null;
         if (scan && accountRequestIsCurrent(scan.ownerId, scan.loadVersion)) openScannedCardDetail(visible[index], scan.options);
-        else openCardDetail(visible[index]);
+        else openCardDetail(visible[index], false, null, null, button);
       }),
     );
     $$("[data-add-search-card]", resultsNode).forEach((button, index) =>
@@ -21607,7 +21921,7 @@ function bindQuickCardSearch() {
       current === requestId &&
       input.value.trim() === q &&
       language.value === selectedLanguage &&
-      setInput.value.trim() === requestedSet;
+      selectedSet === requestedSet;
     showingCached = false;
     if (q.length < 2) {
       resultsNode.setAttribute("aria-busy", "false");
@@ -21620,9 +21934,7 @@ function bindQuickCardSearch() {
     if (!append)
       resultsNode.innerHTML =
         '<div class="searching-cards"><i></i><span>Finding matching cards…</span></div>';
-    resultsNode
-      .querySelector("[data-catalog-more]")
-      ?.setAttribute("disabled", "");
+    const finishPage = append && beginCatalogPage(resultsNode, allResults.length);
     try {
       const result = await searchCatalog(q, selectedLanguage, 12, {
         set: requestedSet,
@@ -21634,7 +21946,8 @@ function bindQuickCardSearch() {
       provider = result.provider;
       const rows = append ? [...allResults, ...result.items] : result.items;
       showResults([...new Map(rows.map((item) => [item.id, item])).values()]);
-      if (
+      if (finishPage) finishPage();
+      else if (
         document.activeElement === document.body ||
         document.activeElement === focusBeforeSearch
       )
@@ -21642,10 +21955,8 @@ function bindQuickCardSearch() {
     } catch (error) {
       if (!isCurrent()) return;
       if (append) {
-        showResults();
-        if (statusNode)
-          statusNode.textContent =
-            "Couldn’t load more cards. Your results are still here. Try again.";
+        if (finishPage) finishPage(true);
+        if (statusNode) statusNode.textContent = "Couldn’t load more cards. Try again.";
         return;
       }
       logIngestionEvent({
@@ -21704,20 +22015,12 @@ function bindQuickCardSearch() {
       '<div class="searching-cards"><i></i><span>Finding matching cards…</span></div>';
     timer = setTimeout(search, 220);
   };
-  input.addEventListener("input", schedule);
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.isComposing) {
-      event.preventDefault();
-      void search();
-    }
-  });
-  language.addEventListener("change", () => {
-    source = "";
-    search();
-  });
-  setInput.addEventListener("change", () => {
-    source = "";
-    search();
+  bindCatalogInputs(input, language, setInput, {
+    schedule,
+    cancel: () => { clearTimeout(timer); ++requestId; },
+    submit: search,
+    refine: () => { source = ""; void search(); },
+    appliedSet: () => selectedSet,
   });
   $$("[data-search-example]").forEach((button) =>
     button.addEventListener("click", () => {
@@ -21880,6 +22183,23 @@ function bindEvents() {
       routeTo(route);
     }),
   );
+  const more = $(".collection-more");
+  const dismissMore = event => {
+    if (!more.open || more.contains(event.target)) return;
+    // Inline options take up space. Wait for the click so that a control
+    // below the panel doesn't move away between pointerdown and pointerup.
+    if (event.type === "focusin" && matchMedia("(max-width: 1249px)").matches) return;
+    more.open = false;
+  };
+  document.addEventListener("click", dismissMore);
+  document.addEventListener("focusin", dismissMore);
+  more.addEventListener("keydown", event => {
+    if (event.key === "Escape" && more.open) {
+      event.preventDefault();
+      more.open = false;
+      $("summary", more).focus({ preventScroll: true });
+    }
+  });
   $$(".view-tab").forEach((tab) =>
     tab.addEventListener("click", () => {
       if (
@@ -21892,6 +22212,10 @@ function bindEvents() {
             : "Narrow the inventory before reviewing missing prices",
         );
         return;
+      }
+      if (more.open) {
+        more.open = false;
+        if (more.contains(tab)) $("summary", more).focus({preventScroll:true});
       }
       state.ledgerView = tab.dataset.ledgerView;
       state.conditionFilter = tab.dataset.conditionFilter || "";
@@ -21943,15 +22267,9 @@ function bindEvents() {
     "click",
     openManageCollectionOrganizationSheet,
   );
-  $("#sortButton").addEventListener("click", () => {
-    state.sort = state.largeInventory.active
-      ? state.sort === "name"
-        ? "updated-desc"
-        : "name"
-      : state.sort === "value-desc"
-        ? "name"
-        : "value-desc";
-    if (state.largeInventory.active) void refreshLargeCollectionPage();
+  $("#sortButton").addEventListener("change", event => {
+    state.sort = event.target.value;
+    if (state.largeInventory.active && state.ledgerView !== "watchlist") void refreshLargeCollectionPage();
     else renderCollection();
     saveCollectionViewState();
   });
@@ -21985,10 +22303,7 @@ function bindEvents() {
   $("#clearFilters").addEventListener("click", clearCollectionFilters);
   $("#emptyAddCard").addEventListener("click", () => {
     if (state.accountLoadError) void retryAccountLoad();
-    else {
-      routeTo("scan");
-      void openAutoCapture();
-    }
+    else openAddWorkspace();
   });
   $("#methodButton").addEventListener("click", openMethodSheet);
   $("#syncState")?.addEventListener("click", () => {
@@ -22069,7 +22384,7 @@ function bindEvents() {
     "click",
     downloadLiquidationScenario,
   );
-  $$("[data-software-mode]").forEach((button) =>
+  $$("button[data-software-mode]").forEach((button) =>
     button.addEventListener(
       "click",
       () =>
@@ -22088,6 +22403,10 @@ function bindEvents() {
       applyUiTheme(button.dataset.uiThemeOption, { announce: true }),
     ),
   );
+  $("#portfolioPnlRange").addEventListener("change", event => {
+    state.portfolioPnlRange = event.target.value;
+    renderPortfolioPnl();
+  });
   $("#appearanceSelect")?.addEventListener("change", (event) => {
     appearancePreference = ["light", "dark"].includes(event.target.value) ? event.target.value : "auto";
     appearance = appearancePreference === "auto" ? deviceAppearance.matches ? "dark" : "light" : appearancePreference;
@@ -22250,6 +22569,13 @@ function openPasswordResetDialog() {
 }
 
 function bindAuthUI() {
+  // Following the hash fires popstate, which would reset a deep view to Portfolio.
+  $("#skipLink").addEventListener("click", event => {
+    event.preventDefault();
+    const content = $("#authGate").hidden ? $("#main") : $("#authGate");
+    content.focus({ preventScroll: true });
+    window.scrollTo({ top: 0, behavior: "instant" });
+  });
   let creatingAccount = false;
   let authPending = false;
   const form = $("#passwordAuthForm");
@@ -22856,14 +23182,12 @@ function ensureProfileAccount() {
       .split(/\s+/)
       .filter(Boolean)
       .slice(0, 2)
-      .map((part) => part[0])
+      .map((part) => Array.from(part)[0])
       .join("") || "ME";
   if ($("#sidebarAccountName"))
     $("#sidebarAccountName").textContent = profileName || "Collector";
-  if ($("#sidebarAccountPlan"))
-    $("#sidebarAccountPlan").textContent = "Mica account";
   if ($("#sidebarAvatar")) $("#sidebarAvatar").textContent = initials;
-  if ($(".avatar")) $(".avatar").textContent = initials;
+  if ($("#headerInitials")) $("#headerInitials").textContent = initials;
   if ($(".profile-avatar")) $(".profile-avatar").textContent = initials;
   const heading = $("#profileTitle");
   if (heading) heading.textContent = "Settings";
@@ -22871,9 +23195,11 @@ function ensureProfileAccount() {
   const strong = profile?.querySelector("strong");
   const span = profile?.querySelector("span");
   if (strong) strong.textContent = profileName || "Collector";
-  if (span)
-    span.textContent =
-      accountLabel;
+  if (span) {
+    const domain = accountLabel.lastIndexOf("@") + 1;
+    if (domain) span.replaceChildren(accountLabel.slice(0, domain), document.createElement("wbr"), accountLabel.slice(domain));
+    else span.textContent = accountLabel;
+  }
   let pilotButton = $("#gradingPilotReviewButton");
   const pilotRole = gradingPilotRole();
   if (pilotRole && !pilotButton) {
@@ -23263,9 +23589,11 @@ async function applySession(session) {
     state.lastFocus = null;
     $("#quickCardSearch").value = "";
     $("#quickSearchLanguage").value = "en";
+    $("#quickSearchSet").value = "";
     $("#quickCardSearch").dispatchEvent(new Event("input"));
     purchaseMarketReferenceAttempts.clear();
     state.portfolioHistoryRange = "all";
+    $("#dashboardMoneyDetails").open = false;
     state.portfolioPnlRange = "all";
     state.ledgerView = "all";
     state.query = "";
@@ -23303,6 +23631,8 @@ async function applySession(session) {
       attachments: new Map(),
     };
     previewPricingCache.clear();
+    closeArtwork();
+    detailOrigin = null;
     clearPrivateCollectionPhotos();
     revealedHistoryContexts.clear();
     state.actionCenter = emptyActionCenter(session ? "idle" : "local");
@@ -23704,7 +24034,7 @@ function bindPublicCatalog() {
       nextCursor = null;
       results.replaceChildren();
     }
-    results.querySelector("[data-public-more]")?.setAttribute("disabled", "");
+    const finishPage = append && beginCatalogPage(results, rows.length);
     try {
       const page = await searchCatalog(query.value.trim(), language.value, 12, {
         set: set.value.trim(),
@@ -23763,6 +24093,7 @@ function bindPublicCatalog() {
           authMessage(`Create an account or sign in to save ${card.name}.`);
         }),
       );
+      if (finishPage) finishPage();
       status.textContent = rows.length
         ? `${rows.length} card version${rows.length === 1 ? "" : "s"} shown${nextCursor ? " · more available" : ""}.`
         : nextCursor
@@ -23770,11 +24101,8 @@ function bindPublicCatalog() {
           : "No matches. Try the card number or fewer words.";
     } catch {
       if (current()) {
-        status.textContent =
-          "Couldn’t search right now. Your search is kept; please retry.";
-        results
-          .querySelector("[data-public-more]")
-          ?.removeAttribute("disabled");
+        status.textContent = append ? "Couldn’t load more cards. Try again." : "Couldn’t search. Try again.";
+        if (finishPage) finishPage(true);
       }
     }
   };
@@ -23786,6 +24114,10 @@ function bindPublicCatalog() {
   [query, language, set].forEach((input) =>
     input.addEventListener("input", () => {
       ++generation;
+      // A cursor belongs only to the exact search that returned it.
+      nextCursor = null;
+      results.replaceChildren();
+      status.textContent = "";
     }),
   );
 }

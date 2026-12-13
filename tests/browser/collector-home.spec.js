@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=125";
+const appUrl = "/app.js?v=126";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -36,7 +36,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=125", (route) =>
+  await page.route("**/app.js?v=126", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -573,7 +573,7 @@ test("owner dashboard defaults to an all-time dominant graph and independent P/L
   }
   expect(sizes[2].height).toBeGreaterThan(sizes[1].height+25);
   await testInfo.attach('chart-measurements',{body:JSON.stringify(sizes,null,2),contentType:'application/json'});
-  await page.locator(".portfolio-pnl-picker > summary").click();
+  await expect(page.getByRole("combobox", { name: "Gain/loss timeframe" })).toBeVisible();
   await page.locator("#portfolioPnlRange").selectOption("1m");
   await expect(page.locator("#portfolioReturn")).toHaveText("+20.0%");
   await expect(page.locator("#portfolioChartRange")).toHaveAttribute("data-value", "all");
@@ -581,7 +581,7 @@ test("owner dashboard defaults to an all-time dominant graph and independent P/L
   await expect(page.locator("#portfolioPnlRange")).toHaveValue("1m");
   await page.locator(`#portfolioChartRange [data-range="${"all"}"]`).click();
   await page.locator("#portfolioPnlRange").selectOption("all");
-  await page.locator(".portfolio-pnl-picker > summary").click();
+  await expect(page.locator("#portfolioPnlRange")).toHaveValue("all");
   await assertFits(page);
   await expect.poll(() => page.evaluate(() => globalThis.fixtureApp.portfolioChartInstance?.options.animation)).toBe(false);
   await page.screenshot({ path: testInfo.outputPath("owner-graph-dashboard-fixture.png"), fullPage: true, animations: "disabled" });

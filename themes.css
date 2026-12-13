@@ -6008,13 +6008,10 @@ body[data-ui-theme="mica"] #portfolioPnlRange { border: 1px solid var(--line); b
 body[data-ui-theme="mica"] #portfolioHistory .portfolio-chart-shell { height: clamp(300px, 48vh, 560px); margin: 8px 0; border: 0; background: transparent; }
 body[data-ui-theme="mica"] .portfolio-return-summary { padding: 12px 0; border-bottom: 1px solid var(--line); }
 body[data-ui-theme="mica"] .portfolio-return-summary small { flex-basis: 100%; color: var(--muted); font-size: 12px; }
-body[data-ui-theme="mica"] .portfolio-pnl-picker summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
-body[data-ui-theme="mica"] .portfolio-pnl-picker select { min-height: 44px; }
 body[data-ui-theme="mica"] [data-pnl-sign="positive"] { color: #276443; }
 body[data-ui-theme="mica"] [data-pnl-sign="negative"] { color: #a33131; }
 body[data-ui-theme="mica"] #portfolioHistory .portfolio-history-head { flex-direction: row; text-align: left; }
 body[data-ui-theme="mica"] #portfolioHistory .portfolio-history-head > strong { font-size: 14px; }
-body[data-ui-theme="mica"] .portfolio-pnl-picker summary { gap: 6px; white-space: nowrap; }
 
 /* Keep retained pregrading secondary to inventory. */
 body[data-ui-theme="mica"] details.collection-grading-workspace { display: block; }
@@ -6038,14 +6035,15 @@ body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .auto-capture-
 }
 body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-capture-actions {
   position: absolute; bottom: 0; left: 0; right: 0; margin: 0;
-  padding: 28px 16px calc(24px + var(--safe-bottom));
+  padding: 28px max(16px,env(safe-area-inset-right,0px)) calc(24px + var(--safe-bottom)) max(16px,env(safe-area-inset-left,0px));
+  align-items: center;
   display: grid; grid-template-columns: minmax(48px, 1fr) 72px minmax(48px, 1fr); justify-content: center; gap: 16px;
-  background: linear-gradient(transparent, rgba(0, 0, 0, .65));
+  background: linear-gradient(transparent, #03100dbd 36%, #030e0bdd);
 }
 body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-capture-actions > * { grid-column: 1 / -1; }
-body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-capture-actions > .sheet-close { position: fixed; top: calc(16px + var(--safe-top)); left: 16px; width: 48px; height: 48px; border: 0; border-radius: 10px; background: transparent; color: #fff; }
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-capture-actions > .sheet-close { position: fixed; top: calc(12px + var(--safe-top)); left: max(12px,env(safe-area-inset-left,0px)); width: 48px; height: 48px; border: 0; border-radius: 50%; background: #02140fbd; color: #fff; }
 body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-shutter { grid-row: 1; grid-column: 2; width: 72px; height: 72px; border-color: #fff; background: transparent; }
-body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-upload-fallback { grid-row: 1; grid-column: 1; width: 48px; min-height: 48px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: #fff; justify-self: start; }
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-upload-fallback { grid-row: 1; grid-column: 1; width: 64px; min-height: 56px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: #fff; justify-self: start; }
 body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-capture-actions svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; }
 
 body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .auto-capture-stage > video,
@@ -6058,14 +6056,118 @@ body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .device-camera
 body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-capture-actions,
 body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-permission-help { flex-shrink: 0; }
 
-body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-shutter i { background: transparent; }
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-shutter:enabled i { background: white; }
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-shutter:disabled i { background: transparent; }
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-shutter i svg { display: none; }
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"]:has(#deviceCameraHelp:not([hidden])) .camera-shutter i { display: grid; place-items: center; }
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"]:has(#deviceCameraHelp:not([hidden])) .camera-shutter:disabled { color: white; opacity: .48; }
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"]:has(#deviceCameraHelp:not([hidden])) .camera-shutter i svg { display: block; stroke-width: 1.6; }
 body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .auto-capture-guide { border: 0; box-shadow: none; }
-body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .auto-capture-state { bottom: calc(160px + var(--safe-bottom)); }
-body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-permission-help { position: absolute; bottom: calc(130px + var(--safe-bottom)); left: 16px; right: 16px; margin: 0; background: rgba(0,0,0,.8); color: #fff; border: 0; border-radius: 10px; }
-body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"]:has(#deviceCameraHelp:not([hidden])) .auto-capture-state { bottom: calc(230px + var(--safe-bottom)); }
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .auto-capture-state {
+  bottom: calc(132px + var(--safe-bottom));
+  margin-inline: auto;
+  max-width: min(450px,100% - 32px);
+  width: fit-content;
+  border-radius: 18px;
+  padding: 9px 16px;
+  font-size: 14px;
+  font-weight: 500;
+  background: #02140fd6;
+  text-wrap: balance;
+}
 body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"]:has(#deviceCameraUse:not([hidden])) .auto-capture-state { bottom: calc(300px + var(--safe-bottom)); }
 body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-capture-actions > button:not(.sheet-close):not(.camera-shutter) { color: #fff; border-color: rgba(255,255,255,.4); background: rgba(0,0,0,.65); border-radius: 10px; }
 body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] #deviceCameraSearch { grid-row: 1; grid-column: 3; justify-self: end; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 64px; min-height: 56px; padding: 4px; border: 0; background: transparent; font-size: 12px; }
+
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-upload-fallback span {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-capture-actions > #deviceCameraSearch {
+  background: transparent;
+  font-weight: 500;
+  line-height: 1.3;
+}
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] :is(button, [role="button"]):focus-visible { outline: 3px solid #acffdc; outline-offset: 2px; }
+/* A denied stream leaves a full-size video for retry. Its status gives way
+   to one scrollable action, between the back and library controls. */
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"]:has(#deviceCameraHelp:not([hidden])) .auto-capture-stage { opacity: 0; visibility: hidden; }
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"]:has(#deviceCameraHelp:not([hidden])) .device-camera {
+  background: url("./assets/mica-engraving.svg") bottom center / 100% auto no-repeat,
+    radial-gradient(ellipse at 50% 32%,#235643 0%,#10362d 36%,#061813 80%);
+}
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] #deviceCameraHelp:not([hidden]) {
+  position: absolute;
+  inset: calc(68px + var(--safe-top)) max(20px,env(safe-area-inset-right,0px)) calc(124px + var(--safe-bottom)) max(20px,env(safe-area-inset-left,0px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  background: none;
+  color: #f4fff9;
+  border: 0;
+}
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-recovery {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  margin: auto;
+  padding-block: 16px;
+  max-width: 340px;
+  text-align: center;
+}
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-recovery .edition-fan { width: clamp(70px,15dvh,138px); margin-bottom: 32px; }
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-recovery h2 {
+  color: inherit;
+  margin: 0;
+  font-size: clamp(23px,6vw,32px);
+  font-weight: 600;
+  line-height: 1.18;
+  letter-spacing: -.035em;
+  text-wrap: balance;
+}
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-recovery p { color: #d2e7de; margin: 10px 0 0; font-size: 15px; line-height: 1.46; text-wrap: balance; }
+body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] #deviceCameraHelp #deviceCameraRetry {
+  margin-top: 24px;
+  min-height: 50px;
+  padding: 12px 24px;
+  border: 0;
+  border-radius: 14px;
+  background: #e4f5ea;
+  color: #0f3024;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+@media (max-height:600px) {
+  body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-recovery .edition-fan { display: none; }
+  body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-capture-actions { padding-block: 12px calc(10px + var(--safe-bottom)); }
+  body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] #deviceCameraHelp:not([hidden]) { bottom: calc(94px + var(--safe-bottom)); }
+  body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .auto-capture-state { bottom: calc(96px + var(--safe-bottom)); }
+}
+@media (max-height:440px) and (min-width:545px) {
+  body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-recovery {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 18px;
+    max-width: 600px;
+    text-align: left;
+    padding: 0;
+  }
+  body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] .camera-recovery p { font-size: 14px; margin-top: 6px; text-wrap: pretty; }
+  body[data-ui-theme="mica"] #bottomSheet[data-experience="intake"] #deviceCameraHelp #deviceCameraRetry { margin: 0; padding-inline: 16px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #bottomSheet[data-experience="intake"] .camera-shutter i { transition: transform .15s var(--settle); }
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #bottomSheet[data-experience="intake"] .camera-shutter:enabled:active i { transform: scale(.85); }
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #bottomSheet .camera-recovery { animation: mica-inspect .26s var(--settle) both; }
+}
 
 /* Keep confirmation notes gently curved without adding another container. */
 body[data-ui-theme="mica"] .simple-note { border-radius: 8px; }
@@ -6572,7 +6674,7 @@ body[data-ui-theme="mica"] #appShell .detail-title-attributes { display: block; 
 body[data-ui-theme="mica"] #appShell .detail-grade-badge { display: inline-block; padding: 2px 7px; border-radius: 6px; background: var(--mint); color: var(--ink); font-weight: 600; white-space: nowrap; }
 body[data-ui-theme="mica"] #appShell .detail-title-block { position: relative; }
 body[data-ui-theme="mica"] #appShell .detail-title-block .detail-title-name { padding-right: 40px; }
-body[data-ui-theme="mica"] #appShell .detail-copy-title { position: absolute; top: -8px; right: -6px; display: inline-flex; justify-content: center; align-items: center; width: 44px; min-height: 44px; margin: 0; padding: 8px; border: 0; border-radius: 12px; background: transparent; color: var(--muted); }
+body[data-ui-theme="mica"] #appShell .detail-copy-title { position: absolute; top: 0; right: 0; display: inline-flex; justify-content: center; align-items: center; width: 44px; min-height: 44px; margin: 0; padding: 8px; border: 0; border-radius: 12px; background: transparent; color: var(--muted); }
 body[data-ui-theme="mica"] #appShell .detail-copy-title svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; }
 body[data-ui-theme="mica"] #appShell .detail-copy-title:hover { color: var(--ink); }
 body[data-ui-theme="mica"] #appShell :is(.exact-sold-value,.market-hero)[data-price-state="empty"]>strong { font-size: clamp(22px,3vw,30px); letter-spacing: 0; line-height: 1.2; }
@@ -6699,10 +6801,6 @@ body[data-ui-theme="mica"] #appShell .add-search-panel>:is(.add-panel-heading,.f
 body[data-ui-theme="mica"] #appShell .add-search-panel .add-panel-heading { margin: 0; }
 body[data-ui-theme="mica"] #appShell .add-search-panel .search-options { margin: 0; padding: 0; display: flex; align-items: center; gap: 8px; justify-content: flex-start; }
 body[data-ui-theme="mica"] #appShell .add-search-panel .search-options>label { font-size: 12px; }
-body[data-ui-theme="mica"] #appShell .catalog-set-filter { margin: 0; align-self: center; }
-body[data-ui-theme="mica"] #appShell .catalog-set-filter>summary { min-height: 44px; display: flex; justify-content: flex-end; align-items: center; font-size: 13px; }
-body[data-ui-theme="mica"] #appShell .catalog-set-filter[open] { grid-column: 1 / -1; }
-body[data-ui-theme="mica"] #appShell .catalog-set-filter[open]>summary { justify-content: flex-start; }
 /* Keep unit versus position value explicit, including grouped slabs. */
 body[data-ui-theme="mica"] #appShell #view-collection .ledger-row .position-price-grid>span:first-child { display: flex; flex-wrap: wrap; flex-direction: row; align-items: baseline; gap: 6px; }
 body[data-ui-theme="mica"] #appShell #view-collection .ledger-row .position-price-grid>span:first-child>small { display: inline; min-height: 0; font-size: 12px; font-weight: 400; }
@@ -6862,9 +6960,9 @@ body[data-ui-theme="mica"] #appShell #view-profile .settings-fees .suffix-input 
 body[data-ui-theme="mica"] #appShell #view-profile .settings-fees input { width: 100%; min-width: 0; }
 
 /* Keep saved-copy actions reachable without moving valuation content. */
-@media (max-width: 680px) {
+@media (max-width: 1023px) {
   body[data-ui-theme="mica"] #appShell #detailContent { padding-bottom: calc(88px + var(--safe-bottom)); }
-  body[data-ui-theme="mica"] #appShell .owned-banner > .owned-actions { position: fixed; z-index: 34; bottom: calc(8px + var(--safe-bottom)); left: 12px; right: 12px; display: grid; grid-template-columns: 44px 1fr 1fr; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 18px; background: color-mix(in srgb,var(--paper) 96%,transparent); backdrop-filter: blur(12px); box-shadow: 0 4px 20px #17251b1c; }
+  body[data-ui-theme="mica"] #appShell .detail-navigation > .owned-actions { position: fixed; z-index: 34; bottom: calc(8px + var(--safe-bottom)); left: 12px; right: 12px; display: grid; grid-template-columns: 44px 1fr 1fr; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 18px; background: color-mix(in srgb,var(--paper) 96%,transparent); backdrop-filter: blur(12px); box-shadow: 0 4px 20px #17251b1c; }
   body[data-ui-theme="mica"] #appShell #duplicateCopyButton { background: var(--pine-2); color: var(--paper); }
 }
 
@@ -7076,7 +7174,6 @@ body[data-ui-theme="mica"] .precision-prepare>div[data-state="complete"] strong 
 body[data-ui-theme="mica"] .precision-prepare i { background: var(--line); }
 body[data-ui-theme="mica"] .precision-prepare i b { background: var(--pine-2); }
 body[data-ui-theme="mica"] .precision-prepare>div[data-state="complete"] i b { background: var(--pine-2); }
-body[data-ui-theme="mica"] #appShell .portfolio-pnl-picker summary { color: var(--muted); font-weight: 400; }
 /* 3. Icons: retain the existing line set and the real Mica mark. */
 body[data-ui-theme="mica"] :is(#appShell,#authGate,#bottomSheet,.auth-dialog,#onboardingDialog) :is(.sidebar-item,.nav-item,.tool-button,.icon-button)>svg { width: 18px; height: 18px; flex-shrink: 0; stroke-width: 1.5; }
 body[data-ui-theme="mica"] #appShell .sidebar-item>svg { color: currentColor; }
@@ -7201,10 +7298,8 @@ body[data-ui-theme="mica"] #appShell #view-scan .find-action svg { width: 24px; 
 body[data-ui-theme="mica"] #appShell .add-search-panel .search-examples { gap: 8px; }
 body[data-ui-theme="mica"] #appShell .add-search-panel .search-examples button { border-radius: 8px; background: var(--paper-strong); color: var(--muted); box-shadow: none; }
 body[data-ui-theme="mica"] #appShell .add-search-panel .find-search input { background: transparent; border-radius: 0; padding-inline: 0; }
-body[data-ui-theme="mica"] #appShell .owned-banner .owned-actions { background: var(--paper); backdrop-filter: none; box-shadow: none; border-radius: 12px; }
+body[data-ui-theme="mica"] #appShell .detail-navigation .owned-actions { background: var(--paper); backdrop-filter: none; box-shadow: none; border-radius: 12px; }
 body[data-ui-theme="mica"] #appShell #detailContent .owned-actions button { color: var(--ink); background: var(--paper); border: 1px solid var(--line-dark); font-weight: 500; }
-body[data-ui-theme="mica"] #appShell #detailContent .owned-actions #duplicateCopyButton { background: #315c43; color: #fff; border-color: transparent; }
-body[data-ui-theme="mica"][data-appearance="dark"] #appShell #detailContent .owned-actions #duplicateCopyButton { background: #e5ece6; color: #18241c; }
 body[data-ui-theme="mica"] #appShell #detailContent .owned-actions .favorite-heart.selected { color: var(--pine-2); background: var(--mint); border-color: transparent; }
 body[data-ui-theme="mica"] #appShell .ledger-row:hover { transform: none; box-shadow: none; }
 
@@ -7220,7 +7315,7 @@ body[data-ui-theme="mica"] #appShell #portfolioPnlRange { border-radius: 12px; }
 /* Collector-led composition. Unslop by Damir Sokolovsky (@heydamir), CC BY 4.0.
    Artwork and financial figures lead; chrome stays in the background. */
 body[data-ui-theme="mica"] {
-  --canvas: #f5f7f5;
+  --canvas: #f6f8f5;
   --foil-light: #c4ddce;
   --surface-shadow: 0 1px 3px #05332309, 0 6px 18px -12px #0b382923;
   --settle: cubic-bezier(.2,.76,.21,1);
@@ -7263,24 +7358,119 @@ body[data-ui-theme="mica"] #appShell .sidebar-account { background: transparent;
 body[data-ui-theme="mica"] #appShell .app-header { background: color-mix(in srgb, var(--paper) 91%, transparent); border-radius: 18px; }
 
 /* Portfolio: one financial header and a full-width chart, without empty bands. */
-body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero { display: grid; grid-template-columns: minmax(0,1fr) auto; column-gap: 24px; row-gap: 0; margin-bottom: 16px; align-items: center;
-  /* Keep the bright horizon between the two figures. The foreground never clips the period picker. */
+body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero {
   --vista: url("./assets/mica-valley.svg");
-  min-height: clamp(156px, 13vw, 202px);
+  display: grid;
+  grid-template-columns: minmax(0,43fr) minmax(0,22fr) minmax(0,35fr);
+  grid-auto-rows: max-content;
+  column-gap: 0;
+  row-gap: 0;
+  align-content: center;
+  align-items: center;
+  min-height: clamp(182px,14vw,220px);
+  margin-bottom: 22px;
   container-type: inline-size;
-  padding: 26px clamp(24px, 3vw, 48px);
-  background: linear-gradient(90deg,#0c362d 6%,#0c362dc9 33%,transparent 48% 52%,#0c362de6 67%,#0c362d 94%),
-              var(--vista) center / auto 100% no-repeat, #0c362d;
+  padding: 24px clamp(24px,2.6vw,44px);
+  background: linear-gradient(90deg,#0b302a 0%,#0c362dd9 32%,transparent 49% 55%,#0c362de0 71%,#0b302a 100%),
+              var(--vista) center / auto 114% no-repeat, #0c362d;
   color: #f6fffa;
   border-radius: 22px;
-  box-shadow: inset 0 0 0 1px #b9efc926, 0 5px 13px -9px #091f15a3; }
-body[data-ui-theme="mica"] #appShell .portfolio-hero .portfolio-value { grid-column: 1; grid-row: 1; font-size: clamp(40px,4.25vw,68px); line-height: 1.1; letter-spacing: -.045em; }
-body[data-ui-theme="mica"] #appShell .portfolio-hero .portfolio-topline { grid-column: 1; grid-row: 2; margin-top: 6px; }
-body[data-ui-theme="mica"] #appShell .portfolio-hero .portfolio-change { grid-column: 1; grid-row: 3; }
-body[data-ui-theme="mica"] #appShell .portfolio-hero .portfolio-return-summary { grid-column: 2; grid-row: 1 / 4; display: grid; grid-template-columns: auto auto; gap: 0 16px; padding: 0; text-align: right; align-items: center; }
-body[data-ui-theme="mica"] #appShell .portfolio-return-summary>strong { font-size: 32px; font-weight: 500; letter-spacing: -.025em; }
-body[data-ui-theme="mica"] #appShell .portfolio-return-summary>small { grid-column: 1 / -1; font-size: 13px; }
-body[data-ui-theme="mica"] #appShell #portfolioHistory .portfolio-history-head { justify-content: flex-start; }
+  box-shadow: inset 0 0 0 1px #b9efc926, 0 5px 13px -9px #091f15a3;
+}
+body[data-ui-theme="mica"] #appShell .portfolio-hero #portfolioToplineLabel {
+  grid-column: 1;
+  grid-row: 1;
+  color: #d4e9de;
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 480;
+  letter-spacing: 0;
+  text-transform: none;
+  margin: 0 0 5px;
+}
+body[data-ui-theme="mica"] #appShell .portfolio-hero .portfolio-value { grid-column: 1; grid-row: 2; line-height: 1.1; }
+body[data-ui-theme="mica"] #appShell .portfolio-hero .portfolio-topline { grid-column: 1; grid-row: 3; margin-top: 8px; flex-wrap: wrap; }
+body[data-ui-theme="mica"] #appShell .portfolio-hero .portfolio-change { grid-column: 1; grid-row: 4; }
+body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero #retryDisplayFx { grid-column: 1; grid-row: 5; order: 3; }
+body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero :is(#retryDisplayFx,#retryPortfolio) {
+  border: 1px solid;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 14px;
+  min-height: 44px;
+  width: fit-content;
+  margin-block-start: 6px;
+  padding-inline: 14px;
+}
+body[data-ui-theme="mica"] #appShell .portfolio-hero .portfolio-return-summary {
+  grid-column: 3;
+  grid-row: 1 / 4;
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 0;
+  justify-items: end;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  text-align: end;
+}
+body[data-ui-theme="mica"] #appShell .portfolio-return-summary>strong { font-size: clamp(30px,3.6cqi,48px); font-weight: 560; letter-spacing: -.035em; }
+body[data-ui-theme="mica"] #appShell .portfolio-return-summary>small { grid-column: 1 / -1; margin-top: 6px; font-size: 14px; }
+body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-pnl-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  margin: 0;
+  gap: 6px;
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-pnl-picker::after {
+  content: "";
+  position: absolute;
+  right: 10px;
+  width: 6px;
+  height: 6px;
+  pointer-events: none;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-pnl-picker #portfolioPnlRange {
+  width: 94px;
+  min-height: 44px;
+  color: #effff4;
+  font-size: 16px;
+  font-weight: 550;
+  padding: 0 22px 0 8px;
+  margin: 0;
+  background: #f3ffe90d;
+  border: 1px solid #f3ffe926;
+  box-shadow: none;
+  appearance: none;
+  cursor: pointer;
+  color-scheme: dark;
+}
+body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-pnl-picker #portfolioPnlRange:hover { background: #f3ffe91a; }
+body[data-ui-theme="mica"] #appShell #view-dashboard #portfolioPnlRange option { color: #f6fffa; background: #0c362d; }
+body[data-ui-theme="mica"] #appShell #portfolioHistory .portfolio-history-head { justify-content: space-between; align-items: center; }
+@media (min-width:760px) {
+  body[data-ui-theme="mica"] #appShell #portfolioHistory .portfolio-history-head>strong {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    font-size: 19px;
+    font-weight: 560;
+    letter-spacing: -.025em;
+    line-height: 1.25;
+    color: var(--ink);
+  }
+}
 body[data-ui-theme="mica"] #appShell .history-range-buttons { display: flex; width: fit-content; max-width: 100%; padding: 3px; margin-left: 0; gap: 2px; background: var(--paper-strong); border: 0; border-radius: 14px; }
 body[data-ui-theme="mica"] #appShell .history-range-buttons button { flex: 1 1 0; border: 0; background: transparent; color: var(--muted); min-width: 48px; padding-inline: 10px; border-radius: 11px; font-weight: 600; font-size: 13px; }
 body[data-ui-theme="mica"] #appShell .history-range-buttons button[aria-pressed="true"] { background: var(--pine); color: var(--paper); box-shadow: 0 1px 4px #0c261d1f; }
@@ -7347,7 +7537,7 @@ body[data-ui-theme="mica"] #appShell #view-scan .add-capture-panel {
   border-radius: 22px;
   color: #f6fffa;
   background: url("./assets/mica-engraving.svg") 25% bottom / auto 68% no-repeat,
-              radial-gradient(ellipse at 55% 36%,#468169,#124638 55%,#0c332b);
+              radial-gradient(ellipse at 55% 36%,#39745f,#124638 55%,#0c332b);
   box-shadow: inset 0 0 0 1px #b9efc926, 0 5px 13px -9px #091f15a3;
 }
 body[data-ui-theme="mica"] #appShell #view-scan .add-panel-heading { display: flex; align-items: center; flex-direction: column; gap: 26px; margin: 0 0 28px; }
@@ -7376,10 +7566,23 @@ body[data-ui-theme="mica"] #appShell #view-scan .find-action:focus-visible { out
   body[data-ui-theme="mica"] #appShell #view-scan .find-action { flex-direction: column; min-height: 76px; padding: 10px 4px; }
   body[data-ui-theme="mica"] #appShell #view-scan .find-action strong { font-size: 14px; }
 }
+/* Keep secondary entry points under the camera regardless of result count. */
 @media (min-width:760px) {
-  body[data-ui-theme="mica"] #appShell #view-scan .add-cards-layout:has(.quick-results:empty):has(.intake-queue-bar[hidden]) {
-    grid-template-areas: "capture search" "capture other";
+  body[data-ui-theme="mica"] #appShell #view-scan .add-cards-layout {
+    grid-template-areas: "capture search" "other search";
+    grid-template-rows: auto 1fr;
+    align-content: start;
   }
+  body[data-ui-theme="mica"] #appShell #view-scan .add-capture-panel {
+    background: url("./assets/mica-engraving.svg") 36% 96% / auto 65% no-repeat,
+      radial-gradient(ellipse at 52% 46%, #69977a, #204f41 54%, #0a322a);
+  }
+  body[data-ui-theme="mica"] #appShell #view-scan .add-capture-panel .edition-fan {
+    width: clamp(112px,10vw,178px);
+    margin-block: 6px;
+  }
+  body[data-ui-theme="mica"] #appShell #view-scan .find-action { position: relative; }
+  body[data-ui-theme="mica"] #appShell #view-scan .add-capture-panel .add-panel-heading { gap: 32px; margin-bottom: 38px; }
 }
 /* Keep the results region mounted. WebKit can leave a :has(:empty)
    ancestor at zero width when a fast catalog response replaces a spinner. */
@@ -7565,12 +7768,12 @@ body[data-ui-theme="mica"] #bottomSheet .sheet-heading h2 { font-size: 24px; let
   body[data-ui-theme="mica"] #appShell #view-profile #accountSettings {
     min-height: 110px;
     padding: 16px 18px;
-    background: linear-gradient(90deg,#0c362d 29%,#0c362dd9 60%,transparent 85%),
+    background: linear-gradient(90deg,#0c362d 29%,#0c362de0 68%,transparent 85%),
                 linear-gradient(#0c362d 0%,transparent 13% 87%,#0c362d) center / 100% 120px no-repeat,
                 url("./assets/mica-valley.svg") calc(50% + 29vw) center / auto 118px no-repeat, #0c362d;
   }
   body[data-ui-theme="mica"] #appShell #view-profile #accountSettings .profile-avatar { width: 44px; height: 44px; font-size: 17px; }
-  body[data-ui-theme="mica"] #appShell #view-profile #accountSettings .profile-card { width: 71%; gap: 14px; }
+  body[data-ui-theme="mica"] #appShell #view-profile #accountSettings .profile-card { width: min(100%,max(202px,72%)); gap: 14px; }
   body[data-ui-theme="mica"] #appShell #view-profile #accountSettings .profile-card strong { font-size: 18px; }
 
   .add-other-options { grid-template-columns: minmax(0, 1fr); }
@@ -7661,6 +7864,14 @@ body[data-ui-theme="mica"] #appShell #view-collection .holding-value {
   display: grid;
   gap: 3px;
   min-width: 0;
+}
+body[data-ui-theme="mica"] #appShell #view-collection .market-latest .holding-amount { order: -1; }
+body[data-ui-theme="mica"] #appShell #view-collection button.watch-row {
+  width: 100%;
+  text-align: start;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
 }
 body[data-ui-theme="mica"] #appShell #view-collection .holding-amount {
   display: flex;
@@ -7945,16 +8156,13 @@ body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero #portfolioV
   letter-spacing: -.05em;
   overflow-wrap: anywhere;
 }
-body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero :is(.portfolio-topline,.status-label,#portfolioRetryNote,.portfolio-pnl-picker summary,#portfolioPnlNote,.portfolio-change) {
+body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero :is(.portfolio-topline,.status-label,#portfolioRetryNote,.portfolio-pnl-picker,#portfolioPnlNote,.portfolio-change) {
   color: #d4e9de;
   font-weight: 450;
   line-height: 1.4;
 }
-body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero .portfolio-pnl-picker summary { font-size: 14px; }
-.portfolio-pnl-picker summary::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin: -3px 2px 0 3px; }
-.portfolio-pnl-picker[open] summary::after { transform: rotate(225deg); margin-top: 3px; }
 body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero .portfolio-change:empty { display: none; }
-body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero #portfolioReturn { margin-block: 0; line-height: 1.25; color: #f6fffa; }
+body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero #portfolioReturn { margin-block: 0; font-variant-numeric: tabular-nums; line-height: 1.25; color: #f6fffa; }
 body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero #portfolioReturn[data-pnl-sign="positive"] { color: #9df3c6; }
 body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero #portfolioReturn[data-pnl-sign="negative"] { color: #ffb5ac; }
 body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero :is(#retryPortfolio,#retryDisplayFx) { color: #fff; background: #174537; border-color: #77ae95; }
@@ -7967,10 +8175,8 @@ body[data-ui-theme="mica"] #appShell .sidebar-item svg { color: inherit; stroke:
 body[data-ui-theme="mica"] #appShell .app-header .avatar { background: var(--mint); color: var(--pine); border: 0; }
 @media (min-width:1024px) {
   body[data-ui-theme="mica"] #appShell .view { padding-top: calc(32px + var(--safe-top)); }
-  body[data-ui-theme="mica"] #appShell .app-header { top: calc(32px + var(--safe-top)); height: 46px; width: 46px; background: transparent; padding: 0; box-shadow: none; border: none; border-radius: 50%; }
   body[data-ui-theme="mica"] #appShell :is(.collection-heading,.screen-heading,.add-cards-heading) { min-height: 46px; padding-right: 64px; }
   body[data-ui-theme="mica"] #appShell #view-dashboard .dashboard-owned-tools { margin-top: 12px; padding-top: 20px; }
-  body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero .portfolio-return-summary { margin: 0; }
 }
 @media (min-width:760px) and (max-width:1050px) {
   body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero { column-gap: 16px; padding: 20px; }
@@ -7983,7 +8189,6 @@ body[data-ui-theme="mica"] #appShell .app-header .avatar { background: var(--min
   body[data-ui-theme="mica"] #appShell #view-dashboard .dashboard-owned-tools { margin-top: 8px; padding-top: 16px; }
   body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero #portfolioValue { font-size: clamp(23px,calc(125cqi / var(--value-length,9)),54px); }
   body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero #portfolioPnlNote { margin-top: -2px; font-size: 13px; }
-  body[data-ui-theme="mica"] #appShell .app-header { left: 12px; right: 12px; box-shadow: 0 2px 12px #0c261d05; }
   body[data-ui-theme="mica"] #appShell .app-header .wordmark { font-size: 22px; letter-spacing: -.04em; }
 }
 
@@ -8042,12 +8247,6 @@ body[data-ui-theme="mica"] #appShell #view-collection .view-tabs > .view-tab { b
 body[data-ui-theme="mica"] #appShell #view-scan .find-search:focus-within { border-color: var(--pine); }
 body[data-ui-theme="mica"] #appShell #view-scan .search-examples { row-gap: 4px; padding-block: 4px; margin-top: 4px; }
 body[data-ui-theme="mica"] #appShell #view-scan .search-options select { min-width: 0; width: 100%; }
-body[data-ui-theme="mica"] #appShell #view-scan .catalog-set-filter summary { min-height: 44px; }
-body[data-ui-theme="mica"] #appShell #view-scan .catalog-set-filter summary::after {
-  content: ""; width: 6px; height: 6px; transform: rotate(45deg); margin: -4px 2px 0 6px;
-  border: solid currentColor; border-width: 0 1.5px 1.5px 0;
-}
-body[data-ui-theme="mica"] #appShell #view-scan .catalog-set-filter[open] summary::after { transform: rotate(225deg); margin-top: 4px; }
 body[data-ui-theme="mica"] #appShell #detailContent .detail-image {
   background: radial-gradient(ellipse at top, var(--paper-strong), transparent 105%), var(--paper);
   border: 1px solid var(--line);
@@ -8129,7 +8328,6 @@ body[data-ui-theme="mica"] #appShell #detailContent .detail-identity { margin-bo
     position: absolute; width: 1px; height: 1px; padding: 0; border: 0;
     overflow: hidden; white-space: nowrap; clip-path: inset(50%);
   }
-  body[data-ui-theme="mica"] #appShell #view-scan .search-options label { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
 }
 @media (max-width:370px) {
   body[data-ui-theme="mica"] #appShell #view-collection .view-tabs > .view-tab { font-size: 12px; letter-spacing: -.02em; padding-inline: 0; }
@@ -8142,6 +8340,276 @@ body[data-ui-theme="mica"] #appShell #detailContent .detail-identity { margin-bo
   body[data-ui-theme="mica"] #appShell #view-collection .ledger-row:hover { border-color: var(--line-dark); box-shadow: 0 8px 22px -12px #0c261d45; }
   body[data-ui-theme="mica"] #appShell #view-scan .find-action svg { transition: transform .2s var(--ease); }
   body[data-ui-theme="mica"] #appShell #view-scan .find-action:hover svg { transform: translateY(-2px); }
+}
+
+/* Inventory controls stay together. At large sizes the search shares the
+   tab line, leaving more of the actual collection above the fold. */
+body[data-ui-theme="mica"] #appShell #view-collection .view-tabs {
+  margin: 0;
+  overflow: visible;
+  border-bottom: 1px solid var(--line);
+}
+body[data-ui-theme="mica"] #appShell #view-collection .view-tabs > .view-tab,
+body[data-ui-theme="mica"] #appShell #view-collection .view-tabs .collection-more > summary {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  min-height: 46px;
+  color: var(--muted);
+  font-weight: 500;
+  transform: none;
+}
+body[data-ui-theme="mica"] #appShell #view-collection .view-tabs > .view-tab.active,
+body[data-ui-theme="mica"] #appShell #view-collection .collection-more:has(.view-tab.active) > summary {
+  color: var(--pine);
+  font-weight: 640;
+}
+body[data-ui-theme="mica"] #appShell #view-collection .view-tabs > .view-tab::after,
+body[data-ui-theme="mica"] #appShell #view-collection .collection-more:has(.view-tab.active) > summary::before {
+  content: "";
+  position: absolute;
+  inset: auto 4px -1px;
+  height: 2px;
+  background: currentColor;
+  border-radius: 2px;
+}
+body[data-ui-theme="mica"] #appShell #view-collection .view-tabs > .view-tab:not(.active)::after { opacity: 0; transform: scaleX(.45); }
+body[data-ui-theme="mica"] #appShell #view-collection .collection-more > div {
+  top: calc(100% + 4px);
+  background: var(--paper);
+  box-shadow: 0 8px 30px #001a1026, 0 2px 4px #0016120d;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: 6px;
+  min-width: 180px;
+}
+body[data-ui-theme="mica"] #appShell #view-collection .collection-more > div .view-tab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  gap: 16px;
+  padding-inline: 12px;
+  margin: 0;
+  box-shadow: none;
+  font-size: 14px;
+}
+/* When search is below the tabs, leave its controls reachable while More is open. */
+@media (max-width: 1249px) {
+  body[data-ui-theme="mica"] #appShell #view-collection .view-tabs:has(.collection-more[open]) {
+    position: relative;
+    inset: auto;
+    margin-bottom: max(76px, 4.75rem);
+  }
+  body[data-ui-theme="mica"] #appShell #view-collection .collection-more { position: static; }
+  body[data-ui-theme="mica"] #appShell #view-collection .collection-more[open] > div {
+    display: grid;
+    grid-template-columns: 1fr .9fr 1.2fr;
+    top: calc(100% + 7px);
+    width: 100%;
+    box-shadow: none;
+    background: var(--paper);
+    padding: 3px;
+  }
+  body[data-ui-theme="mica"] #appShell #view-collection .collection-more > div .view-tab {
+    width: 100%;
+    min-width: 0;
+    min-height: 50px;
+    justify-content: center;
+    gap: 6px;
+    padding: 2px;
+    border-radius: 10px;
+  }
+  body[data-ui-theme="mica"] #appShell #view-collection .collection-more > div .view-tab span {
+    margin: 0;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  body[data-ui-theme="mica"] #appShell #view-collection .collection-more[open] > summary { color: var(--pine); }
+}
+@media (max-width: 540px) {
+  body[data-ui-theme="mica"] #appShell #view-collection .collection-more > div .view-tab {
+    flex-direction: column;
+    gap: 0;
+    font-size: 13px;
+  }
+}
+body[data-ui-theme="mica"] #appShell #view-collection .ledger-tools .search-field { height: 46px; }
+body[data-ui-theme="mica"] #appShell #view-collection #collectionSearch { min-height: 44px; height: 44px; }
+body[data-ui-theme="mica"] #appShell #view-collection .ledger-meta { gap: 6px; }
+body[data-ui-theme="mica"] #appShell #view-collection .ledger-meta-actions { flex: none; }
+body[data-ui-theme="mica"] #appShell #view-collection .collection-sort {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 0;
+  line-height: 1.2;
+}
+body[data-ui-theme="mica"] #appShell #view-collection .collection-sort svg { position: absolute; right: 0; color: var(--muted); pointer-events: none; }
+body[data-ui-theme="mica"] #appShell #view-collection #sortButton {
+  min-height: 44px;
+  width: auto;
+  max-width: 176px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 520;
+  text-align: end;
+  padding: 0 18px 0 0;
+  background: transparent;
+  appearance: none;
+  border: 0;
+  border-radius: 8px;
+  box-shadow: none;
+  cursor: pointer;
+}
+body[data-ui-theme="mica"] #appShell #view-collection select option { background: var(--paper); color: var(--ink); }
+body[data-ui-theme="mica"] #appShell #appliedFilters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-block: 8px 0;
+  gap: 4px 8px;
+}
+body[data-ui-theme="mica"] #appShell #appliedFilters button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--mint);
+  border: 0;
+  border-radius: 12px;
+  color: var(--pine);
+  font-size: 14px;
+  font-weight: 540;
+  line-height: 1.35;
+  min-height: 44px;
+  padding: 8px 12px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+body[data-ui-theme="mica"] #appShell #appliedFilters button::after {
+  content: "×";
+  font-size: 19px;
+  line-height: 1;
+}
+@media (min-width:760px) {
+  body[data-ui-theme="mica"] #appShell #view-collection .view-tabs { gap: 4px; }
+  body[data-ui-theme="mica"] #appShell #view-collection .view-tabs > .view-tab,
+  body[data-ui-theme="mica"] #appShell #view-collection .collection-more > summary { padding: 0 10px; font-size: 14px; }
+  body[data-ui-theme="mica"] #appShell #view-collection .view-tabs > .view-tab span {
+    color: var(--muted);
+    background: var(--paper-strong);
+    margin: 0;
+    font-size: 12px;
+    line-height: 18px;
+    font-weight: 550;
+    border-radius: 6px;
+    padding: 1px 6px;
+  }
+  body[data-ui-theme="mica"] #appShell #view-collection .view-tabs > .view-tab.active span { background: var(--mint); color: var(--pine); }
+  body[data-ui-theme="mica"] #appShell #view-collection :is(#resultCount,#selectPositionsButton) { font-size: 14px; }
+  body[data-ui-theme="mica"] #appShell #view-collection .ledger-meta-actions { gap: 20px; }
+}
+@media (min-width:1250px) {
+  body[data-ui-theme="mica"] #appShell #view-collection.active:not(.empty-library) {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) clamp(320px,31vw,490px);
+    align-content: start;
+    align-items: start;
+    column-gap: 20px;
+  }
+  body[data-ui-theme="mica"] #appShell #view-collection > * { grid-column: 1 / -1; min-width: 0; }
+  body[data-ui-theme="mica"] #appShell #view-collection > .view-tabs { grid-column: 1; flex-wrap: wrap; border-bottom: 0; }
+  body[data-ui-theme="mica"] #appShell #view-collection > .ledger-tools { grid-column: 2; margin: 0; }
+  body[data-ui-theme="mica"] #appShell #view-collection > .ledger-meta { margin-top: 8px; padding-bottom: 10px; }
+}
+@media (max-width:759px) {
+  body[data-ui-theme="mica"] #appShell #view-collection .collection-heading { margin-bottom: 6px; }
+  body[data-ui-theme="mica"] #appShell #view-collection .ledger-tools { margin-top: 12px; }
+  body[data-ui-theme="mica"] #appShell #view-collection .view-tabs > .view-tab,
+  body[data-ui-theme="mica"] #appShell #view-collection .view-tabs .collection-more > summary { gap: 0; padding-inline: 0; }
+  body[data-ui-theme="mica"] #appShell #view-collection .ledger-meta-actions { gap: 10px; }
+  body[data-ui-theme="mica"] #appShell #view-collection #sortButton { font-size: 13px; }
+  body[data-ui-theme="mica"] #appShell #view-collection .ledger-meta { padding-bottom: 0; }
+}
+@media (max-width:359px) {
+  body[data-ui-theme="mica"] #appShell #view-collection #sortButton { font-size: 12px; }
+  body[data-ui-theme="mica"] #appShell #view-collection .ledger-meta { gap: 0 6px; }
+  body[data-ui-theme="mica"] #appShell #view-collection #resultCount { min-width: 0; line-height: 1.4; text-wrap: balance; }
+  body[data-ui-theme="mica"] #appShell #view-collection .ledger-meta-actions { gap: 8px; margin-inline-start: auto; }
+  body[data-ui-theme="mica"] #appShell #view-collection .ledger-meta-actions #selectPositionsButton { font-size: 12px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #view-collection .view-tabs > .view-tab::after {
+    transition: transform .2s var(--settle), opacity .16s ease;
+  }
+}
+
+/* Desktop dialogs share the active viewport. Camera, grading overlays
+   and printed reports retain their independent sizing. */
+@media screen and (min-width:760px) {
+  body[data-ui-theme="mica"] #bottomSheet:not([data-experience]) {
+    inset: 0;
+    width: min(620px,calc(100% - 48px));
+    height: fit-content;
+    max-height: min(90dvh,960px);
+    margin: auto;
+    padding: 24px 28px 12px;
+    transform: none;
+    border-radius: 24px;
+    box-shadow: 0 26px 90px -12px #01170f55, 0 2px 16px #02181216;
+  }
+  body[data-ui-theme="mica"] #bottomSheet .sheet-heading .sheet-close:focus-visible { outline-offset: -3px; }
+  body[data-ui-theme="mica"] #bottomSheet:not([data-experience]) .sheet-handle { display: none; }
+  body[data-ui-theme="mica"] #bottomSheet:not([data-experience]) .sheet-heading { padding: 0 0 16px; margin: 0 0 16px; }
+  body[data-ui-theme="mica"] #bottomSheet:not([data-experience]):has(.sheet-form) #sheetContent { max-height: calc(90dvh - 40px); }
+}
+body[data-ui-theme="mica"] #bottomSheet .field select {
+  min-height: 46px;
+  min-width: 0;
+  max-width: 100%;
+  appearance: none;
+  padding: 8px 32px 8px 12px;
+  border-radius: 11px;
+  color: var(--ink);
+  background: var(--canvas) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23778b82' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") right 12px center / 16px no-repeat;
+  font-size: 16px;
+  border: 1px solid var(--line-dark);
+  text-overflow: ellipsis;
+}
+body[data-ui-theme="mica"] #bottomSheet:has(.collection-filter-fields) { overflow: hidden; display: flex; flex-direction: column; }
+body[data-ui-theme="mica"] #bottomSheet #sheetContent:has(.collection-filter-fields) { display: flex; flex-direction: column; min-height: 0; }
+body[data-ui-theme="mica"] #bottomSheet .collection-filter-fields {
+  min-height: 0;
+  overflow-y: auto;
+  scroll-padding-block: 10px;
+  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 14px 16px;
+  margin-inline: -5px;
+  padding: 5px 5px 16px;
+}
+body[data-ui-theme="mica"] #bottomSheet .collection-filter-fields > .field { min-width: 0; margin: 0; }
+body[data-ui-theme="mica"] #bottomSheet .collection-filter-fields details { grid-column: 1 / -1; margin: 0; padding-block: 0; }
+body[data-ui-theme="mica"] #bottomSheet .collection-filter-fields details[open] { padding-bottom: 14px; }
+body[data-ui-theme="mica"] #bottomSheet .collection-filter-fields .field label { font-size: 14px; font-weight: 550; }
+body[data-ui-theme="mica"] #bottomSheet #sheetContent .collection-filter-fields + .sheet-actions { flex: none; margin-top: 0; position: static; }
+@media (min-width:550px) {
+  body[data-ui-theme="mica"] #bottomSheet .collection-filter-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  body[data-ui-theme="mica"] #bottomSheet .collection-filter-fields > .field:has(#sheetSort) { grid-column: 1 / -1; }
+}
+@media (forced-colors:active) {
+  body[data-ui-theme="mica"] #bottomSheet .field select,
+  body[data-ui-theme="mica"] #appShell #view-dashboard #portfolioPnlRange,
+  body[data-ui-theme="mica"] #appShell #view-collection #sortButton { appearance: auto; }
 }
 
 /* Price evidence is part of the quote. Only open rows reveal the sales. */
@@ -8207,6 +8675,159 @@ body[data-ui-theme="mica"] #appShell #detailContent :is(.slab-market-estimate,[d
 }
 @media (min-width:381px) and (max-width:540px) {
   body[data-ui-theme="mica"] #appShell #detailContent .history-chart-head:has(.history-period-change span) .history-range-buttons { width: 100%; }
+}
+
+/* Both charts have the same inspection and disclosure affordances. */
+body[data-ui-theme="mica"] #appShell :is(#portfolioHistory,#cardPriceHistory) canvas {
+  cursor: crosshair;
+  scroll-margin-block: calc(76px + var(--safe-top)) calc(108px + var(--safe-bottom));
+}
+body[data-ui-theme="mica"] #appShell :is(#portfolioHistory,#cardPriceHistory) canvas:focus-visible {
+  outline: 2px solid var(--pine);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+body[data-ui-theme="mica"] #appShell :is(#portfolioHistory,#cardPriceHistory) .history-range-buttons button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+body[data-ui-theme="mica"] #appShell :is(#portfolioHistory,#cardPriceHistory) :is(.portfolio-native-history,.history-values) > summary {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--pine);
+  cursor: pointer;
+  list-style: none;
+}
+body[data-ui-theme="mica"] #appShell :is(.portfolio-native-history,.history-values) > summary::-webkit-details-marker { display: none; }
+body[data-ui-theme="mica"] #appShell :is(#portfolioHistory,#cardPriceHistory) :is(.portfolio-native-history,.history-values) > summary::after {
+  content: "";
+  display: block;
+  width: 7px;
+  height: 7px;
+  margin: -3px 4px 0 10px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+body[data-ui-theme="mica"] #appShell :is(#portfolioHistory,#cardPriceHistory) :is(.portfolio-native-history,.history-values)[open] > summary::after {
+  margin-top: 3px;
+  transform: rotate(225deg);
+}
+body[data-ui-theme="mica"] #appShell :is(#portfolioHistory,#cardPriceHistory) .history-table-scroll {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+  padding-inline: 12px;
+}
+body[data-ui-theme="mica"] #appShell :is(#portfolioHistory,#cardPriceHistory) .history-table-scroll :is(th,td) {
+  padding-block: 12px;
+  font-size: 14px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+body[data-ui-theme="mica"] #appShell :is(#portfolioHistory,#cardPriceHistory) .history-table-scroll table {
+  width: 100%;
+  text-align: start;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14px;
+}
+body[data-ui-theme="mica"] #appShell :is(#portfolioHistory,#cardPriceHistory) .history-table-scroll:focus-visible {
+  outline: 2px solid var(--pine);
+  outline-offset: 2px;
+}
+body[data-ui-theme="mica"] #appShell :is(#portfolioHistory,#cardPriceHistory) .history-table-scroll th {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line-dark);
+  font-weight: 580;
+  color: var(--ink);
+}
+body[data-ui-theme="mica"] #appShell :is(#portfolioHistory,#cardPriceHistory) .history-table-scroll td small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 450;
+  margin-top: 3px;
+}
+body[data-ui-theme="mica"] #appShell #cardPriceHistory .history-table-scroll td strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 580;
+  white-space: nowrap;
+  letter-spacing: -.01em;
+}
+body[data-ui-theme="mica"] #appShell #cardPriceHistory .history-summary {
+  gap: 16px;
+  border-block: 1px solid var(--line);
+  padding-block: 16px;
+}
+body[data-ui-theme="mica"] #appShell #cardPriceHistory .history-summary div {
+  padding: 0;
+  border: none;
+  background: none;
+  line-height: 1.35;
+}
+body[data-ui-theme="mica"] #appShell #cardPriceHistory .history-summary strong { font-size: 14px; font-weight: 570; }
+body[data-ui-theme="mica"] #appShell #cardPriceHistory .chart-context { margin: 14px 0; font-size: 13px; line-height: 1.5; }
+@media (max-width:540px) {
+  body[data-ui-theme="mica"] #appShell #cardPriceHistory .history-table-scroll { padding-inline: 8px; }
+  body[data-ui-theme="mica"] #appShell #cardPriceHistory .history-table-scroll :is(th,td) { padding: 10px 4px; font-size: 13px; }
+  body[data-ui-theme="mica"] #appShell #cardPriceHistory .history-table-scroll td:first-child { width: 36%; }
+  body[data-ui-theme="mica"] #appShell #cardPriceHistory .history-table-scroll td:last-child { min-width: 5.25em; }
+  body[data-ui-theme="mica"] #appShell #cardPriceHistory .history-summary { gap: 14px 8px; }
+}
+body[data-ui-theme="mica"] #appShell #detailContent .market-hero .market-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 12px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .market-hero .market-actions:empty { display: none; }
+body[data-ui-theme="mica"] #appShell #detailContent .market-actions :is(.price-source-details,.inline-retry) { margin: 0; }
+body[data-ui-theme="mica"] #appShell #detailContent .market-actions .inline-retry {
+  background: var(--mint);
+  border: 0;
+  color: var(--pine);
+  font-size: 14px;
+  font-weight: 580;
+  padding: 10px 16px;
+  min-height: 44px;
+  line-height: 1.35;
+  border-radius: 12px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .market-actions .price-source-details[open] { flex-basis: 100%; }
+body[data-ui-theme="mica"] #appShell #detailContent .market-actions .price-source-details > summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  font-weight: 520;
+  list-style: none;
+  cursor: pointer;
+  font-size: 14px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .market-actions .price-source-details > summary::-webkit-details-marker { display: none; }
+body[data-ui-theme="mica"] #appShell #detailContent .market-actions .price-source-details > summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 10px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+body[data-ui-theme="mica"] #appShell #detailContent .market-actions .price-source-details[open] > summary::after {
+  transform: rotate(225deg);
+  margin-top: 3px;
 }
 
 /* The lighter stroke covers an interval with no recorded sale. */
@@ -8415,7 +9036,7 @@ body[data-ui-theme="mica"] #appShell #detailContent .slab-market-estimate > summ
     transition: transform 160ms ease-out;
   }
   body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell #detailContent .detail-navigation button {
-    transition: color 150ms ease, transform 150ms ease;
+    transition: transform 150ms var(--settle), opacity 140ms ease;
   }
   body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell #detailContent .detail-navigation button:active { transform: scale(.97); }
 }
@@ -8534,34 +9155,156 @@ body[data-ui-theme="mica"] #appShell #view-collection .ledger-tools .search-fiel
 }
 body[data-ui-theme="mica"] #appShell #view-profile .settings-group select:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
 
-/* Navigation rests on the page in both appearances. */
-body[data-ui-theme="mica"] #appShell .desktop-sidebar {
-  background: linear-gradient(180deg,var(--paper),color-mix(in srgb,var(--paper) 86%,var(--mint)));
+/* One account control per viewport. At desktop sizes the header belongs to
+   the rail, outside the scrolling collection and its controls. */
+body[data-ui-theme="mica"] :is(.sidebar-gem,.wordmark-gem) {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 24px;
+  height: 27px;
+  background: conic-gradient(from 0deg at 55% 42%, #154338 0deg 76deg, #32856c 76deg 209deg, #68a27b 209deg 283deg, #accd97 283deg 360deg);
+  clip-path: polygon(50% 0, 100% 34%, 76% 100%, 24% 100%, 0 34%);
+  box-shadow: none;
 }
-body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-brand strong {
-  font-weight: 620;
-  letter-spacing: -.04em;
+body[data-ui-theme="mica"] :is(.sidebar-gem,.wordmark-gem) > i:first-child {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  border: 0;
+  clip-path: polygon(64% 29%, 67% 30%, 32% 84%, 38% 66%);
+  background: #fff2b8;
+  transform: none;
 }
-body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-brand small { margin-top: 1px; font-size: 12px; }
-body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-item { gap: 13px; min-height: 48px; }
-body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-item span { color: inherit; }
-body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-item svg { width: 20px; height: 20px; }
-body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-item b { font-size: 15px; font-weight: 500; }
-body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-item.active b { font-weight: 610; }
-body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-avatar {
-  background: var(--mint);
-  color: var(--pine);
-  border: 1px solid color-mix(in srgb,var(--pine) 15%,transparent);
-}
+body[data-ui-theme="mica"] :is(.sidebar-gem,.wordmark-gem) > i:not(:first-child),
+body[data-ui-theme="mica"] .wordmark-gem::before { display: none; }
 body[data-ui-theme="mica"] #appShell .app-header .avatar {
   box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--pine) 12%,transparent);
 }
+@media (min-width:1024px) {
+  body[data-ui-theme="mica"] #appShell .desktop-sidebar {
+    z-index: 24;
+    padding: max(var(--safe-top),16px) 0 calc(94px + var(--safe-bottom));
+    background: var(--paper);
+    isolation: isolate;
+  }
+  body[data-ui-theme="mica"] #appShell .desktop-sidebar::before {
+    content: "";
+    position: absolute;
+    inset: auto 0 calc(90px + var(--safe-bottom));
+    height: min(36dvh,232px);
+    z-index: -1;
+    background: linear-gradient(to top, transparent 0%, var(--pine) 36%, var(--pine) 86%, transparent);
+    opacity: .24;
+    -webkit-mask: url("./assets/mica-foothills.svg") bottom / 100% auto no-repeat;
+    mask: url("./assets/mica-foothills.svg") bottom / 100% auto no-repeat;
+  }
+  body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-brand {
+    flex-basis: 84px;
+    padding: 0 24px 8px;
+    gap: 10px;
+    border: 0;
+  }
+  body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-gem { width: 29px; height: 33px; }
+  body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-brand strong {
+    font-size: 29px;
+    font-weight: 625;
+    letter-spacing: -.045em;
+  }
+  body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-nav { position: relative; padding: 6px 14px; }
+  body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-item {
+    gap: 12px;
+    margin: 0 0 4px;
+    width: 100%;
+    min-height: 48px;
+    padding-inline: 14px;
+    border: 0;
+    color: var(--muted);
+  }
+  body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-item span { color: inherit; }
+  body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-item svg { width: 20px; height: 20px; }
+  body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-item b { font-size: 15px; font-weight: 500; }
+  body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-item.active b { font-weight: 610; }
+  body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-item.active { background: transparent; color: var(--pine); }
+  body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-nav::before {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    top: 6px;
+    height: 48px;
+    left: 14px;
+    right: 14px;
+    border-radius: 13px;
+    background: var(--mint);
+    opacity: 0;
+  }
+  body[data-ui-theme="mica"] #appShell .sidebar-nav:has(.sidebar-item.active)::before { opacity: 1; }
+  body[data-ui-theme="mica"] #appShell .sidebar-nav:has(.sidebar-item:nth-child(2).active)::before { transform: translateY(52px); }
+  body[data-ui-theme="mica"] #appShell .sidebar-nav:has(.sidebar-item:nth-child(3).active)::before { transform: translateY(104px); }
+  body[data-ui-theme="mica"] #appShell .app-header {
+    inset: auto auto var(--safe-bottom) 0;
+    width: 219px;
+    height: 90px;
+    padding: 12px;
+    background: var(--paper);
+    border-radius: 0;
+    z-index: 25;
+    border: 0;
+    box-shadow: none;
+  }
+  body[data-ui-theme="mica"] #appShell .app-header :is(.wordmark,.header-actions) { display: none; }
+  body[data-ui-theme="mica"] #appShell .app-header .sidebar-account {
+    color: var(--ink);
+    margin: 0;
+    width: 100%;
+    flex: 1 1 100%;
+    padding: 10px;
+    grid-template-columns: 38px minmax(0,1fr) auto;
+    min-height: 62px;
+    border: 0;
+    border-radius: 14px;
+    background: transparent;
+  }
+  body[data-ui-theme="mica"] #appShell .sidebar-account strong { font-size: 14px; color: var(--ink); }
+  body[data-ui-theme="mica"] #appShell .sidebar-account :is(small,svg) { color: var(--muted); }
+  body[data-ui-theme="mica"] #appShell .sidebar-account:is(:hover,.active) { background: var(--paper-strong); }
+  body[data-ui-theme="mica"] #appShell .sidebar-account .sidebar-avatar {
+    width: 38px;
+    height: 38px;
+    background: var(--mint);
+    color: var(--pine);
+    border: 1px solid color-mix(in srgb,var(--pine) 15%,transparent);
+  }
+  body[data-ui-theme="mica"] #appShell .view>:is(.collection-heading,.screen-heading,.add-cards-heading) { padding-inline-end: 0; }
+  body[data-ui-theme="mica"] #appShell :is(#view-dashboard,#view-collection,#view-detail,#view-scan) {
+    padding-inline: clamp(24px, 2.75vw, 40px);
+    margin-inline: auto;
+  }
+}
+@media (min-width:1024px) and (max-height:550px) {
+  body[data-ui-theme="mica"] #appShell .desktop-sidebar::before { display: none; }
+  body[data-ui-theme="mica"] #appShell .desktop-sidebar .sidebar-brand { flex-basis: 56px; }
+}
 @media (max-width:1023px) {
-  body[data-ui-theme="mica"] #appShell :is(.app-header,.bottom-nav) {
-    background: color-mix(in srgb,var(--paper) 94%,transparent);
+  body[data-ui-theme="mica"] #appShell .app-header .sidebar-account { display: none; }
+  body[data-ui-theme="mica"] #appShell .app-header {
+    inset: var(--safe-top) 0 auto;
+    height: 60px;
+    background: var(--canvas);
+    padding-inline: max(16px,env(safe-area-inset-left,0px)) max(16px,env(safe-area-inset-right,0px));
+    border: 0;
+    border-radius: 0;
+    box-shadow: 0 1px 0 var(--line);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  body[data-ui-theme="mica"] #appShell .app-header .wordmark { gap: 8px; font-size: 23px; letter-spacing: -.04em; }
+  body[data-ui-theme="mica"] #appShell .app-header .wordmark-gem { width: 21px; height: 24px; }
+  body[data-ui-theme="mica"] #appShell .bottom-nav {
+    background: color-mix(in srgb,var(--paper) 97%,transparent);
     backdrop-filter: saturate(1.16) blur(18px);
     -webkit-backdrop-filter: saturate(1.16) blur(18px);
-    box-shadow: var(--surface-shadow);
   }
   body[data-ui-theme="mica"] #appShell .bottom-nav {
     isolation: isolate;
@@ -8656,7 +9399,132 @@ body[data-ui-theme="mica"] #publicCatalog #publicCatalogTitle {
 body[data-ui-theme="mica"] #publicCatalog #publicCatalogForm { gap: 16px; }
 body[data-ui-theme="mica"] #publicCatalog #publicCatalogForm :is(input,select) { min-height: 48px; background-color: var(--paper); }
 body[data-ui-theme="mica"] #authGate #publicCatalog #publicCatalogForm select { padding: 10px 36px 10px 12px; background-position: right 12px center; }
-body[data-ui-theme="mica"] #appShell #view-scan #quickSearchLanguage { min-height: 44px; padding-right: 22px; background-color: transparent; }
+@media (min-width:700px) {
+  body[data-ui-theme="mica"] #publicCatalog #publicCatalogForm {
+    grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(145px,.65fr);
+    align-items: end;
+  }
+  body[data-ui-theme="mica"] #publicCatalog #publicCatalogForm .full { grid-column: 1 / -1; }
+  body[data-ui-theme="mica"] #publicCatalog #publicCatalogForm .field { margin: 0; }
+  body[data-ui-theme="mica"] #publicCatalog #publicCatalogForm .primary { margin: 0; height: 48px; }
+}
+@media (max-width:699px) {
+  body[data-ui-theme="mica"] #publicCatalog #publicCatalogForm { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+  body[data-ui-theme="mica"] #publicCatalog #publicCatalogForm :is(.full,.primary) { grid-column: 1 / -1; }
+  body[data-ui-theme="mica"] #publicCatalog #publicCatalogForm .field { grid-column: auto; min-width: 0; }
+  body[data-ui-theme="mica"] #publicCatalog #publicCatalogForm .field.full { grid-column: 1 / -1; }
+  body[data-ui-theme="mica"] #publicCatalog #publicCatalogForm :is(input,select) { width: 100%; min-width: 0; }
+}
+body[data-ui-theme="mica"] #appShell #view-scan .add-search-panel {
+  gap: 16px;
+  grid-template-columns: minmax(0,1fr) minmax(0,1.25fr);
+}
+body[data-ui-theme="mica"] #appShell #view-scan .add-search-panel :is(.search-options,.search-set-field) {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  gap: 7px;
+  text-align: left;
+  margin: 0;
+}
+body[data-ui-theme="mica"] #appShell #view-scan .add-search-panel :is(.search-options,.search-set-field) label {
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--muted);
+  font-weight: 540;
+}
+body[data-ui-theme="mica"] #appShell #view-scan .add-search-panel :is(#quickSearchLanguage,#quickSearchSet) {
+  padding: 8px 12px;
+  min-height: 48px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  border-radius: 12px;
+  color: var(--ink);
+  border: 1px solid var(--line-dark);
+  background-color: var(--paper);
+  font-size: 16px;
+}
+body[data-ui-theme="mica"] #appShell #view-scan .add-search-panel #quickSearchLanguage {
+  padding-right: 30px;
+  background-position: right 12px center;
+}
+body[data-ui-theme="mica"] #appShell #view-scan .add-search-panel #quickSearchSet:not(:placeholder-shown) {
+  border-color: var(--pine);
+}
+body[data-ui-theme="mica"] #appShell #view-scan .add-search-panel .search-examples {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  padding: 0;
+  gap: 0;
+  margin-top: 12px;
+  overflow: visible;
+}
+body[data-ui-theme="mica"] #appShell #view-scan .add-search-panel .search-examples > span {
+  color: var(--muted);
+  margin-bottom: 8px;
+  font-size: 14px;
+  font-weight: 520;
+}
+body[data-ui-theme="mica"] #appShell #view-scan .add-search-panel .search-examples button {
+  color: var(--ink);
+  border: none;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 4px 10px 0;
+  min-height: 60px;
+  text-align: start;
+  font-size: 16px;
+  line-height: 1.35;
+}
+body[data-ui-theme="mica"] #appShell #view-scan .search-examples button strong { font-weight: 550; }
+body[data-ui-theme="mica"] #appShell #view-scan .search-examples button span { font-size: 14px; color: var(--muted); font-weight: 450; }
+body[data-ui-theme="mica"] #appShell #view-scan .search-examples button::after {
+  content: "";
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  background: currentColor;
+  color: var(--muted);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M15 15 5 5m0 9V5h9' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+body[data-ui-theme="mica"] #appShell #view-scan .add-search-panel .search-examples button:hover { color: var(--pine); }
+body[data-ui-theme="mica"] #appShell #view-scan :is(.searching-cards,.find-empty) { font-size: 14px; line-height: 1.45; }
+@media (max-width:759px) {
+  body[data-ui-theme="mica"] #appShell #view-scan .add-search-panel { gap: 12px; }
+  body[data-ui-theme="mica"] #appShell #view-scan .add-search-panel .search-examples {
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    gap: 6px;
+    margin-top: 0;
+  }
+  body[data-ui-theme="mica"] #appShell #view-scan .search-examples button::after { content: none; }
+  body[data-ui-theme="mica"] #appShell #view-scan .add-search-panel .search-examples > span { display: none; }
+  body[data-ui-theme="mica"] #appShell #view-scan .add-search-panel .search-examples button {
+    flex-direction: column;
+    gap: 2px;
+    min-height: 56px;
+    background: var(--paper-strong);
+    border: 0;
+    border-radius: 12px;
+    padding: 9px 4px;
+    color: var(--ink);
+    justify-content: center;
+    font-size: 14px;
+    text-align: center;
+  }
+  body[data-ui-theme="mica"] #appShell #view-scan .search-examples button span { font-size: 12px; }
+  body[data-ui-theme="mica"] #appShell #view-scan .add-search-panel :is(.search-options,.search-set-field) { gap: 5px; }
+  body[data-ui-theme="mica"] #appShell #view-scan .add-search-panel :is(#quickSearchLanguage,#quickSearchSet) {
+    min-height: 46px;
+    height: 46px;
+  }
+  body[data-ui-theme="mica"] #appShell #view-scan .add-search-panel .quick-results { margin-top: 0; }
+}
 body[data-ui-theme="mica"] #publicCatalog #publicCatalogStatus { font-size: 14px; color: var(--muted); }
 body[data-ui-theme="mica"] #publicCatalog .public-card { gap: 20px; align-items: center; padding: 20px 0; }
 body[data-ui-theme="mica"] #publicCatalog .public-card h2 { color: var(--ink); font-weight: 610; letter-spacing: -.025em; }
@@ -8884,10 +9752,6 @@ body[data-ui-theme="mica"] #appShell #detailContent :is(.sold-price-details,.sal
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
   }
-  body[data-ui-theme="mica"] #appShell #view-scan .search-options select {
-    padding-inline-start: 0;
-    background-color: transparent;
-  }
 }
 body[data-ui-theme="mica"] #bottomSheet:not([data-experience="intake"]) {
   border-color: var(--line);
@@ -8905,15 +9769,344 @@ body[data-ui-theme="mica"] #bottomSheet[data-experience="identification"] img.sk
 body[data-ui-theme="mica"] #bottomSheet .sheet-actions > :is(.primary,.secondary) { border-radius: 13px; font-weight: 560; }
 body[data-ui-theme="mica"] #bottomSheet .sheet-heading h2 { text-wrap: balance; letter-spacing: -.03em; }
 
+/* The same actions follow the card. Desk tools stay with Back, phone
+   actions stay low enough to reach without covering focused content. */
+body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation :is(.owned-actions,.detail-sticky-action) {
+  align-items: center;
+  gap: 8px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation :is(.owned-actions,.detail-sticky-action) button {
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 570;
+  min-height: 46px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation .owned-actions .favorite-heart {
+  border-radius: 50%;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  justify-content: center;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation .owned-actions :is(#duplicateCopyButton,.favorite-heart.selected) {
+  border: 0;
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation #duplicateCopyButton {
+  background: var(--pine);
+  color: var(--paper);
+}
+body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation #editCopyButton { min-width: 78px; }
+body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation .owned-actions .favorite-heart svg { width: 21px; height: 21px; }
+body[data-ui-theme="mica"] #appShell #detailContent :is(a, summary, button, input, select, textarea, [tabindex]) {
+  scroll-margin-block: calc(84px + var(--safe-top)) calc(96px + var(--safe-bottom));
+}
+@media (min-width:1024px) {
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation {
+    position: sticky;
+    top: 0;
+    z-index: 28;
+    padding-block: 12px;
+    margin: -12px 0 18px;
+    background: var(--canvas);
+    gap: 22px;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation :is(.owned-actions,.detail-sticky-action) {
+    position: static;
+    display: flex;
+    margin: 0 0 0 auto;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    width: auto;
+    background: transparent;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation :is(.owned-actions,.detail-sticky-action) button:not(.favorite-heart) {
+    width: auto;
+    padding-inline: 20px;
+    min-height: 44px;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent :is(a, summary, button, input, select, textarea, [tabindex]) {
+    scroll-margin-block: 90px 28px;
+  }
+}
+@media (max-width:1023px) {
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation :is(.owned-actions,.detail-sticky-action) {
+    inset: auto max(12px,env(safe-area-inset-right,0px)) calc(10px + var(--safe-bottom)) max(12px,env(safe-area-inset-left,0px));
+    max-width: 570px;
+    margin-inline: auto;
+    padding: 8px;
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    box-shadow: 0 4px 24px #00161020;
+    background: var(--paper);
+  }
+}
+@media (max-height:500px) and (max-width:1023px) {
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation { flex-wrap: wrap; margin: 0 0 14px; }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation :is(.owned-actions,.detail-sticky-action) {
+    position: static;
+    flex: 1 0 min(330px,100%);
+    padding: 4px;
+    margin: 0;
+    box-shadow: none;
+  }
+}
+
+/* Inspect the actual photo at screen size or zoom into its details. */
+body[data-ui-theme="mica"] #appShell #detailContent #inspectArtwork {
+  position: absolute;
+  inset: 0;
+  cursor: zoom-in;
+  background: transparent;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  transform: none;
+  box-shadow: none;
+}
+body[data-ui-theme="mica"] #appShell #detailContent #inspectArtwork:focus-visible { outline: 3px solid #ffe7a3; outline-offset: -4px; }
+body[data-ui-theme="mica"] #appShell #detailContent #inspectArtwork svg,
+body[data-ui-theme="mica"] #appShell #cardViewer svg {
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+body[data-ui-theme="mica"] #appShell #detailContent #inspectArtwork svg {
+  position: absolute;
+  inset: auto 18px 18px auto;
+  width: 36px;
+  height: 36px;
+  padding: 8px;
+  color: #f0f9ed;
+  background: #09271ed6;
+  border: 1px solid #eaffdd35;
+  border-radius: 50%;
+}
+@media (max-width:759px) {
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-identity .detail-image { box-shadow: none; }
+  body[data-ui-theme="mica"] #appShell #detailContent #inspectArtwork svg { inset: auto -6px 8px auto; width: 25px; height: 25px; padding: 5px; }
+}
+html:has(#cardViewer[open]) { overflow: hidden; }
+body[data-ui-theme="mica"] #appShell #cardViewer {
+  color: #f8fcf9;
+  position: fixed;
+  inset: 0;
+  padding: max(12px,var(--safe-top)) max(12px,env(safe-area-inset-right,0px)) max(12px,var(--safe-bottom)) max(12px,env(safe-area-inset-left,0px));
+  margin: auto;
+  width: min(100%,1160px);
+  height: 100dvh;
+  max-width: 100%;
+  max-height: 100dvh;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+}
+body[data-ui-theme="mica"] #appShell #cardViewer[open] { display: grid; grid-template-rows: auto minmax(0,1fr); gap: 12px; }
+body[data-ui-theme="mica"] #appShell #cardViewer::backdrop { background: #041410f2; }
+body[data-ui-theme="mica"] #appShell #cardViewer .viewer-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 4px;
+  margin: 0;
+}
+body[data-ui-theme="mica"] #appShell #cardViewer #viewerTitle {
+  font-size: clamp(17px,2.1vw,22px);
+  font-weight: 600;
+  color: inherit;
+  letter-spacing: -.025em;
+  line-height: 1.3;
+  margin: 0 auto 0 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+body[data-ui-theme="mica"] #appShell #cardViewer button {
+  flex: none;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  border: 1px solid #e7ffef42;
+  background: #213e35;
+  color: inherit;
+  min-height: 44px;
+  border-radius: 22px;
+  font-size: 15px;
+  font-weight: 540;
+  padding-inline: 16px;
+}
+body[data-ui-theme="mica"] #appShell #cardViewer #viewerClose { width: 44px; padding: 0; }
+body[data-ui-theme="mica"] #appShell #cardViewer :focus-visible { outline: 2px solid #a3f0cd; outline-offset: 2px; }
+body[data-ui-theme="mica"] #appShell #cardViewer .artwork-viewport {
+  container-type: size;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 12px;
+  cursor: zoom-out;
+}
+body[data-ui-theme="mica"] #appShell #cardViewer .artwork-viewport canvas {
+  display: block;
+  margin: auto;
+  flex: none;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  cursor: zoom-in;
+  border-radius: 10px;
+}
+body[data-ui-theme="mica"] #appShell #cardViewer[data-zoom] .artwork-viewport canvas {
+  max-width: none;
+  max-height: none;
+  width: min(205%, max(150%,1120px));
+  cursor: grab;
+}
+body[data-ui-theme="mica"] #appShell #cardViewer[data-zoom] canvas:active { cursor: grabbing; }
+@supports (width: 1cqh) {
+  body[data-ui-theme="mica"] #appShell #cardViewer .artwork-viewport canvas {
+    width: min(100cqw, calc(100cqh * var(--artwork-ratio)));
+  }
+  body[data-ui-theme="mica"] #appShell #cardViewer[data-zoom] .artwork-viewport canvas {
+    width: min(200cqw, calc(200cqh * var(--artwork-ratio)));
+  }
+}
+/* Keep the original photo alongside a single actionable reading tip. */
+body[data-ui-theme="mica"] #bottomSheet .vision-photo {
+  display: grid;
+  align-items: center;
+  grid-template-columns: clamp(72px,23vw,108px) minmax(0,1fr);
+  gap: 18px;
+  margin-block: 16px;
+}
+body[data-ui-theme="mica"] #bottomSheet #photoAssistImage {
+  width: 100%;
+  max-height: min(24dvh,158px);
+  object-fit: contain;
+  border-radius: 9px;
+}
+body[data-ui-theme="mica"] #bottomSheet #visionLocalCheck { display: grid; gap: 6px; color: var(--muted); font-size: 15px; line-height: 1.45; text-wrap: pretty; }
+body[data-ui-theme="mica"] #bottomSheet #visionLocalCheck strong { color: var(--ink); font-size: 18px; line-height: 1.2; letter-spacing: -.02em; }
+body[data-ui-theme="mica"] #bottomSheet .vision-photo + .sheet-actions:not(:has(button:not([hidden]))) { display: none; }
+@media (max-width:358px) {
+  body[data-ui-theme="mica"] #bottomSheet .vision-photo + .sheet-actions { grid-template-columns: minmax(0,1fr); }
+}
+
+/* Preferences. Keep the OS menu and the real account switch in the tab order. */
+body[data-ui-theme="mica"] #appShell #view-profile .theme-choice { position: relative; }
+body[data-ui-theme="mica"] #appShell #view-profile #everydaySettings #appearanceSelect { padding-inline-start: 58px; min-width: 154px; }
+body[data-ui-theme="mica"] #appShell #view-profile .theme-scene {
+  position: absolute;
+  inset-inline-start: 9px;
+  top: 50%;
+  margin-top: -14px;
+  width: 40px;
+  height: 28px;
+  border-radius: 6px;
+  overflow: hidden;
+  pointer-events: none;
+  outline: 1px solid var(--line);
+}
+.theme-scene .theme-night { clip-path: inset(0 0 0 50%); }
+.theme-choice:has([value="dark"]:checked) .theme-night { clip-path: inset(0); }
+.theme-choice:has([value="light"]:checked) .theme-night { clip-path: inset(0 0 0 100%); }
+body[data-ui-theme="mica"] #appShell #view-profile #targetAlertButton { gap: 16px; cursor: pointer; }
+body[data-ui-theme="mica"] #appShell #view-profile #targetAlertButton:disabled { opacity: 1; cursor: default; }
+body[data-ui-theme="mica"] #appShell #view-profile #targetAlertButton[aria-busy="true"] { cursor: progress; }
+body[data-ui-theme="mica"] #appShell #view-profile #targetAlertState {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  position: relative;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+  flex: none;
+}
+body[data-ui-theme="mica"] #appShell #view-profile #targetAlertButton:is(:enabled,[aria-busy="true"]) #targetAlertState::after {
+  content: "";
+  width: 46px;
+  height: 28px;
+  border-radius: 30px;
+  background: var(--switch-track,var(--muted));
+}
+body[data-ui-theme="mica"] #appShell #view-profile #targetAlertButton:is(:enabled,[aria-busy="true"]) #targetAlertState::before {
+  content: "";
+  position: absolute;
+  right: 21px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--switch-thumb,var(--canvas));
+  box-shadow: 0 1px 4px #02160f26;
+}
+body[data-ui-theme="mica"] #appShell #targetAlertButton[aria-checked="true"] { --switch-track: var(--pine); --switch-thumb: var(--canvas); }
+body[data-ui-theme="mica"] #appShell #view-profile #targetAlertButton[aria-checked="true"] #targetAlertState::before { transform: translateX(18px); }
+body[data-ui-theme="mica"] #appShell #view-profile #targetAlertButton[aria-checked="true"] #targetAlertState { color: var(--pine); }
+body[data-ui-theme="mica"] #appShell #view-profile :is(#profileCollectionTools, #settingsAbout) {
+  padding: 0;
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+body[data-ui-theme="mica"] #appShell #view-profile :is(#profileCollectionTools, #settingsAbout) > summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 64px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+  padding-inline: 0 4px;
+}
+body[data-ui-theme="mica"] #appShell #view-profile :is(#profileCollectionTools, #settingsAbout) > summary .line-symbol {
+  color: var(--pine);
+  width: 18px;
+  height: 18px;
+}
+body[data-ui-theme="mica"] #appShell #view-profile #privacySettings button::after,
+body[data-ui-theme="mica"] #appShell #view-profile :is(#profileCollectionTools, #settingsAbout) > summary::after {
+  content: "";
+  display: block;
+  width: 8px;
+  height: 8px;
+  margin: -4px 1px 0 auto;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+body[data-ui-theme="mica"] #appShell #view-profile #privacySettings button::after { transform: rotate(-45deg); margin: 0 5px 0 auto; }
+body[data-ui-theme="mica"] #appShell #view-profile :is(#profileCollectionTools, #settingsAbout)[open] > summary::after { transform: rotate(225deg); margin-top: 4px; }
+body[data-ui-theme="mica"] #appShell #view-profile #settingsAbout .legal-copy { margin: 0 0 20px; color: var(--muted); line-height: 1.5; }
+body[data-ui-theme="mica"] #appShell #view-profile #accountActions { padding-inline: 0; margin-top: 12px; }
+@media (prefers-reduced-motion: no-preference) {
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) .theme-scene .theme-night { transition: clip-path .26s var(--settle); }
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #targetAlertState::before { transition: transform .19s var(--settle); }
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) :is(#profileCollectionTools,#settingsAbout)>summary::after { transition: transform .18s var(--settle); }
+}
+
 /* Motion belongs to the interaction that caused it. No perpetual decoration. */
 @media (prefers-reduced-motion: no-preference) {
-  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell .bottom-nav::before {
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell :is(.bottom-nav,.sidebar-nav)::before {
     transition: transform .28s var(--settle),opacity .14s ease;
   }
   body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell .nav-item.active :is(svg,.scan-button) {
     animation: mica-select .27s var(--settle);
   }
   body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell .scan-nav.active svg { animation: none; }
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell .collection-more[open] > div {
+    transform-origin: right top;
+    animation: mica-inspect .17s var(--settle);
+  }
   body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell .history-range-buttons button[aria-pressed="true"] {
     animation: mica-range-fill .18s var(--settle);
   }
@@ -8941,6 +10134,12 @@ body[data-ui-theme="mica"] #bottomSheet .sheet-heading h2 { text-wrap: balance; 
 @keyframes mica-inspect { from { opacity: .55; transform: translateY(5px) scale(.98); } }
 @keyframes mica-fan-open { from { transform: rotate(-1deg); } }
 @media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell .add-capture-panel .edition-fan::before,
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell .add-capture-panel .edition-fan i {
+    transition: rotate .34s var(--settle);
+  }
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell .add-capture-panel:is(:hover,:focus-within) .edition-fan::before { rotate: -6deg; }
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell .add-capture-panel:is(:hover,:focus-within) .edition-fan i { rotate: 6deg; }
   body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell #view-collection .ledger-row .card-thumb,
   body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell :is(.dashboard-card-row,.quick-card-result) img,
   body[data-ui-theme="mica"]:not([data-motion="reduce"]) #appShell #view-scan .add-other-options .line-symbol:last-child {

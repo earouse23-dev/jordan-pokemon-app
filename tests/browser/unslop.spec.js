@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 let bundle;
-const appUrl = '/app.js?v=125';
+const appUrl = '/app.js?v=126';
 test.use({ serviceWorkers: 'block' });
 test.beforeAll(async () => {
   const source = await readFile(new URL('../../app.js', import.meta.url), 'utf8');
@@ -16,7 +16,7 @@ test.beforeAll(async () => {
 
 async function boot(page) {
   await page.route('**/app-config.js*', r => r.fulfill({contentType:'application/javascript',body:'globalThis.__APP_CONFIG__={};'}));
-  await page.route('**/app.js?v=125', r => r.fulfill({contentType:'application/javascript',body:bundle}));
+  await page.route('**/app.js?v=126', r => r.fulfill({contentType:'application/javascript',body:bundle}));
   await page.route('**/api/**', r => r.fulfill({json:{}}));
   await page.goto('/');
   await page.evaluate(async url => {
@@ -52,6 +52,9 @@ test('desktop Add cards opens search without covering it with the camera', async
 
 for (const appearance of ['light', 'dark']) {
   test(`${appearance} screen and form matrix`, async ({page}, info) => {
+    // This one test visits 40 pages and 8 sheets and encodes high-DPI
+    // captures. Leave each control's individual readiness checks unchanged.
+    test.setTimeout(60_000);
     await boot(page);
     for (const width of [320,390,430,667,768,1024,1440,1920]) {
       await page.setViewportSize({width,height:width===667?375:width<500?844:1000});
@@ -168,13 +171,13 @@ test('portfolio change label stays readable in both themes', async ({page}) => {
   await boot(page);
   for(const appearance of ['light','dark']) {
     await page.evaluate(a=>{document.body.dataset.appearance=a;polishApp.routeTo('dashboard',{instant:true});},appearance);
-    const label = page.locator('.portfolio-pnl-picker summary');
+    const label = page.locator('.portfolio-pnl-picker');
     await expect(label).toBeVisible();
     const color = await label.evaluate(el => getComputedStyle(el).color);
     // The label sits over an engraved gradient. Sample its actual backdrop
     // without the glyphs instead of testing the unrelated page canvas.
     const backdrop = await label.screenshot({animations:'disabled', scale:'css',
-      style:'.portfolio-pnl-picker summary { opacity: 0 !important; }'});
+      style:'.portfolio-pnl-picker { opacity: 0 !important; }'});
     const minimum = await page.evaluate(async ({png, color}) => {
       const image = new Image();
       image.src = 'data:image/png;base64,' + png;
@@ -333,4 +336,244 @@ for(const appearance of ['light','dark'])test(`${appearance} empty, filtered and
     await page.evaluate(()=>polishApp.routeTo('collection',{instant:true}));
   }
   await page.screenshot({path:info.outputPath(`unusual-states-${appearance}.png`),animations:'disabled'});
+});
+
+test('skip navigation keeps the selected workspace and history entry in both themes', async ({page}) => {
+  await boot(page);
+  const link = page.locator('#skipLink');
+  await link.evaluate(el => el.setAttribute('href','#main'));
+  for (const [route, theme] of [['collection','dark'], ['detail','light'], ['scan','dark'], ['profile','light']]) {
+    await page.evaluate(([route, theme]) => {
+      document.body.dataset.appearance = theme;
+      polishApp.routeTo(route, {instant:true,focus:false});
+    }, [route,theme]);
+    const url = page.url();
+    const count = await page.evaluate(() => history.length);
+    await link.focus();
+    await expect(link).toBeInViewport({ratio:1});
+    expect(await link.evaluate(node => {
+      const luminance = rgb => rgb.match(/\d+/g).slice(0,3).reduce((sum,n,i) => {
+        const s = Number(n)/255;
+        return sum + [0.2126,0.7152,0.0722][i]*(s<=.04045?s/12.92:((s+.055)/1.055)**2.4);
+      }, 0);
+      const style = getComputedStyle(node);
+      const a = luminance(style.color), b = luminance(style.backgroundColor);
+      return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+    })).toBeGreaterThanOrEqual(4.5);
+    await link.press('Enter');
+    await expect(page.locator('#main')).toBeFocused();
+    await expect(page.locator('#view-' + route)).toBeVisible();
+    expect(page.url()).toBe(url);
+    expect(await page.evaluate(() => history.length)).toBe(count);
+  }
+});
+
+test('collection sort, individual filters and More preserve a keyboard path through the list', async ({page}) => {
+  await boot(page);
+  await page.evaluate(() => polishApp.routeTo('collection',{instant:true}));
+  const sort = page.locator('#sortButton');
+  await expect(sort).toHaveAccessibleName(/sort/i);
+  await sort.selectOption('name');
+  await expect(page.locator('.ledger-row').first()).toContainText('Blastoise');
+  await sort.selectOption('updated-desc');
+  await expect(sort).toHaveValue('updated-desc');
+  await sort.selectOption('value-desc');
+  await expect(page.locator('.ledger-row').first()).toContainText('Charizard');
+  const more = page.locator('.collection-more > summary');
+  await more.press('Enter');
+  await expect(page.locator('.collection-more')).toHaveAttribute('open', '');
+  const trigger = await more.boundingBox();
+  const menu = await page.locator('.collection-more > div').boundingBox();
+  expect(menu.y - (trigger.y + trigger.height)).toBeLessThan(12);
+  expect(menu.y).toBeGreaterThanOrEqual(trigger.y + trigger.height);
+  expect(menu.x).toBeGreaterThanOrEqual(0);
+  await expect(page.locator('.collection-more [data-ledger-view="favorites"]')).toBeInViewport();
+  if (page.viewportSize().width < 1250) {
+    const search = await page.locator('#collectionSearch').boundingBox();
+    expect(menu.y + menu.height).toBeLessThanOrEqual(search.y);
+  }
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
+  await expect(page.locator('.collection-more')).not.toHaveAttribute('open', '');
+  if (page.viewportSize().width < 1250) await more.click();
+  await page.locator('#filterButton').click();
+  await expect(page.locator('.collection-more')).not.toHaveAttribute('open', '');
+  await expect(page.locator('#sheetSort')).toHaveValue('value-desc');
+  await page.locator('#sheetLanguage').selectOption('en');
+  await page.locator('#applySheet').click();
+  const chip = page.locator('#appliedFilters button').first();
+  await expect(chip).toHaveAccessibleName(/Remove filter.*English/i);
+  await expect(page.locator('#filterButton')).toContainText('1');
+  await expect(page.locator('#filterButton')).toHaveAccessibleName(/Filter · 1/);
+  await chip.press('Enter');
+  await expect(page.locator('#appliedFilters')).toBeHidden();
+  await expect(page.locator('#filterButton')).toBeFocused();
+  await expect(sort).toHaveValue('value-desc');
+  await expect(page.locator('.ledger-row')).toHaveCount(2);
+});
+
+test('theme changes repaint both charts without losing the selected prices', async ({page}) => {
+  await page.emulateMedia({colorScheme:'dark'});
+  await boot(page);
+  const chartColors = async key => page.evaluate(key => {
+    const chart = polishApp[key];
+    const styles = getComputedStyle(document.body);
+    return {
+      line: chart?.data.datasets[0]?.borderColor,
+      target: styles.getPropertyValue('--history-stroke').trim(),
+      labels: chart?.options.scales.y.ticks.color,
+      expectedLabels: styles.getPropertyValue('--muted').trim(),
+    };
+  }, key);
+  const verify = async key => {
+    await expect.poll(async () => {
+      const colors = await chartColors(key);
+      return !!colors.line && colors.line === colors.target && colors.labels === colors.expectedLabels;
+    }).toBe(true);
+    return (await chartColors(key)).line;
+  };
+  await page.evaluate(() => polishApp.routeTo('dashboard'));
+  const dark = await verify('portfolioChartInstance');
+  await page.evaluate(() => polishApp.routeTo('profile'));
+  await page.selectOption('#appearanceSelect','light');
+  await page.evaluate(() => polishApp.routeTo('dashboard'));
+  expect(await verify('portfolioChartInstance')).not.toBe(dark);
+  await page.evaluate(() => polishApp.routeTo('profile'));
+  await page.selectOption('#appearanceSelect','auto');
+  await page.evaluate(() => polishApp.routeTo('detail'));
+  expect(await verify('chartInstance')).toBe(dark);
+  const values = () => page.evaluate(() => polishApp.chartInstance.data.datasets[0].data.map(p => [p.x,p.y]));
+  const selected = await values();
+  expect(selected.length).toBeGreaterThan(1);
+  // The parent card can be a different grade with no price series.
+  await page.evaluate(()=>{polishApp.state.detailCard={...polishApp.state.detailCard,priceHistory:[]};});
+  await page.emulateMedia({colorScheme:'light'});
+  await expect(page.locator('body')).toHaveAttribute('data-appearance','light');
+  expect(await verify('chartInstance')).not.toBe(dark);
+  expect(await values()).toEqual(selected);
+  await expect(page.locator('#positionChart ~ [role=status]')).toHaveCount(1);
+});
+
+test('card and portfolio ranges, values and dates are inspectable without a pointer', async ({page}) => {
+  await boot(page);
+  for (const [route, picker, chart] of [
+    ['dashboard', '#portfolioChartRange', '#portfolioHistoryChart'],
+    ['detail', '#cardHistoryRange', '#positionChart'],
+  ]) {
+    await page.evaluate(r => polishApp.routeTo(r, {instant:true}), route);
+    const range = page.locator(picker);
+    const start = range.locator('button').first();
+    const end = range.locator('button').last();
+    await start.focus();
+    await page.keyboard.press('End');
+    await expect(end).toHaveAttribute('aria-pressed','true');
+    await expect(end).toBeFocused();
+    await end.press('ArrowLeft');
+    await expect(range.locator('[data-range="1y"]')).toBeFocused();
+    await expect(range.locator('[data-range="1y"]')).toHaveAttribute('aria-pressed','true');
+    await page.keyboard.press('Home');
+    await expect(start).toBeFocused();
+    await expect(start).toHaveAttribute('aria-pressed','true');
+    await page.keyboard.press('End');
+    await expect(end).toBeFocused();
+    const canvas = page.locator(chart);
+    const status = page.locator(chart + ' + [role="status"]');
+    await expect(canvas).toHaveAttribute('tabindex', '0');
+    await canvas.press('Home');
+    await expect(status).toContainText('$');
+    const first = await status.textContent();
+    await canvas.press('End');
+    await expect(status).not.toHaveText(first);
+    const last = await status.textContent();
+    expect(last).toContain('$');
+    await canvas.press('ArrowLeft');
+    await expect(status).not.toHaveText(last);
+    await canvas.press('ArrowRight');
+    await expect(status).toHaveText(last);
+    await canvas.press('Escape');
+    await expect(status).toBeEmpty();
+    await canvas.press('ArrowRight');
+    await expect(status).toContainText('$');
+    await end.focus();
+    await expect(status).toBeEmpty();
+    await expect(page.locator(chart + ' ~ [role="status"]')).toHaveCount(1);
+  }
+});
+
+for (const reduced of [false,true]) test(`card opens from its source, inspects only the decoded art and returns to the same row · ${reduced ? 'reduced' : 'normal'} motion`, async ({page}) => {
+  await page.emulateMedia({reducedMotion:reduced ? 'reduce':'no-preference'});
+  let requests=0;
+  await page.route('**/icons/local-preview.svg',r=>{
+    requests++;
+    return r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="140"><rect width="100" height="140" fill="teal"/></svg>'});
+  });
+  await boot(page);
+  await page.evaluate(() => {
+    const app=polishApp;
+    app.state.items[0].image=app.state.items[0].thumb='/icons/local-preview.svg';
+    app.routeTo('collection',{instant:true});
+    app.renderCollection();
+    window.arrivals=[];
+    const nativeAnimation=Element.prototype.animate;
+    Element.prototype.animate = function(frames,options){
+      const animation=nativeAnimation.call(this,frames,options);
+      if (options?.id==='mica-card-arrival') window.arrivals.push(animation);
+      return animation;
+    };
+  });
+  const origin = page.locator('.ledger-row').filter({hasText:'Charizard'}).locator('.ledger-open-overlay');
+  await expect(origin).toBeVisible();
+  await origin.click();
+  const expand=page.locator('#inspectArtwork');
+  await expect(expand).toBeVisible();
+  expect(await page.evaluate(()=>arrivals.length)).toBe(reduced?0:1);
+  await page.evaluate(()=>polishApp.renderDetail());
+  expect(await page.evaluate(()=>arrivals.length)).toBe(reduced?0:1);
+  const viewer=page.locator('#cardViewer');
+  const image=viewer.locator('canvas');
+  await expand.focus();
+  await expand.press('Enter');
+  await expect(viewer).toBeVisible();
+  await expect(viewer).toHaveAccessibleName(/Charizard/);
+  await expect(image).toHaveAccessibleName(/Charizard/);
+  const before=requests;
+  const fitted=await image.boundingBox();
+  expect(fitted.width).toBeGreaterThan(200);
+  const zoom=page.locator('#viewerZoom');
+  await zoom.press('Enter');
+  await expect(zoom).toHaveText('Zoom out');
+  await expect(viewer.locator('.artwork-viewport')).toBeFocused();
+  expect((await image.boundingBox()).width).toBeGreaterThan(fitted.width*1.8);
+  await page.keyboard.press('Escape');
+  await expect(viewer).not.toBeVisible();
+  await expect(expand).toBeFocused();
+  await expect(image).toHaveAttribute('width','0');
+  expect(requests).toBe(before);
+  await page.locator('#detailBack').click();
+  await expect(origin).toBeFocused();
+  await origin.click();
+  await expand.click();
+  await expect(viewer).toBeVisible();
+  await page.evaluate(()=>polishApp.routeTo('profile',{instant:true}));
+  await expect(viewer).not.toHaveAttribute('open','');
+  await expect(image).toHaveAttribute('width','0');
+});
+
+test('empty collection presents all add choices before requesting camera access', async ({page})=>{
+  await boot(page);
+  await page.evaluate(()=>{
+    const app=polishApp;
+    window.cameraRequests=0;
+    Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{
+      getUserMedia:()=>{window.cameraRequests++;return Promise.reject(new Error('Unexpected camera request'));},
+    }});
+    app.state.items=[];
+    app.routeTo('collection',{instant:true});
+    app.renderCollection();
+  });
+  await page.locator('#emptyAddCard').click();
+  await expect(page.locator('#autoCaptureButton')).toBeVisible();
+  await expect(page.locator('#quickCardSearch')).toBeVisible();
+  await expect(page.locator('#bottomSheet')).toBeHidden();
+  expect(await page.evaluate(()=>window.cameraRequests)).toBe(0);
 });

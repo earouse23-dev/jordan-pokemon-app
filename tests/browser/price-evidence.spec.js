@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=125";
+const appUrl = "/app.js?v=126";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -34,7 +34,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=125", (route) =>
+  await page.route("**/app.js?v=126", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -181,7 +181,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=125");
+        const { chartInstance } = await import("/app.js?v=126");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -262,7 +262,10 @@ test("dated chart uses elapsed time and range-consistent values, including empty
   ).toBeFocused();
   await page.locator(".history-values > summary").click();
   await expect(page.locator(".history-values tbody tr")).toHaveCount(2);
-  await expect(page.locator(".history-purchases")).toContainText("Bought 1");
+  const purchaseDay = new Intl.DateTimeFormat("en-US", {
+    month: "short", day: "numeric", year: "numeric", timeZone: "UTC",
+  }).format(now - 6 * 86400000);
+  await expect(page.locator(".history-purchases li")).toHaveText(`${purchaseDay} · Bought 1 · $5.00 each`);
   await page.locator(`#cardHistoryRange [data-range="${"6m"}"]`).click();
   await expect(page.locator(".history-values tbody tr")).toHaveCount(3);
   await page.locator(`#cardHistoryRange [data-range="${"all"}"]`).click();
@@ -832,7 +835,7 @@ test("one day of sales shows its median and keeps each receipt without a false t
   await expect(page.locator("#positionChart, .history-period-change")).toHaveCount(0);
   await page.locator(".history-values > summary").click();
   await expect(page.locator(".history-values tbody tr")).toHaveCount(4);
-  await page.getByRole("button", { name: "1 month", exact: true }).click();
+  await page.getByRole("button", { name: "1M, 1 month", exact: true }).click();
   await expect(summary.locator("strong")).toHaveText("$25.00");
   await expect(page.locator(".history-values tbody")).toBeVisible();
   await expect(page.locator(".direct-sales li")).toHaveCount(4);
@@ -878,8 +881,8 @@ test("public receipts fill a graded chart without a provider round trip and stay
   await expect(receipts.locator("li").first()).toContainText("≈ $21.00 USD");
   await expect(receipts.locator("li a").first()).toHaveAttribute("href","https://explorer.solana.com/tx/"+"a".repeat(87));
   await expect.poll(() => page.evaluate(() => globalThis.fixtureApp.chartInstance?.data.datasets[0]?.data.length)).toBe(3);
-  await page.getByRole("button", {name:"1 month",exact:true}).click();
-  await expect(page.getByRole("button", {name:"1 month",exact:true})).toHaveAttribute("aria-pressed","true");
+  await page.getByRole("button", {name:"1M, 1 month",exact:true}).click();
+  await expect(page.getByRole("button", {name:"1M, 1 month",exact:true})).toHaveAttribute("aria-pressed","true");
   await assertFits(page);
   await page.evaluate(() => globalThis.fixtureApp.renderDetail());
   await expect(receipts).toHaveAttribute("open","");

@@ -527,7 +527,7 @@ test("optional grading assets cannot block service-worker installation", async (
 
   assert.equal(skippedWaiting, true);
   assert.ok(coreAssets.includes("./index.html"));
-  assert.ok(coreAssets.includes("./app.js?v=125"));
+  assert.ok(coreAssets.includes("./app.js?v=126"));
   assert.equal(
     coreAssets.some((asset) => asset.includes("coach-")),
     false,
@@ -643,15 +643,15 @@ test("Mica uses one green interface with synchronized light/dark shell assets", 
   assert.match(appShell, /data-software-mode="collector"/);
   assert.match(appShell, /data-software-mode="investor"/);
   assert.match(appShell, /data-software-mode="seller"/);
-  assert.match(appShell, /themes\.css\?v=129/);
+  assert.match(appShell, /themes\.css\?v=130/);
   assert.match(appSource, /let uiTheme = "mica"/);
   assert.match(appSource, /let workspaceMode = "collector"/);
   assert.match(themes, /body\[data-ui-theme="mica"\]/);
   assert.match(themes, /--canvas:\s*#f6f7f4/i);
   assert.match(themes, /--pine:\s*#66785d/i);
   assert.match(vercelConfig, /img-src[^;]*https:\/\/images\.pkmnprices\.com(?: |;)/);
-  assert.match(serviceWorker, /mica-shell-design-178/);
-  assert.match(serviceWorker, /themes\.css\?v=129/);
+  assert.match(serviceWorker, /mica-shell-design-179/);
+  assert.match(serviceWorker, /themes\.css\?v=130/);
 });
 
 test("signup keeps account existence private and supports confirmation resend", () => {
@@ -755,7 +755,7 @@ test("account switches discard stale portfolio responses and filter owned reads"
 });
 
 test("streamlined collection, intake, and trade surfaces keep primary actions visible", () => {
-  assert.match(appShell, /Highest-value cards/);
+  assert.match(appShell, /id="dashboardHighestTitle"\s*>\s*Most valuable</);
   assert.doesNotMatch(appSource, /Recent additions/);
   assert.match(appSource, /data-add-purchase/);
   assert.match(appSource, /data-open-position/);

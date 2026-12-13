@@ -42,6 +42,7 @@ async function setup(
   page,
   {
     live = false,
+    deniedStarts = 0,
     automatic = !live,
     weakFrame = false,
     twoCameras = false,
@@ -103,6 +104,7 @@ async function setup(
       appUrl,
       owner,
       live,
+      deniedStarts,
       automatic,
       weakFrame,
       twoCameras,
@@ -181,7 +183,8 @@ async function setup(
         value: {
           getUserMedia: async (constraints) => {
             globalThis.__mediaCalls.push(constraints);
-            if (!live) throw new DOMException("denied", "NotAllowedError");
+            if (!live || globalThis.__mediaCalls.length <= deniedStarts)
+              throw new DOMException("denied", "NotAllowedError");
             const stream = globalThis.__liveCanvas.captureStream(15);
             globalThis.__mediaStreams.push(stream);
             setTimeout(() => {
@@ -244,6 +247,7 @@ async function setup(
       appUrl,
       owner,
       live,
+      deniedStarts,
       automatic,
       weakFrame,
       twoCameras,
@@ -1154,6 +1158,94 @@ test("primary intake camera fills viewport edge to edge with overlay controls, r
   expect(requests.catalog).toHaveLength(0); expect(errors).toEqual([]);
 });
 
+
+test("camera recovery keeps photos and search usable, then retries in place", async ({page}, testInfo) => {
+  await setup(page, { experience: "intake", automatic: false, live: true, deniedStarts: 2 });
+  const retry = page.getByRole("button", { name: "Try camera again" });
+  await expect(retry).toBeVisible();
+  await expect(page.locator("#deviceCameraHelp")).toContainText("Camera access is off");
+  for (const [width, height] of [[320, 568], [402, 874], [667, 375], [1440, 900]]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    const camera = page.locator(".device-camera");
+    const bounds = await camera.evaluate(node => {
+      const rect = selector => node.querySelector(selector).getBoundingClientRect();
+      const action = rect("#deviceCameraRetry");
+      return {
+        top: rect(".sheet-close").bottom,
+        title: rect("#deviceCameraHelp h2").top,
+        bottom: action.bottom,
+        controls: rect(".camera-upload-fallback").top,
+        underFinger: document.elementFromPoint(action.x + action.width/2, action.y + action.height/2)?.id,
+        overflow: node.scrollWidth - node.clientWidth,
+      };
+    });
+    expect(bounds.top).toBeLessThan(bounds.title);
+    expect(bounds.bottom).toBeLessThan(bounds.controls);
+    expect(bounds.underFinger).toBe("deviceCameraRetry");
+    expect(bounds.overflow).toBeLessThanOrEqual(1);
+    await expect(page.locator("#deviceCameraSearch")).toBeEnabled();
+    await page.screenshot({path:testInfo.outputPath("permission-" + width + ".png"),animations:"disabled"});
+  }
+  await retry.click();
+  await expect.poll(() => page.evaluate(() => globalThis.__mediaCalls.length)).toBe(2);
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect(page.locator("#deviceCameraCapture")).toBeEnabled();
+  await expect(page.locator("#deviceCameraHelp")).toBeHidden();
+  await expect(page.locator("#deviceCameraVideo")).toBeVisible();
+  await page.getByRole("button",{name:"Back", exact:true}).click();
+  await expect.poll(() => page.evaluate(() => globalThis.__mediaStreams[0].getVideoTracks()[0].readyState)).toBe("ended");
+});
+
+test("stalled camera playback releases the stream and keeps retry and search usable", async ({page}) => {
+  await setup(page, {experience:"intake", automatic:false, live:true, deniedStarts:1});
+  await page.clock.install();
+  await page.evaluate(() => {
+    const video = document.querySelector("#deviceCameraVideo");
+    video.play = () => {
+      delete video.play;
+      globalThis.__stalled = true;
+      return new Promise(() => {});
+    };
+  });
+  const retry = page.locator("#deviceCameraRetry");
+  await retry.click();
+  await page.waitForFunction(() => globalThis.__stalled);
+  await expect(page.locator("#deviceCameraState")).toContainText("Starting camera");
+  await page.clock.fastForward(10_100);
+  await expect(page.locator("#deviceCameraHelp")).toContainText("Camera didn’t start");
+  await expect(page.locator("#deviceCameraSearch")).toBeEnabled();
+  expect(await page.evaluate(() => globalThis.__mediaStreams[0].getTracks()[0].readyState)).toBe("ended");
+  await retry.click();
+  await expect(page.locator("#deviceCameraCapture")).toBeEnabled();
+  await page.getByRole("button", {name:"Back", exact:true}).click();
+  await expect.poll(() => page.evaluate(() => globalThis.__mediaStreams.every(s=>s.getTracks()[0].readyState === "ended"))).toBe(true);
+});
+
+test("a late camera permission grant cannot replace the chosen photo", async ({page}) => {
+  await setup(page, {live:true, automatic:false, deniedStarts:1});
+  await installSyntheticDocument(page);
+  await page.evaluate(() => {
+    const media = navigator.mediaDevices;
+    const open = media.getUserMedia.bind(media);
+    media.getUserMedia = constraints => new Promise(resolve => {
+      globalThis.__allow = () => resolve(open(constraints));
+    });
+  });
+  await page.locator("#deviceCameraRetry").click();
+  await page.waitForFunction(() => !!globalThis.__allow);
+  await page.evaluate(() => {
+    const input = document.querySelector("#deviceCameraUpload");
+    input.files = globalThis.__syntheticTransfer.files;
+    input.dispatchEvent(new Event("change", {bubbles:true}));
+    globalThis.__allow();
+  });
+  await expect.poll(() => page.evaluate(() => globalThis.__mediaStreams[0]?.getTracks()[0].readyState)).toBe("ended");
+  await expect(page.locator("#deviceCameraReview")).toBeVisible();
+  await expect(page.locator("#deviceCameraUse")).toBeEnabled({timeout:20_000});
+  await expect(page.locator("#deviceCameraVideo")).toBeHidden();
+});
 
 for (const live of [false, true]) test(`intake camera search ${live ? "stops the live stream" : "works with denied permission"} and returns to capture`, async ({ page }, testInfo) => {
   const requests = await setup(page, { live, automatic: false, experience: "intake" });
