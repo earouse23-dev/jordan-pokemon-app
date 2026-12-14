@@ -521,7 +521,16 @@ test('graded preview automatically loads exact sold comps and reuses them for 24
  const comps=page.locator('[data-detail-tool="comps"]');
  await comps.locator(':scope > summary').click();
  await expect(page.locator('.exact-sold-value > .sold-summary').first()).toContainText(/Last matching sale|Reported comp/);
- await comps.getByText('Report comp', {exact:true}).click();
+ const report = comps.getByLabel(/Report comp .*\$1,175\.00/);
+ const receipt = comps.getByRole('link');
+ await expect(receipt).toContainText('eBay');
+ await expect(receipt.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}$/);
+ const saleBox = await receipt.boundingBox(), reportBox = await report.boundingBox();
+ expect(reportBox.width).toBeGreaterThanOrEqual(44);
+ expect(reportBox.height).toBeGreaterThanOrEqual(44);
+ expect(saleBox.x + saleBox.width).toBeLessThanOrEqual(reportBox.x + 0.5);
+ await report.click();
+ expect((await comps.getByLabel('Reason').boundingBox()).height).toBeGreaterThanOrEqual(44);
  await comps.getByLabel('Reason').selectOption('Wrong grade');
  await page.evaluate(() => Object.defineProperty(navigator, 'share', {configurable:true,value: async ({text}) => { document.body.dataset.sharedComp = text; }}));
  await comps.getByRole('button',{name:'Share report'}).click();

@@ -410,6 +410,13 @@ test('collection sort, individual filters and More preserve a keyboard path thro
   await expect(page.locator('#filterButton')).toBeFocused();
   await expect(sort).toHaveValue('value-desc');
   await expect(page.locator('.ledger-row')).toHaveCount(2);
+  const field = page.locator('#collectionSearch');
+  await field.focus();
+  await expect(field.locator('..')).toHaveCSS('outline-style', 'solid');
+  await expect(field).toHaveCSS('outline-style', 'none');
+  await field.fill('Blast');
+  await expect(page.locator('.ledger-row')).toHaveCount(1);
+  await expect(field).toBeFocused();
 });
 
 test('theme changes repaint both charts without losing the selected prices', async ({page}) => {

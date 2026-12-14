@@ -6518,16 +6518,77 @@ body[data-ui-theme="mica"] #appShell [data-detail-tool="comps"] ul {
   margin: 0;
   max-height: min(45vh, 20rem);
   overflow-y: auto;
+  scroll-padding-block: 8px;
+  border-bottom: 1px solid var(--line);
 }
 body[data-ui-theme="mica"] #appShell [data-detail-tool="comps"] li {
+  position: relative;
   border-top: 1px solid var(--line);
   font-variant-numeric: tabular-nums;
 }
-body[data-ui-theme="mica"] #appShell [data-detail-tool="comps"] li a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
+body[data-ui-theme="mica"] #appShell .sale-comps .comp-receipt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  gap: 2px 8px;
+  min-height: 62px;
+  align-content: center;
+  padding: 8px;
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 14px;
+  line-height: 1.35;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
 }
+.comp-receipt:has(+ .comp-report) { margin-inline-end: 44px; }
+.sale-comps .comp-receipt small { margin: 0; color: var(--muted); font-size: 13px; }
+.sale-comps a.comp-receipt small { color: var(--pine-2); }
+.sale-comps a.comp-receipt small::after { content: " ↗"; }
+.comp-receipt b {
+  grid-area: 1 / 2 / 3;
+  align-self: center;
+  font-size: 16px;
+  font-weight: 600;
+}
+body[data-ui-theme="mica"] #appShell .comp-report > summary {
+  position: absolute;
+  inset-block-start: 9px;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 10px;
+  color: var(--muted);
+  list-style: none;
+  cursor: pointer;
+}
+.comp-report > summary::-webkit-details-marker { display: none; }
+body[data-ui-theme="mica"] #appShell .comp-report[open] > summary,
+body[data-ui-theme="mica"] #appShell .sale-comps :is(a.comp-receipt,.comp-report > summary):is(:hover,:focus-visible) {
+  background: var(--mint);
+  color: var(--pine-2);
+  outline-offset: -3px;
+}
+.sale-comps .comp-report[open] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 8px 12px;
+  align-items: flex-end;
+}
+.sale-comps .comp-report label {
+  display: grid;
+  flex: 1 1 12rem;
+  gap: 4px;
+  min-width: 0;
+}
+body[data-ui-theme="mica"] #appShell .comp-report select {
+  width: 100%;
+  padding: 8px 24px 8px 10px;
+}
+body[data-ui-theme="mica"] #appShell .comp-report button { max-width: 100%; min-height: 44px; }
 body[data-ui-theme="mica"] #appShell .sold-price-details small { color: var(--muted); }
 body[data-ui-theme="mica"] #appShell .portfolio-chart-coverage > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
 @media (max-width: 680px) {
@@ -6943,6 +7004,7 @@ body[data-ui-theme="mica"] #appShell #deviceSettings { order: 6; }
 body[data-ui-theme="mica"] #appShell :is(#collectionInsights,#gradingCalibration,#profileCollectionTools) { order: 8; }
 body[data-ui-theme="mica"] #appShell #profileCollectionTools>.settings-group { border: 0; border-top: 1px solid var(--line); border-radius: 0; margin: 0; padding: 4px 0; }
 body[data-ui-theme="mica"] #authGate #publicCatalog #publicCatalogForm select,
+body[data-ui-theme="mica"] #appShell .comp-report select,
 body[data-ui-theme="mica"] #appShell #view-scan #quickSearchLanguage,
 body[data-ui-theme="mica"] #appShell #view-profile .settings-group select { appearance: none; -webkit-appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%23808b80' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 4px center; }
 body[data-ui-theme="mica"] #appShell #view-profile .settings-group>label:last-of-type,
@@ -8411,7 +8473,6 @@ body[data-ui-theme="mica"] #appShell #view-collection .collection-more > div .vi
   body[data-ui-theme="mica"] #appShell #view-collection .collection-more[open] > div {
     display: grid;
     grid-template-columns: 1fr .9fr 1.2fr;
-    top: calc(100% + 7px);
     width: 100%;
     box-shadow: none;
     background: var(--paper);
@@ -9152,6 +9213,14 @@ body[data-ui-theme="mica"] #appShell #view-scan .find-search:focus-within,
 body[data-ui-theme="mica"] #appShell #view-collection .ledger-tools .search-field:focus-within {
   box-shadow: 0 0 0 3px color-mix(in srgb,var(--pine) 17%, transparent);
   border-color: var(--pine);
+}
+/* Show the rounded field, including its search icon, as a single focus target. */
+body[data-ui-theme="mica"] #appShell #view-collection .search-field:focus-within {
+  outline: 2px solid var(--pine);
+  outline-offset: 1px;
+}
+body[data-ui-theme="mica"] #appShell #view-collection .search-field:focus-within #collectionSearch {
+  outline: none;
 }
 body[data-ui-theme="mica"] #appShell #view-profile .settings-group select:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
 

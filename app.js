@@ -4110,12 +4110,25 @@ function renderExactSoldValue(item, context, sales, confirmSaved = false) {
     .sort((a, b) => String(b.soldAt).localeCompare(String(a.soldAt)));
   const compList = comps.length && !sales?.summaryOnly ? `<details class="sale-comps" data-detail-tool="comps"><summary>Comps (${comps.length})</summary><ul>${comps.map(row => {
     const url = safeMarketSourceUrl(row.sourceUrl, row.sourceMarket);
-    const label = `${esc(shortPortfolioDate(row.soldAt, true))} · ${money(row.amount, row.currency)} · ${esc(row.sourceMarket === "ebay" ? "eBay" : row.sourceMarket)}`;
+    const date = esc(shortPortfolioDate(row.soldAt, true));
+    const amount = money(row.amount, row.currency);
+    const market = esc(row.sourceMarket === "ebay" ? "eBay" : row.sourceMarket);
+    const reported = !row.saleType && row.evidenceKind !== "completed_sale";
+    const label = `<time datetime="${esc(row.soldAt.slice(0, 10))}">${date}</time><small>${market}${reported ? " · reported amount" : ""}</small><b>${amount}</b>`;
     const listing = url && row.sourceMarket === "ebay" && new URL(url).pathname.match(/^\/itm\/(?:[^/]+\/)?(\d+)\/?$/);
     const report = listing ? [item.name, item.set, item.number, item.language, item.variant, context.gradingCompany, context.grade, context.gradeQualifier,
       row.soldAt.slice(0, 10), money(row.amount, row.currency), "https://www.ebay.com/itm/" + listing[1]].filter(Boolean).join(" · ") : "";
-    const reportAction = report ? `<details><summary>Report comp</summary><label>Reason <select><option>Wrong card</option><option>Wrong grade</option><option>Incorrect sale amount</option></select></label><button type="button" class="inline-retry" data-comp-report="${esc(report)}">Share report</button></details>` : "";
-    return `<li>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label}${!row.saleType && row.evidenceKind !== "completed_sale" ? " · reported amount" : ""}${reportAction}</li>`;
+    const reportAction = report ? `<details class="comp-report">
+      <summary aria-label="Report comp · ${date} · ${amount}" title="Report comp">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 21V4c6-4 8 4 15 0v10c-7 4-9-4-15 0"/></svg>
+      </summary>
+      <label>Reason <select><option>Wrong card</option><option>Wrong grade</option><option>Incorrect sale amount</option></select></label>
+      <button type="button" class="inline-retry" data-comp-report="${esc(report)}">Share report</button>
+    </details>` : "";
+    const receipt = url
+      ? `<a class="comp-receipt" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`
+      : `<div class="comp-receipt">${label}</div>`;
+    return `<li>${receipt}${reportAction}</li>`;
   }).join("")}</ul></details>` : "";
   const strength =
     { limited: 1, stale: 1, moderate: 2, strong: 3 }[result.confidence.level] ||
