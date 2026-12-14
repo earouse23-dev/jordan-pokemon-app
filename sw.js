@@ -1,4 +1,4 @@
-const SHELL_CACHE = "mica-shell-design-179";
+const SHELL_CACHE = "mica-shell-design-180";
 const RUNTIME_CACHE = "mica-runtime-v2";
 const RUNTIME_LIMIT = 80;
 const CORE_SHELL = [
@@ -7,7 +7,7 @@ const CORE_SHELL = [
   "./styles.css?v=98",
   "./themes.css?v=130",
   "./app-config.js?v=69",
-  "./app.js?v=126",
+  "./app.js?v=127",
   "./manifest.webmanifest",
   "./icons/icon.svg",
   "./icons/icon-192.png",
@@ -113,6 +113,14 @@ self.addEventListener("activate", (event) =>
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   const url = new URL(event.request.url);
+  // Auth redirects can land on the web root or the native fallback. A response
+  // retains its original URL even if it is stored under a different cache key.
+  const privateReturn = event.request.mode === "navigate" &&
+    ["code","token","token_hash","access_token","refresh_token","error_description","actionId"].some(key => url.searchParams.has(key));
+  if (url.origin === self.location.origin && (privateReturn || /^\/(?:auth\/|(?:privacy|support)(?:\.html)?\/?$|\.well-known\/)/.test(url.pathname))) {
+    event.respondWith(fetch(event.request, {cache:"no-store",referrerPolicy:"no-referrer"}));
+    return;
+  }
   if (url.origin === self.location.origin && url.pathname.startsWith("/api/")) {
     event.respondWith(fetch(event.request));
     return;

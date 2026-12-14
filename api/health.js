@@ -50,9 +50,11 @@ export default async function handler(request, response) {
           Authorization: `Bearer ${config.supabasePublishableKey}`,
         }, true)
       : Promise.resolve("not_configured"),
-    config.pkmnpricesApiKey && config.pkmnpricesPlan === "pro" && config.supabaseSecretKey
-      ? probe("https://api.pkmnprices.com/health")
-      : Promise.resolve("not_configured"),
+    request.query?.scope === "core"
+      ? Promise.resolve("not_checked")
+      : config.pkmnpricesApiKey && config.pkmnpricesPlan === "pro" && config.supabaseSecretKey
+        ? probe("https://api.pkmnprices.com/health")
+        : Promise.resolve("not_configured"),
   ]);
   const database =
     auth === "healthy" && ["healthy", "access_restricted"].includes(appSchema)

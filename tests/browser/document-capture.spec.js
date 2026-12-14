@@ -48,6 +48,7 @@ async function setup(
     twoCameras = false,
     initialHidden = false,
     recognition = false,
+    cloudAllowed = true,
     captureRequest = null,
     experience = "default",
     visionPayload = null,
@@ -99,6 +100,7 @@ async function setup(
     });
   });
   await page.goto("/");
+  if (cloudAllowed) await page.evaluate(id=>localStorage.setItem("mica:scan-permission:"+id,"mica-identify-v1"),owner);
   await page.evaluate(
     async ({
       appUrl,
@@ -1611,4 +1613,104 @@ test("a saved PSA copy opens from its QR without a cloud identification request"
   expect(requests.vision).toHaveLength(0);
   await page.getByRole("button",{name:"Scan next"}).click();
   await expect(page.locator("#deviceCameraUpload")).toBeAttached();
+});
+
+async function intakePhoto(page) {
+  await installSyntheticDocument(page);
+  await page.evaluate(()=>{
+    const input=document.querySelector("#deviceCameraUpload");
+    input.files=globalThis.__syntheticTransfer.files;
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+  });
+}
+test("cloud identification asks first, decline goes to search without a transfer",async({page})=>{
+  const requests=await setup(page,{recognition:true,experience:"intake",cloudAllowed:false});
+  await intakePhoto(page);
+  const dialog=page.getByRole("dialog",{name:"Allow cloud identification?"});
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("Vercel AI Gateway");
+  expect(requests.vision).toHaveLength(0);
+  await dialog.getByRole("button",{name:"Search instead"}).click();
+  await expect(page.locator("#quickCardSearch")).toBeFocused();
+  await expect(page.locator("#bottomSheet")).toBeHidden();
+  expect(requests.vision).toHaveLength(0);
+  expect(requests.writes.filter(row=>!row.path.endsWith("/rpc/record_ingestion_event"))).toHaveLength(0);
+  expect(requests.writes.some(row => JSON.stringify(row).includes("data:image/"))).toBe(false);
+});
+test("cloud identification is scoped to one owner, can be withdrawn and sends a single re-encoded photo",async({page})=>{
+  const requests=await setup(page,{recognition:true,experience:"intake",cloudAllowed:false});
+  await intakePhoto(page);
+  await page.getByRole("button",{name:"Allow cloud scans"}).click();
+  await expect.poll(()=>requests.vision.length).toBe(1);
+  const request=requests.vision[0];
+  expect(request.permission).toBe("mica-identify-v1");
+  expect(request.images).toHaveLength(1);
+  expect(request.images[0].startsWith("data:image/jpeg;base64,")).toBe(true);
+  expect(Buffer.from(request.images[0].split(",")[1],"base64").includes(Buffer.from("Exif\0\0"))).toBe(false);
+  await expect(page.locator("#cloudIdentification")).toHaveAttribute("aria-pressed","true");
+  await page.evaluate(()=>{
+    globalThis.__documentCaptureApp.bindEvents();
+    document.querySelector("#cloudIdentification").click();
+  });
+  await expect(page.locator("#cloudIdentification")).toHaveAttribute("aria-pressed","false");
+  await page.evaluate(async()=>{
+    const app=globalThis.__documentCaptureApp;
+    await app.openDeviceCamera({kind:"card",experience:"intake",onPhoto:app.showProcessing});
+  });
+  await intakePhoto(page);
+  await expect(page.locator("#cloudPermissionDialog")).toBeVisible();
+  await page.evaluate(()=>{globalThis.__documentCaptureApp.state.session={user:{id:"other-owner"},access_token:"dummy"}});
+  await page.getByRole("button",{name:"Allow cloud scans"}).click();
+  await expect(page.locator("#cloudPermissionDialog")).toBeHidden();
+  expect(requests.vision).toHaveLength(1);
+  expect(await page.evaluate(()=>localStorage.getItem("mica:scan-permission:other-owner"))).toBeNull();
+});
+
+
+test("an interrupted scan reuses the prepared photo only after a single explicit retry", async ({page}) => {
+  await setup(page, {recognition:true, experience:"intake"});
+  const calls = [];
+  await page.route("**/api/vision", async route => {
+    calls.push(route.request().postDataJSON());
+    if (calls.length === 1) return route.abort("failed");
+    if (calls.length === 2) return route.fulfill({status:502,body:"Temporary error"});
+    if (calls.length === 3) return route.fulfill({status:200,body:"null"});
+    return route.fulfill({status:503,json:{code:"scan_paused"}});
+  });
+  await intakePhoto(page);
+  for (let i=0;i<3;i++) {
+    const retry = page.getByRole("button",{name:"Retry photo"});
+    await expect(retry).toBeVisible();
+    expect(calls).toHaveLength(i+1);
+    await retry.evaluate(button => { button.click(); button.click(); });
+  }
+  await expect(page.getByText("Photo lookup is paused.")).toBeVisible();
+  await expect(page.locator("#visionErrorRetry")).toHaveCount(0);
+  expect(calls).toHaveLength(4);
+  expect(new Set(calls.map(call=>call.requestId)).size).toBe(4);
+  expect(calls.every(call=>call.images.length===1 && call.images[0]===calls[0].images[0])).toBe(true);
+  await page.getByRole("button",{name:"Search by name"}).click();
+  await expect(page.locator("#quickCardSearch")).toBeFocused();
+  await expect(page.locator("#sheetContent img")).toHaveCount(0);
+});
+
+test("withdrawal during a scan discards the late result and asks again before retry", async ({page}) => {
+  const requests = await setup(page,{recognition:true,experience:"intake"});
+  let pending;
+  await page.route("**/api/vision", route=>{ pending=route; });
+  await intakePhoto(page);
+  await expect.poll(()=>!!pending).toBe(true);
+  await page.evaluate(()=>{
+    globalThis.__documentCaptureApp.bindEvents();
+    document.querySelector("#cloudIdentification").click();
+  });
+  await expect(page.getByRole("button",{name:"Retry photo"})).toBeVisible();
+  await pending.fulfill({json:{analysis:{identity:{name:"Late result"}}}}).catch(()=>{});
+  await expect(page.getByText("Late result",{exact:false})).toHaveCount(0);
+  await page.getByRole("button",{name:"Retry photo"}).click();
+  await expect(page.locator("#cloudPermissionDialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#quickCardSearch")).toBeFocused();
+  expect(requests.vision).toHaveLength(0);
+  expect(requests.writes.every(row=>row.path.endsWith("/rpc/record_ingestion_event"))).toBe(true);
 });

@@ -154,6 +154,16 @@
         </button>
       </article>
     </dialog>
+    <dialog class="auth-dialog" id="cloudPermissionDialog" aria-labelledby="cloudPermissionTitle" aria-describedby="cloudPermissionText cloudPermissionNote">
+      <form method="dialog">
+        <h2 id="cloudPermissionTitle">Allow cloud identification?</h2>
+        <p id="cloudPermissionText">When needed, Mica sends a resized card photo, including visible slab details, and a safety ID through Vercel AI Gateway to OpenAI or Microsoft Azure to identify the card.</p>
+        <p id="cloudPermissionNote">Keep private details out of frame. You can turn this off in Settings → Privacy. Saving a photo and research access are separate choices.</p>
+        <p>Cloud providers may retain requests for safety checks. Mica doesn’t save a scan to your collection unless you choose to.</p>
+        <button class="primary" value="allow" type="submit">Allow cloud scans</button>
+        <button class="secondary" value="decline" type="submit" autofocus>Search instead</button>
+      </form>
+    </dialog>
     <dialog
       class="auth-dialog"
       id="passwordResetDialog"
@@ -1469,6 +1479,9 @@
             <button type="button" data-info="sources">
               <span>Data sources</span>
             </button>
+            <button type="button" id="cloudIdentification" aria-pressed="false">
+              <span>Cloud identification</span><strong id="cloudIdentificationState">Off</strong>
+            </button>
             <button type="button" data-info="retention">
               <span>Scan retention</span>
             </button>
@@ -1564,6 +1577,6 @@
       aria-atomic="true"
     ></div>
     <script src="app-config.js?v=69"></script>
-    <script type="module" src="app.js?v=126"></script>
+    <script type="module" src="app.js?v=127"></script>
   </body>
 </html>

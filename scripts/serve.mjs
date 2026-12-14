@@ -39,6 +39,7 @@ function safePath(requestUrl) {
   } catch {
     return null;
   }
+  if (/^\/auth\/native-return\/?$/.test(pathname)) pathname = pathname.replace(/\/$/,"")+".html";
   const relative = normalize(pathname).replace(/^[/\\]+/, "");
   const candidate = resolve(join(root, relative || "index.html"));
   return candidate === root || candidate.startsWith(`${root}${sep}`)
@@ -67,8 +68,10 @@ const server = createServer(async (request, response) => {
     if (!info.isFile()) throw new Error("not_file");
     response.writeHead(200, {
       "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
       "Content-Length": info.size,
       "Content-Type":
+        (filePath.endsWith("/.well-known/apple-app-site-association") && "application/json") ||
         contentTypes[extname(filePath).toLowerCase()] ||
         "application/octet-stream",
       "X-Content-Type-Options": "nosniff",

@@ -1,5 +1,5 @@
 import { withNativeCors } from "../lib/native-cors.js";
-import { serverEnvironment, identificationReadiness } from "../lib/env.js";
+import { serverEnvironment, identificationReadiness, cloudScanningPaused } from "../lib/env.js";
 import { notificationDeliveryCapabilities } from "../lib/notification-delivery.js";
 import { portfolioService } from "../lib/portfolio-service.js";
 import gradingPilotHandler, {
@@ -50,7 +50,7 @@ async function handler(request, response) {
         },
       },
       notifications: { inApp: "active", email: "release_hold", webPush: "release_hold" },
-      recognition: { status: identificationReadiness(config), engine: "ai_gateway", languages: ["en", "ja", "de"], photoUpload: true },
+      recognition: { status: identificationReadiness(config), engine: "ai_gateway", languages: ["en", "ja", "de"], photoUpload: !cloudScanningPaused() },
       vision: {
         status: "identification_only",
         identification: identificationReadiness(config),

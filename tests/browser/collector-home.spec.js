@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=126";
+const appUrl = "/app.js?v=127";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -36,7 +36,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=126", (route) =>
+  await page.route("**/app.js?v=127", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -884,18 +884,39 @@ test("recent owned history is reused only for its owner and matching context", a
   await page.evaluate(async url => {const {state}=await import(url);Object.assign(state.items[0],{finish:"holofoil",condition:"Near Mint",rawCondition:"near_mint"});},appUrl);
   await page.route("**/api/cards?**", async route => {
     calls++; const lookup=JSON.parse(new URL(route.request().url()).searchParams.get("lookups"))[0];
-    await route.fulfill({contentType:"application/json",body:JSON.stringify({cards:[{providerCardId:lookup.clientId,quotes:[{provider:"tcgplayer",currency:"USD",finish:"holofoil",condition:"Near Mint",priceType:"market",amount:100,observedAt:new Date().toISOString(),retrievedAt:new Date().toISOString()}],capabilities:{raw:"live"},historyStatus:"live",history:[1,2].map(day=>({recordedAt:new Date(Date.now()-day*86400000).toISOString(),amount:100-day,currency:"USD",finish:"holofoil",condition:"Near Mint",provider:"tcgplayer"}))}]})});
+    await route.fulfill({contentType:"application/json",body:JSON.stringify({cards:[{providerCardId:lookup.clientId,quotes:[{provider:"tcgplayer",currency:"USD",finish:"holofoil",condition:lookup.condition,priceType:"market",amount:lookup.condition === "Near Mint" ? 100 : 80,observedAt:new Date().toISOString(),retrievedAt:new Date().toISOString()}],capabilities:{raw:"live"},historyStatus:"live",history:[1,2].map(day=>({recordedAt:new Date(Date.now()-day*86400000).toISOString(),amount:(lookup.condition === "Near Mint" ? 100 : 80)-day,currency:"USD",finish:"holofoil",condition:lookup.condition,provider:"tcgplayer"}))}]})});
   });
   const reopen=async()=>page.evaluate(()=>{const {state,openCardDetail}=globalThis.fixtureApp;openCardDetail(state.items[0],true);});
   await reopen(); await expect.poll(()=>calls).toBe(1); await expect(page.locator(".history-summary")).toContainText("Days with prices");
   await reopen(); await expect(page.locator("#positionChart")).toBeVisible(); expect(calls).toBe(1);
-  await page.evaluate(async url=>{const {state}=await import(url);state.items[0].condition="Lightly Played";},appUrl);
+  // Wait for the changed condition's response to commit. Observing a request
+  // start alone can race the subsequent edit of this same saved row.
+  const previousKey = await page.evaluate(() => {
+    const item = globalThis.fixtureApp.state.items[0];
+    item.condition = "Lightly Played";
+    item.rawCondition = "lightly_played";
+    return item.historyLoadedKey;
+  });
   await reopen(); await expect.poll(()=>calls).toBe(2);
-  await page.evaluate(async url=>{const {state}=await import(url);state.items[0].condition="Near Mint";state.items[0].historyLoadedAt=Date.now()-25*3600000;state.items[0].checkedAt=new Date(Date.now()-25*3600000).toISOString();},appUrl);
+  await expect.poll(() => page.evaluate(() => globalThis.fixtureApp.state.items[0].historyLoadedKey)).not.toBe(previousKey);
+  expect(await page.evaluate(() => globalThis.fixtureApp.state.items[0].price)).toBe(80);
+  await page.evaluate(() => {
+    const item = globalThis.fixtureApp.state.items[0];
+    item.condition = "Near Mint";
+    item.rawCondition = "near_mint";
+  });
   await reopen(); await expect.poll(()=>calls).toBe(3);
-  await expect.poll(()=>page.evaluate(()=>Date.now()-globalThis.fixtureApp.state.items[0].historyLoadedAt)).toBeLessThan(10000);
-  await page.evaluate(async url=>{const {state}=await import(url);state.session={user:{id:"different-owner"}};},appUrl);
+  await expect.poll(() => page.evaluate(() => globalThis.fixtureApp.state.items[0].historyLoadedKey)).toBe(previousKey);
+  // Test expiry independently from the condition change.
+  await page.evaluate(() => {
+    const item = globalThis.fixtureApp.state.items[0];
+    item.historyLoadedAt = Date.now() - 25 * 3600000;
+    item.checkedAt = new Date(item.historyLoadedAt).toISOString();
+  });
   await reopen(); await expect.poll(()=>calls).toBe(4);
+  await expect.poll(()=>page.evaluate(()=>Date.now()-globalThis.fixtureApp.state.items[0].historyLoadedAt)).toBeLessThan(10000);
+  await page.evaluate(()=>{globalThis.fixtureApp.state.session={user:{id:"different-owner"}};});
+  await reopen(); await expect.poll(()=>calls).toBe(5);
 });
 
 test("additional purchase Free (trade) records known zero and can be unchecked", async ({ page }) => {

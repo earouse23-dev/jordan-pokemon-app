@@ -1,3 +1,4 @@
+import { SCAN_PERMISSION } from "../lib/cloud-scan.js";
 import { parseLegacyPsaLabel, matchesLegacyPsaCard, legacyCatalogIdentity } from "../lib/psa-label.js";
 import { searchPkmnPricesCatalog } from "../lib/providers/pkmnprices.js";
 import { releaseHold } from "../lib/release-hold.js";
@@ -5,7 +6,7 @@ import { withNativeCors } from "../lib/native-cors.js";
 import { createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { getVercelOidcToken } from "@vercel/oidc";
-import { serverEnvironment } from "../lib/env.js";
+import { cloudScanningPaused, serverEnvironment } from "../lib/env.js";
 import {
   buildGatewayVisionRequest,
   applyPregradeContract,
@@ -55,6 +56,18 @@ function send(response, status, body, headers = {}) {
 }
 
 const MAX_VISION_REQUEST_BYTES = 12_000_000;
+
+// Bound the pre-model checks too. Cancellation and outages must never be
+// interpreted as permission to skip the identity or usage check.
+function scanDatabaseFetch(signal) {
+  return (url, options = {}) => {
+    const timeout = AbortSignal.timeout(8_000);
+    return fetch(url, {
+      ...options,
+      signal: AbortSignal.any([timeout, signal, options.signal].filter(Boolean)),
+    });
+  };
+}
 
 function requestError(error) {
   return {
@@ -316,11 +329,13 @@ export async function visionHandler(
 
   const database = createClientImpl(config.supabaseUrl, supabaseAuthKey, {
     auth: { persistSession: false, autoRefreshToken: false },
-    global: { headers: { Authorization: `Bearer ${token}` } },
+    global: { headers: { Authorization: `Bearer ${token}` }, fetch: scanDatabaseFetch(request.signal) },
   });
   const { data: identity, error: identityError } =
-    await database.auth.getUser(token);
-  if (identityError || !identity.user)
+    await database.auth.getUser(token).catch(() => ({ error: { status: 503 } }));
+  if (identityError && (!identityError.status || identityError.status >= 500))
+    return send(response, 503, { code: "vision_auth_unavailable", error: "Couldn’t check your account. Try again shortly." });
+  if (identityError || !identity?.user?.id)
     return send(response, 401, { error: "Authentication required" });
 
   let gatewayToken = config.aiGatewayApiKey || config.vercelOidcToken;
@@ -329,7 +344,7 @@ export async function visionHandler(
       gatewayToken = await getVercelOidcToken();
     } catch (error) {
       console.error("[api/vision] OIDC token unavailable", {
-        name: error?.name || "Error",
+        name: error?.name === "AbortError" ? "AbortError" : "Error",
       });
     }
   }
@@ -362,9 +377,13 @@ export async function visionHandler(
   const serviceDatabase = createClientImpl(
     config.supabaseUrl,
     config.supabaseSecretKey,
-    { auth: { persistSession: false, autoRefreshToken: false } },
+    {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: scanDatabaseFetch(request.signal) },
+    },
   );
-  const { data: usage, error: usageError } = await serviceDatabase.rpc(
+  if (request.signal?.aborted) return send(response, 408, { error: "Scan canceled." });
+  const { data: usage, error: usageError } = await Promise.resolve(serviceDatabase.rpc(
     "claim_ai_usage",
     {
       p_user_id: identity.user.id,
@@ -379,10 +398,10 @@ export async function visionHandler(
         String(request.headers["idempotency-key"] || "") ||
         null,
     },
-  );
-  if (usageError)
+  )).catch(() => ({ error: true }));
+  if (usageError || typeof usage?.allowed !== "boolean")
     return send(response, 503, {
-      error: "Secure AI usage controls are not ready.",
+      error: "Couldn’t start your scan. Try again shortly.",
       code: "vision_rate_limit_unavailable",
     });
   if (!usage?.allowed)
@@ -412,11 +431,16 @@ export async function visionHandler(
     });
   }
 
+  if (request.signal?.aborted) return send(response, 408, { error: "Scan canceled." });
   const safetyIdentifier = createHash("sha256")
     .update(`${advisorMode ? "mica-advisor" : "mica"}:${identity.user.id}`)
     .digest("hex");
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 50_000);
+  const disconnect = () => controller.abort();
+  if (request.signal?.aborted) disconnect();
+  request.signal?.addEventListener("abort", disconnect, {once:true});
+  response.once?.("close",disconnect);
+  const timeout = setTimeout(disconnect, 50_000);
   const fetchGateway = (options) =>
     fetch("https://ai-gateway.vercel.sh/v1/responses", options);
   try {
@@ -468,7 +492,7 @@ export async function visionHandler(
         }
       } catch (error) {
         console.warn("[api/vision] model catalog verification unavailable", {
-          name: error?.name || "Error",
+          name: error?.name === "AbortError" ? "AbortError" : "Error",
         });
       }
     }
@@ -592,7 +616,7 @@ export async function visionHandler(
         payload: null,
       };
       console.error("[api/vision] gateway request failed", {
-        status: failed.status,
+        status: Number.isInteger(failed.status) ? failed.status : null,
         successfulModels: successfulResponses.length,
         requiredModels: minimumResponseCount,
       });
@@ -728,7 +752,7 @@ export async function visionHandler(
         }
       } catch (error) {
         console.warn("[api/vision] catalog resolution unavailable", {
-          name: error?.name || "Error",
+          name: error?.name === "AbortError" ? "AbortError" : "Error",
         });
       }
     }
@@ -744,7 +768,7 @@ export async function visionHandler(
           retrievedAt: new Date().toISOString(),
         };
       } catch (error) {
-        console.warn("[api/vision] provider catalog unavailable", { name: error?.name || "Error" });
+        console.warn("[api/vision] provider catalog unavailable", { name: error?.name === "AbortError" ? "AbortError" : "Error" });
       }
     }
     catalogMs += Date.now() - catalogStartedAt;
@@ -827,7 +851,6 @@ export async function visionHandler(
     };
     console.info("[api/vision] analysis completed", {
       mode: input.mode,
-      model: modelUsed,
       ...metrics,
     });
     return send(response, 200, {
@@ -844,7 +867,7 @@ export async function visionHandler(
     });
   } catch (error) {
     console.error("[api/vision] analysis errored", {
-      name: error?.name || "Error",
+      name: error?.name === "AbortError" ? "AbortError" : "Error",
     });
     return send(response, error?.name === "AbortError" ? 504 : 502, {
       error:
@@ -858,16 +881,50 @@ export async function visionHandler(
     });
   } finally {
     clearTimeout(timeout);
+    request.signal?.removeEventListener("abort",disconnect);
+    response.off?.("close",disconnect);
   }
 }
 
-function handler(request, response) {
-  return visionHandler(request, response);
-}
-
+// Reject stale clients and malformed uploads before a quota claim or provider request.
 // Only identification is authorized. Other AI surfaces retain their release hold.
-export const identificationHandler = withNativeCors((request, response) =>
-  request.method === "POST" && request.body?.mode !== "identify"
-    ? releaseHold(request, response)
-    : visionHandler(request, response), ["POST"]);
+export const identificationHandler = withNativeCors((request,response) => {
+  if (request.method === "POST") {
+    if (request.body?.mode !== "identify") return releaseHold(request,response);
+    if (cloudScanningPaused()) {
+      return send(response, 503, { code: "scan_paused", error: "Photo lookup is paused. Search by name or number." });
+    }
+    if (request.signal?.aborted) return send(response, 408, { error: "Scan canceled." });
+    if (request.headers.authorization && request.body.permission !== SCAN_PERMISSION) {
+      return send(response,428,{code:"scan_permission_required",error:"Reopen Mica to review cloud identification before scanning."});
+    }
+    if (request.headers.authorization) {
+      const { images, requestId, legacyLabelText } = request.body;
+      // 1.35 MB per image after decoding, plus the data URL and a small label.
+      if (Number(request.headers["content-length"]) > 1_820_000 ||
+          (typeof images?.[0] === "string" && images[0].length > 1_800_032)) {
+        return send(response, 413, { code: "vision_request_too_large", error: "Try a smaller photo." });
+      }
+      if (!Array.isArray(images) || images.length !== 1 || typeof images[0] !== "string" ||
+          !imageSignatureMatches(images[0])) {
+        return send(response, 400, { code: "invalid_image", error: "Choose a valid JPEG, PNG, or WebP photo." });
+      }
+      if (typeof requestId !== "string" || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(requestId) ||
+          (legacyLabelText != null && (typeof legacyLabelText !== "string" || legacyLabelText.length > 4096))) {
+        return send(response, 400, { code: "invalid_scan", error: "Start a new scan." });
+      }
+    }
+  }
+  return visionHandler(request,response);
+},["POST"]);
+
+function imageSignatureMatches(data){
+  const comma=data.indexOf(",");
+  if (comma < 0 || comma > 32) return false;
+  const prefix=data.slice(0,comma);
+  const bytes=Buffer.from(data.slice(comma+1,comma+17),"base64");
+  if (prefix==="data:image/jpeg;base64") return bytes[0]===255 && bytes[1]===216 && bytes[2]===255;
+  if (prefix==="data:image/png;base64") return bytes.subarray(0,8).toString("hex")==="89504e470d0a1a0a";
+  return prefix==="data:image/webp;base64" && bytes.toString("latin1",0,4)==="RIFF" && bytes.toString("latin1",8,12)==="WEBP";
+}
 export default identificationHandler;

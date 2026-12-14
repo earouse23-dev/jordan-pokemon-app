@@ -1,0 +1,50 @@
+// Use esbuild's actual inputs. Avoid copying server dependencies, workstation
+// paths or an entire package directory into the app.
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const read = (file) => readFile(file, "utf8");
+const section = (title, text) => title + "\n\n" + text.trim().replaceAll("\r\n", "\n");
+
+export async function packageNotices(metafile, native) {
+  // The worker and WASM assets are copied by the build separately.
+  const entries = new Set(["tesseract.js", "tesseract.js-core"]);
+  if (native) entries.add("@capacitor/ios");
+  for (const { inputs } of Object.values(metafile.outputs)) {
+    for (const [name, { bytesInOutput }] of Object.entries(inputs)) {
+      if (!bytesInOutput) continue;
+      // Release staging uses a symlink to the locked installation.
+      const match = name.replaceAll("\\", "/").match(/(?:^|\/)node_modules\/(.+)$/);
+      if (!match) continue;
+      const parts = match[1].split("/node_modules/");
+      const child = parts.pop();
+      const entry = child.split("/").slice(0, child.startsWith("@") ? 2 : 1).join("/");
+      entries.add([...parts, entry].join("/node_modules/"));
+    }
+  }
+  const { packages } = JSON.parse(await read(join(root, "package-lock.json")));
+  const sections = [];
+  for (const entry of [...entries].sort()) {
+    const key = "node_modules/" + entry;
+    const locked = packages[key];
+    if (!locked?.integrity || locked.dev)
+      throw new Error("Review an unexpected runtime dependency");
+    const path = join(root, key);
+    const info = JSON.parse(await read(join(path, "package.json")));
+    if (info.version !== locked.version)
+      throw new Error("Install locked dependencies before packing notices");
+    const names = (await readdir(path)).filter((n) =>
+      /^(?:licen[cs]e|notice|copyrightnotice|copying)(?:\.(?:txt|md))?$/i.test(n),
+    ).sort();
+    if (!names.length) throw new Error("Missing notice for " + info.name);
+    const text = await Promise.all(names.map((n) => read(join(path, n))));
+    sections.push(section(info.name + " " + info.version, text.join("\n")));
+  }
+  if (native) {
+    sections.push(section("Capacitor Swift Package Manager", await read(join(root, "ios/CapacitorSwift.LICENSE"))));
+    sections.push("Capacitor includes Apache Cordova components under the Apache License, Version 2.0. See assets/ocr/CORE-LICENSE.txt.");
+  }
+  return sections.join("\n\n--------------------\n\n") + "\n";
+}

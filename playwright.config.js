@@ -7,13 +7,13 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   workers: process.env.CI ? 2 : undefined,
   reporter: process.env.CI
-    ? [["line"], ["html", { open: "never" }]]
+    ? [["./scripts/ci-reporter.mjs"]]
     : [["line"]],
   use: {
     baseURL: "http://127.0.0.1:4189",
-    trace: "retain-on-failure",
-    screenshot: "only-on-failure",
-    video: "retain-on-failure",
+    trace: process.env.CI ? "off" : "retain-on-failure",
+    screenshot: process.env.CI ? "off" : "only-on-failure",
+    video: process.env.CI ? "off" : "retain-on-failure",
     reducedMotion: "reduce",
   },
   projects: [
@@ -71,7 +71,7 @@ export default defineConfig({
     command:
       process.env.MICA_INTERNAL_CERTIFICATES === "1"
         ? "PORT=4189 MICA_INTERNAL_CERTIFICATES=1 node scripts/serve.mjs"
-        : "PORT=4189 npm run dev",
+        : "node scripts/build.mjs --neutral-public-config && PORT=4189 node scripts/serve.mjs",
     url: "http://127.0.0.1:4189",
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

@@ -173,8 +173,8 @@ async function handler(request, response) {
     );
   } catch (error) {
     console.error("[api/sales] provider request failed", {
-      status: error?.status || null,
-      name: error?.name || "Error",
+      status: Number.isInteger(error?.status) && error.status >= 400 && error.status < 600 ? error.status : null,
+      name: error?.name === "AbortError" ? "AbortError" : "Error",
     });
     const providerCode = String(error?.providerCode || "").toLowerCase();
     const providerMessage = String(error?.providerMessage || "").toLowerCase();

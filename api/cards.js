@@ -292,7 +292,7 @@ export async function retainedHandler(request, response, publicOnly = false, pro
     );
   } catch (error) {
     console.error("[api/cards] provider request errored", {
-      name: error?.name || "Error",
+      name: error?.name === "AbortError" ? "AbortError" : "Error",
     });
     return send(response, 502, {
       error: "The pricing providers did not respond in time.",

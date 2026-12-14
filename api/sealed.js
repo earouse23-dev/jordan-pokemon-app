@@ -124,8 +124,8 @@ async function handler(request, response) {
       return send(response, 404, { error: "Sealed product not found." });
     if (error?.status !== 429)
       console.error("[api/sealed] provider request failed", {
-        status: error?.status || null,
-        name: error?.name || "Error",
+        status: Number.isInteger(error?.status) && error.status >= 400 && error.status < 600 ? error.status : null,
+        name: error?.name === "AbortError" ? "AbortError" : "Error",
       });
     const status = error?.status === 429 ? 429 : 502;
     return send(response, status, {

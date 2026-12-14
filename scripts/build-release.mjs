@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
+import { checkPublicAsset } from "./public-asset-check.mjs";
 import { heldRoutes, proRoutes, routedRoutes } from "../lib/held-routes.js";
 const repo = path.resolve(import.meta.dirname, ".."),
   evidence = path.join(repo, "docs/evidence/client-reset-2026-10-03"),
@@ -60,6 +61,7 @@ const changes = [
   "assets/mica-valley.svg",
   "assets/ocr/README.md",
   "lib/card-ocr.js",
+  "lib/cloud-scan.js",
   "lib/psa-label.js",
   "lib/vision.js",
   "lib/capture-precision.js",
@@ -90,6 +92,7 @@ const changes = [
   "lib/pkmnprices-readiness.js",
   "scripts/verify-pkmnprices.mjs",
   "scripts/build-release.mjs",
+  "scripts/public-asset-check.mjs",
   "api/cards.js",
   "api/market-sales.js",
   "api/health.js",
@@ -104,6 +107,9 @@ const changes = [
   "lib/held-routes.js",
   "package.json",
   "scripts/build.mjs",
+  "scripts/pack-notices.mjs",
+  "scripts/ios-release.mjs",
+  "scripts/build-app-links.mjs",
   "vercel.json",
   "docs/evidence/sol-release-activation-04/public-config.json",
   "docs/evidence/sol-release-activation-04/configured-manifest.json",
@@ -186,8 +192,9 @@ const sourceConfig = await json(path.join(source, "vercel.json"));
 const config = {
   version: 3,
   routes: [
-    ...sourceConfig.headers.map(rule => ({src: rule.source, headers: Object.fromEntries(rule.headers.map(h => [h.key,h.value])), continue: true})),
+    ...sourceConfig.headers.map(rule => ({src: rule.source === "/.well-known/apple-app-site-association" ? "^/\\.well-known/apple-app-site-association$" : rule.source, headers: Object.fromEntries(rule.headers.map(h => [h.key,h.value])), continue: true})),
     {src:"^/profile/?$",dest:"/"},
+    {src:"^/auth/native-return/?$",dest:"/auth/native-return.html"},
     {src:"^/index\\.html$",dest:"/"},
     {handle:"filesystem"},
   ],
@@ -258,12 +265,14 @@ assert.equal(
   deployment.filter((f) => f.path.startsWith(".vercel/output/static/")).length,
   builtStatic.length,
 );
-for (const f of builtStatic)
+for (const f of builtStatic) {
+  checkPublicAsset(f, await fs.readFile(path.join(output, "static", f)));
   assert.equal(
     await hash(path.join(output, "static", f)),
     await hash(path.join(source, "dist", f)),
     f,
   );
+}
 const webConfig = JSON.parse(
   (await fs.readFile(path.join(output, "static/app-config.js"), "utf8"))
     .match(/^globalThis\.__APP_CONFIG__=Object\.freeze\((\{.*\})\);\s*$/)[1],

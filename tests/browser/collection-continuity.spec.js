@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=126";
+const appUrl = "/app.js?v=127";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -30,7 +30,7 @@ test.beforeAll(async () => {
 });
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=126", (route) =>
+  await page.route("**/app.js?v=127", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -326,6 +326,8 @@ for (const appearance of ["light", "dark"]) {
     await page.evaluate(value => { document.body.dataset.appearance = value; }, appearance);
     const tab = page.locator('[data-condition-filter="Graded"]');
     await tab.hover();
+    // Theme and hover can animate together. Measure the final hover surface.
+    await tab.evaluate(e => Promise.all(e.getAnimations().map(a => a.finished.catch(() => {}))).then(() => true));
     const colors = await tab.evaluate(e => {
       const s = getComputedStyle(e);
       const lum = color => color.match(/[\d.]+/g).slice(0,3).map(Number).map(c=>c/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4).reduce((n,c,i)=>n+c*[.2126,.7152,.0722][i],0);

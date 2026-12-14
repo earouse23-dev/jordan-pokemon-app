@@ -148,7 +148,7 @@ async function handler(request, response) {
       } catch (error) {
         if (source === "internal") throw error;
         console.warn("[api/catalog] internal catalog unavailable", {
-          name: error?.name || "Error",
+          name: error?.name === "AbortError" ? "AbortError" : "Error",
         });
       }
     } else if (source === "internal")
@@ -162,7 +162,7 @@ async function handler(request, response) {
     return await respond(result, "tcgdex");
   } catch (error) {
     console.error("[api/catalog] provider request failed", {
-      name: error?.name || "Error",
+      name: error?.name === "AbortError" ? "AbortError" : "Error",
     });
     return send(response, 502, {
       error: "The catalog provider is temporarily unavailable.",

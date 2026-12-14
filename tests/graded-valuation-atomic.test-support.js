@@ -10,6 +10,10 @@ const contexts = new AsyncLocalStorage();
 export const providerControl = { pause: null, calls: 0, fail: false };
 export function installSyntheticTransport(localOrigin) {
   const original = globalThis.fetch;
+  const initialEnv=process.env;
+  assert.equal(localOrigin,process.env.MICA_LOCAL_SUPABASE_URL);
+  assert.equal(new URL(localOrigin).hostname,"127.0.0.1");
+  process.env={...initialEnv,NEXT_PUBLIC_SUPABASE_URL:localOrigin,SUPABASE_SECRET_KEY:initialEnv.MICA_LOCAL_SUPABASE_SERVICE_KEY,PKMNPRICES_PLAN:"pro"};
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
     if (url.origin === localOrigin) return original(input, init);
@@ -54,6 +58,7 @@ export function installSyntheticTransport(localOrigin) {
     });
   };
   return () => {
+    process.env=initialEnv;
     globalThis.fetch = original;
   };
 }

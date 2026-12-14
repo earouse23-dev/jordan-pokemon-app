@@ -1,0 +1,2 @@
+// Only the separately prepared Store profile supplies a distribution identity.
+#include? "Store.local.xcconfig"

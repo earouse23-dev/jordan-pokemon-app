@@ -37,11 +37,17 @@
     "release:check": "npm run lint && npm run typecheck && npm test && npm run evaluate:identity && npm run verify:identity-migration && npm run verify:pricing-migration && npm run verify:ingestion-migration && npm run verify:software-modes && npm run verify:grading-lifecycle && npm run verify:collection-organization && npm run verify:action-center && npm run benchmark:ingestion && npm run benchmark:collection-organization && npm run evaluate:pricing-outliers && npm run test:schema && npm run check:migrations && npm run build && npm run verify:preview-artifact && npm run test:browser",
     "build:native": "node scripts/build.mjs --native --neutral-public-config",
     "sync:native": "cap sync ios",
+    "verify:local-release": "node scripts/rehearse-release.mjs",
     "verify:native": "node scripts/verify-native-artifact.mjs",
-    "test:native": "node --test tests/native-runtime.test.js",
+    "test:native": "node --test tests/native-runtime.test.js tests/native-cors.test.js tests/ios-release.test.js tests/account.test.js",
+    "release:health": "node scripts/check-release-health.mjs",
+    "ios:device": "node scripts/prepare-ios.mjs --device",
+    "ios:prepare": "node scripts/prepare-ios.mjs --store",
+    "ios:verify": "node scripts/verify-native-artifact.mjs --store",
+    "ios:archive:verify": "node scripts/verify-native-artifact.mjs --store --archive",
     "build:release": "node scripts/build-release.mjs",
     "verify:release-routing": "node scripts/verify-release-routing.mjs",
-    "beta:check": "npm run lint && npm run typecheck && npm test && npm run test:schema && npm run check:migrations && npm run build:release && npm run verify:release-routing && playwright test tests/browser/password-reset.spec.js tests/browser/search-recovery.spec.js tests/browser/add-save-recovery.spec.js tests/browser/document-capture.spec.js tests/browser/price-evidence.spec.js tests/browser/physical-copies.spec.js tests/browser/sealed-collector.spec.js --workers=2 && npx playwright test tests/browser/collector-home.spec.js --grep 'large inventories refresh' --workers=2 --reporter=line --output=test-results-large-inventory && playwright test tests/browser/card-profile.spec.js tests/browser/unslop.spec.js tests/browser/collector-home.spec.js --grep 'first lookup survives|watch label survives|desktop Add cards|saved preview trends|portfolio rows retain|graded detail shows|card design|catalog profile loads|single missing edition|card reveal runs' --workers=2 --output=test-results-first-card"
+    "beta:check": "npm run lint && npm run typecheck && npm test && npm run test:schema && npm run check:migrations && npm run build:release && npm run verify:release-routing && playwright test tests/browser/password-reset.spec.js tests/browser/search-recovery.spec.js tests/browser/add-save-recovery.spec.js tests/browser/document-capture.spec.js tests/browser/price-evidence.spec.js tests/browser/physical-copies.spec.js tests/browser/sealed-collector.spec.js --workers=2 && npx playwright test tests/browser/collector-home.spec.js --grep 'large inventories refresh' --workers=2 --output=test-results-large-inventory && playwright test tests/browser/card-profile.spec.js tests/browser/unslop.spec.js tests/browser/collector-home.spec.js --grep 'first lookup survives|watch label survives|desktop Add cards|saved preview trends|portfolio rows retain|graded detail shows|card design|catalog profile loads|single missing edition|card reveal runs' --workers=2 --output=test-results-first-card"
   },
   "engines": {
     "node": "24.x"
@@ -58,7 +64,7 @@
     "tesseract.js": "7.0.0"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.5.2",
+    "@capacitor/cli": "8.7.1",
     "@playwright/test": "^1.58.2",
     "esbuild": "0.28.1",
     "prettier": "3.9.5"

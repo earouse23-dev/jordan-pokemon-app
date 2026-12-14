@@ -3,7 +3,7 @@ import { build } from "esbuild";
 import { readFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-const appUrl = "/app.js?v=126";
+const appUrl = "/app.js?v=127";
 const ownerA = "11111111-1111-4111-8111-111111111111";
 const ownerB = "22222222-2222-4222-8222-222222222222";
 const copyId = "44444444-4444-4444-8444-444444444444";
@@ -51,7 +51,7 @@ test.beforeAll(async () => {
             ({ path }) => {
               const code =
                 path === "@capacitor/core"
-                  ? `export const Capacitor={getPlatform:()=>"ios"}; export const registerPlugin=()=>Object.fromEntries(["get","set","remove"].map(m=>[m, p=>window.__nativeBridge("keychain",m,p)]));`
+                  ? `export const Capacitor={getPlatform:()=>"ios"}; export const registerPlugin=name=>name==="MicaFileExport"?{save:p=>window.__nativeBridge("export","save",p)}:Object.fromEntries(["get","set","remove"].map(m=>[m, p=>window.__nativeBridge("keychain",m,p)]));`
                   : path === "@capacitor/preferences"
                     ? `export const Preferences=Object.fromEntries(["get","set","remove"].map(m=>[m,p=>window.__nativeBridge("preferences",m,p)]));`
                     : `globalThis.__nativeListeners=new Map(); export const App={addListener:async(n,fn)=>{__nativeListeners.set(n,fn);return {remove:async()=>{}}},getState:async()=>({isActive:true}),getLaunchUrl:async()=>({url:globalThis.__nativeLaunchURL})};`;
@@ -120,6 +120,17 @@ async function setup(
       calls.push({ target, method, key: payload.key });
       if (state.failure === `${target}:${method}`)
         throw new Error("private diagnostic must not be logged");
+      if (target === "export") {
+        state.exports ??= [];
+        state.exports.push({
+          name: payload.filename,
+          valid: payload.filename.endsWith(".json")
+            ? JSON.parse(payload.content).format === "mica-account-backup"
+            : payload.content.includes(","),
+          noSession: !/synthetic-refresh|access_token|refresh_token/.test(payload.content),
+        });
+        return { saved: state.saveFile === true };
+      }
       const map = target === "keychain" ? secrets : preferences;
       if (method === "set") map.set(payload.key, payload.value);
       if (method === "remove") map.delete(payload.key);
@@ -920,4 +931,40 @@ test("native Cardmarket guide reads the bundled asset locally and refreshes at t
   await details.locator("summary").click();
   await expect(details).toContainText("€95.00");
   expect(sources).toEqual([new URL(page.url()).origin, config.apiOrigin]);
+});
+
+test("native backup waits for Files, preserves the sheet on cancel and reports failed exports safely", async ({page}) => {
+  const f = await setup(page);
+  await login(page);
+  let downloads=0;
+  page.on("download",()=>{ downloads++; });
+  await page.evaluate(()=>document.querySelector("#moreButton").click());
+  const backup=page.locator("#sheetAccountBackup");
+  await backup.click();
+  await expect.poll(()=>f.state.exports?.length).toBe(1);
+  await expect(backup).toBeEnabled();
+  await expect(backup).toBeVisible();
+  await expect(page.locator("#toastRegion")).not.toContainText("File saved");
+  expect(f.state.exports[0]).toEqual({
+    name: expect.stringMatching(/^mica-collection-backup-\d{4}-\d\d-\d\d\.json$/),
+    valid: true,
+    noSession: true,
+  });
+
+  f.state.failure="export:save";
+  await backup.click();
+  await expect(page.locator("#toastRegion")).toContainText("Couldn’t save");
+  await expect(page.locator("#toastRegion")).not.toContainText("private diagnostic");
+  await expect(backup).toBeVisible();
+  f.state.failure="";
+  f.state.saveFile=true;
+  await page.locator("#sheetCollectionCsv").click();
+  await expect(page.locator("#toastRegion")).toContainText("File saved");
+  await expect(page.locator("#bottomSheet")).toBeHidden();
+  expect(f.state.exports[1]).toEqual({
+    name: expect.stringMatching(/^mica-collection-\d{4}-\d\d-\d\d\.csv$/),
+    valid: true,
+    noSession: true,
+  });
+  expect(downloads).toBe(0);
 });

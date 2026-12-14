@@ -7,6 +7,13 @@ create extension if not exists pgtap with schema extensions;
 set local search_path=public,extensions;
 select no_plan();
 
+-- The hosted notification worker can read these two fields. Fresh local Auth
+-- omits that grant. Mirror it for this transaction only and roll it back below.
+grant select(id,email) on auth.users to service_role;
+select ok(not has_column_privilege('authenticated','auth.users','email','select')
+  and not has_column_privilege('anon','auth.users','email','select'),
+  'ordinary clients cannot read the private email directory');
+
 select has_table('public','notification_preferences','notification preferences exist');
 select has_table('public','action_items','durable actions exist');
 select has_table('public','notification_delivery_records','delivery receipts exist');

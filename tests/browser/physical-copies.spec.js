@@ -11,7 +11,7 @@ import { portfolioPricingKey, compactPortfolioView } from "../../lib/portfolio-v
 import { collectibleIdentitySnapshot } from "../../lib/identity.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=126";
+const appUrl = "/app.js?v=127";
 const soldEvidenceRequest = url => url.pathname === "/api/sales" && url.searchParams.get("phase") !== "population";
 const ownerId = "11111111-1111-4111-8111-111111111111";
 const copyIds = {
@@ -129,8 +129,15 @@ test("CLIENT-05I form saves to disposable database and fresh browser login reope
   expect(url.hostname).toBe("127.0.0.1");
   expect(Number(url.port)).toBeGreaterThan(1024);
   expect(url.port).not.toBe("54321");
-  expect(projectId).toMatch(/^mica-client-05i-[a-z0-9]{6,}$/);
-  expect(realpathSync(workdir)).toMatch(/^\/private\/tmp\/mica-client-05i-/);
+  if (process.env.MICA_CLIENT_06_DISPOSABLE === "1") {
+    const { rehearsal } = await import("../../scripts/local-rehearsal.mjs");
+    const local = rehearsal();
+    expect(projectId).toBe(process.env.MICA_CLIENT_06_PROJECT_ID);
+    expect(local.api === localUrl && local.data.ANON_KEY === anonKey && local.data.SERVICE_ROLE_KEY === serviceKey).toBe(true);
+  } else {
+    expect(projectId).toMatch(/^mica-client-05i-[a-z0-9]{6,}$/);
+    expect(realpathSync(workdir)).toMatch(/^\/private\/tmp\/mica-client-05i-/);
+  }
   for (const name of [
     `supabase_db_${projectId}`,
     `supabase_kong_${projectId}`,
@@ -176,7 +183,7 @@ test("CLIENT-05I form saves to disposable database and fresh browser login reope
     noncriticalErrors: 0,
   };
   const routePage = async (target) => {
-    await target.route("**/app.js?v=126", (route) =>
+    await target.route("**/app.js?v=127", (route) =>
       route.fulfill({
         contentType: "application/javascript",
         body: instrumentedApp,
@@ -278,11 +285,11 @@ test("CLIENT-05I form saves to disposable database and fresh browser login reope
       { appUrl, card },
     );
     await page.locator("#addLibraryButton").click();
+    await page.locator("#positionCardDetails:not([open]) > summary").click();
     await page.locator("#positionState").selectOption("graded");
     await page.locator("#positionGrader").selectOption("PSA");
     await page.locator("#positionGrade").fill("10");
     await page.locator("#positionCertification").fill("synthetic-browser-0001");
-    await page.locator("#positionPurchaseDetails summary").click();
     await page.locator("#positionTotalCost").fill("12");
     await page.locator("#positionDate").fill("2026-09-20");
     await page.locator("#positionForm button[type=submit]").first().click();
@@ -344,6 +351,12 @@ test("CLIENT-05I form saves to disposable database and fresh browser login reope
       `CLIENT-05I ${testInfo.project.name}: auth=${network.auth} save_rpc=${network.rpc} row_reads=${network.rows} external=${network.external}`,
     );
   } finally {
+    for (const active of [page, ...(freshContext?.pages() ?? [])]) {
+      if (!active.isClosed()) {
+        await active.goto("about:blank");
+        await active.unrouteAll({ behavior: "wait" });
+      }
+    }
     await freshContext?.close();
     if (ownerCheck) expect((await ownerCheck.auth.signOut()).error).toBeNull();
     if (userId) {
@@ -490,7 +503,7 @@ function gradedCopy(key, { sold = false } = {}) {
 }
 
 async function setup(page, { soldB = false, onSale } = {}) {
-  await page.route("**/app.js?v=126", (route) =>
+  await page.route("**/app.js?v=127", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -591,11 +604,11 @@ test("opening a graded copy reads exact comps without persisting or inventing it
     return route.fulfill({ contentType: "application/json", body: JSON.stringify({ sales: [], salesStatus: "live" }) });
   });
   page.on("request", request => { if (request.url().includes("/api/graded-valuation")) writes.push(request.method()); });
-  await page.evaluate(async ({ appUrl, saved }) => {
-    const { state, openCardDetail } = await import(appUrl);
+  await page.evaluate(saved => {
+    const { state, openCardDetail } = globalThis.fixtureCopyApp;
     state.session = { ...state.session, access_token: "synthetic-read-only-token" };
     state.items = [saved]; openCardDetail(saved, true);
-  }, { appUrl, saved: { ...gradedCopy("a"), identityStatus: "needs_review", edition: "unknown", promoType: "unknown", variantMetadata: {}, variantOptions: [] } });
+  }, { ...gradedCopy("a"), identityStatus: "needs_review", edition: "unknown", promoType: "unknown", variantMetadata: {}, variantOptions: [] });
   await expect.poll(() => reads.length).toBe(1);
   expect(reads[0].grader).toBe("PSA");
   expect(reads[0].grade).toBe("10");

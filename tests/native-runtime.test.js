@@ -325,3 +325,24 @@ test("owner-bound Preferences survive fresh runtime, preserve retry IDs, clear p
   await assert.rejects(f.runtime.writeDraft("", queue));
   assert.equal(f.secrets.size, 0);
 });
+
+test("native export accepts only Mica data files and requires a Files result", async () => {
+  const calls = [];
+  const fileExport = {
+    async save(file) {
+      calls.push(file);
+      return { saved: calls.length === 1 ? false : calls.length === 2 ? true : undefined };
+    },
+  };
+  const runtime = createNativeRuntime(config, {fileExport});
+  for (const filename of ["../private.csv", "mica-a/other.csv","mica-backup.html", "mica-secret.csv\n", "data.json"]) {
+    await assert.rejects(runtime.saveFile(filename, "{}"));
+  }
+  const name = "mica-collection-backup-2026-12-13.json";
+  await assert.rejects(runtime.saveFile(name, ""));
+  assert.equal(calls.length,0);
+  assert.equal(await runtime.saveFile(name, "{}"),false);
+  assert.deepEqual(calls[0],{filename:name,content:"{}"});
+  assert.equal(await runtime.saveFile("mica-collection-2026-12-13.csv", "a,b"),true);
+  await assert.rejects(runtime.saveFile(name,"{}"),/verified/);
+});

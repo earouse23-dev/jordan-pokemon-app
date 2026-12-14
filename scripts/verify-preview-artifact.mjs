@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const root = new URL("../", import.meta.url);
 const dist = new URL("../dist/", import.meta.url);
 const evidence = new URL(
-  "../docs/evidence/whiteboard-polish-2026-10-29/preview.sha256",
+  "./preview.sha256",
   import.meta.url,
 );
 
@@ -50,10 +50,11 @@ for (const relativePath of files) {
 }
 
 if (actual.join("\n") !== expected.join("\n")) {
-  const expectedPaths = new Set(expected.map((line) => line.slice(66)));
+  const expectedByPath = new Map(expected.map((line) => [line.slice(66), line]));
+  const expectedPaths = new Set(expectedByPath.keys());
   const actualPaths = new Set(actual.map((line) => line.slice(66)));
   const changed = actual
-    .filter((line, index) => line !== expected[index])
+    .filter((line) => expectedPaths.has(line.slice(66)) && expectedByPath.get(line.slice(66)) !== line)
     .map((line) => line.slice(66));
   const missing = [...expectedPaths].filter((path) => !actualPaths.has(path));
   const added = [...actualPaths].filter((path) => !expectedPaths.has(path));

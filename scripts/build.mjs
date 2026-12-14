@@ -1,11 +1,19 @@
 import { access, mkdir, cp, rm, writeFile } from "node:fs/promises";
 import { build } from "esbuild";
+import { packageNotices } from "./pack-notices.mjs";
 import { fileURLToPath } from "node:url";
 import { loadEnvFile } from "node:process";
 import { readFile } from "node:fs/promises";
+import { buildAppLinks } from "./build-app-links.mjs";
 import { publicNativeConfig } from "../lib/native-runtime.js";
 
 const native = process.argv.includes("--native");
+if (native) {
+  if (process.argv.includes("--release-config") || (process.argv.includes("--neutral-public-config") && process.argv.some(a => a.startsWith("--public-config="))))
+    throw new Error("Native and web configurations must be selected separately.");
+  // A new local bundle must invalidate any previously prepared distribution identity.
+  await rm(new URL("../ios/Store.local.xcconfig", import.meta.url), { force: true });
+}
 const noEnv =
   process.argv.includes("--release-config") ||
   native ||
@@ -57,6 +65,7 @@ if (neutralPublicConfig || native || process.argv.includes("--release-config"))
   process.env.MICA_SOURCE_MAPS = "false";
 await rm(dist, { recursive: true, force: true });
 await mkdir(dist, { recursive: true });
+if (!native && !internalCertificates) await buildAppLinks(dist);
 for (const item of [
   "index.html",
   "styles.css",
@@ -84,7 +93,8 @@ if (internalCertificates) {
     new URL("certificate-sample.svg", dist),
   );
 }
-await build({
+const { metafile } = await build({
+  metafile: true,
   entryPoints: [fileURLToPath(new URL("../app.js", import.meta.url))],
   bundle: true,
   format: "esm",
@@ -101,6 +111,7 @@ await build({
     __MICA_NATIVE__: String(native),
   },
 });
+await writeFile(new URL("ThirdPartyNotices.txt", dist), await packageNotices(metafile, native));
 const releaseConfig = process.argv.includes("--release-config")
   ? publicNativeConfig({
       ...JSON.parse(

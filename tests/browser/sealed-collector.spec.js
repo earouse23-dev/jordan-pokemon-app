@@ -10,7 +10,7 @@ import { loadCollectionPositionAttachments, loadPortfolio } from "../../lib/supa
 import { portfolioProfitLoss, portfolioProfitLossHistory } from "../../lib/portfolio.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=126";
+const appUrl = "/app.js?v=127";
 let bundle;
 
 test.use({ serviceWorkers: "block" });
@@ -25,7 +25,7 @@ test.beforeAll(async () => {
 });
 
 async function setup(page) {
-  await page.route("**/app.js?v=126", (route) => route.fulfill({ contentType: "application/javascript", body: bundle }));
+  await page.route("**/app.js?v=127", (route) => route.fulfill({ contentType: "application/javascript", body: bundle }));
   await page.route("**/app-config.js*", (route) => route.fulfill({ contentType: "application/javascript", body: 'globalThis.__APP_CONFIG__={supabaseUrl:"https://mica-sealed-test.supabase.co",supabasePublishableKey:"fixture-key"};' }));
   await page.route("https://mica-sealed-test.supabase.co/**", (route) => route.fulfill({ contentType: "application/json", body: "[]" }));
   await page.goto("/");
@@ -115,10 +115,17 @@ test("07E disposable sealed form survives lost response and fresh login with own
   test.skip(process.env.MICA_CLIENT_07E_DISPOSABLE !== "1" || testInfo.project.name !== "desktop-chromium", "requires owned 07E database");
   test.setTimeout(90_000);
   const { MICA_CLIENT_07E_PROJECT_ID: projectId, MICA_CLIENT_07E_WORKDIR: workdir, MICA_LOCAL_SUPABASE_URL: localUrl, MICA_LOCAL_SUPABASE_ANON_KEY: anonKey, MICA_LOCAL_SUPABASE_SERVICE_KEY: serviceKey } = process.env;
-  expect(projectId).toMatch(/^mica-client-07e-[a-zA-Z0-9]+$/);
-  expect(realpathSync(workdir)).toMatch(/^\/private\/tmp\/mica-client-07e-/);
   const origin = new URL(localUrl);
-  expect(origin.origin).toBe("http://127.0.0.1:55721");
+  if (process.env.MICA_CLIENT_06_DISPOSABLE === "1") {
+    const { rehearsal } = await import("../../scripts/local-rehearsal.mjs");
+    const local = rehearsal();
+    expect(projectId).toBe(process.env.MICA_CLIENT_06_PROJECT_ID);
+    expect(local.api === localUrl && local.data.ANON_KEY === anonKey && local.data.SERVICE_ROLE_KEY === serviceKey).toBe(true);
+  } else {
+    expect(projectId).toMatch(/^mica-client-07e-[a-zA-Z0-9]+$/);
+    expect(realpathSync(workdir)).toMatch(/^\/private\/tmp\/mica-client-07e-/);
+    expect(origin.origin).toBe("http://127.0.0.1:55721");
+  }
   for (const name of [`supabase_db_${projectId}`, `supabase_kong_${projectId}`]) {
     const container = JSON.parse(execFileSync("docker", ["--context", "colima-mica-dev", "inspect", name], { encoding: "utf8" }))[0];
     expect(container.Config.Labels["com.supabase.cli.project"]).toBe(projectId);
@@ -141,7 +148,7 @@ test("07E disposable sealed form survives lost response and fresh login with own
   let preCommitFailed = false;
   const attachmentResponses = [];
   const routePage = async (target) => {
-    await target.route("**/app.js?v=126", (route) => route.fulfill({ contentType: "application/javascript", body: bundle }));
+    await target.route("**/app.js?v=127", (route) => route.fulfill({ contentType: "application/javascript", body: bundle }));
     await target.route("**/app-config.js*", (route) => route.fulfill({ contentType: "application/javascript", body: `globalThis.__APP_CONFIG__=${JSON.stringify({ supabaseUrl: "https://mica-07e-test.supabase.co", supabasePublishableKey: anonKey })};` }));
     await target.route("**/api/**", (route) => route.fulfill({ contentType: "application/json", body: "{}" }));
     await target.route("**/api/vision", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ analysis: { candidate: { name: "Synthetic ETB", set: "Synthetic Set", language: "en", sealedRegion: "EU", productType: "elite_trainer_box", sealedVariant: "Standard" }, requiresConfirmation: true } }) }));
@@ -152,7 +159,7 @@ test("07E disposable sealed form survives lost response and fresh login with own
         rpcPayloads.push(route.request().postDataJSON());
         if (failBeforeCommit && !preCommitFailed) {
           preCommitFailed = true;
-          return route.fulfill({ status: 503, contentType: "application/json", body: '{"message":"synthetic precommit failure"}' });
+          return route.fulfill({ status: 400, contentType: "application/json", body: '{"code":"22023","message":"synthetic precommit rejection"}' });
         }
       }
       const response = await route.fetch({ url: `${origin.origin}${request.pathname}${request.search}`, maxRedirects: 0 });
@@ -187,6 +194,12 @@ test("07E disposable sealed form survives lost response and fresh login with own
     await page.locator("#sealedPhoto").setInputFiles({ name: "synthetic-etb.png", mimeType: "image/png", buffer: Buffer.from(photo, "base64") });
     await expect(page.locator("#sealedQuery")).toHaveValue("Synthetic ETB");
     await page.getByRole("button", { name: "Enter product manually" }).click();
+    // On-device text recognition gives a search term. Confirm the product facts explicitly.
+    await expect(page.locator("#manualSealedName")).toHaveValue("Synthetic ETB");
+    await page.locator("#manualSealedSet").fill("Synthetic Set");
+    await page.locator("#manualSealedType").selectOption("elite_trainer_box");
+    await page.locator("#manualSealedRegion").fill("EU");
+    await page.locator("#manualSealedVariant").fill("Standard");
     await page.locator("#manualSealedForm button[type=submit]").click();
     await page.locator("#sealedCurrency").selectOption("EUR");
     await page.locator("#sealedTotalCost").fill("24.00");
@@ -195,6 +208,11 @@ test("07E disposable sealed form survives lost response and fresh login with own
     await expect(page.locator("#sealedPositionTotal")).toContainText("€24.00");
     await page.locator('button[name="saveMode"][value="view"]').click();
     await expect(page.locator("#sealedPositionError")).toContainText("Could not add");
+    await page.locator("#sealedQuantity").fill("3");
+    await page.locator('button[name="saveMode"][value="view"]').click();
+    await expect(page.locator("#sealedPositionError")).toContainText("Retry the original details");
+    expect(rpcCalls).toBe(1);
+    await page.locator("#sealedQuantity").fill("2");
     await page.locator('button[name="saveMode"][value="view"]').click();
     await expect.poll(() => rpcCalls).toBe(2);
     expect(rpcPayloads[0].p_idempotency_key).toBe(rpcPayloads[1].p_idempotency_key);
@@ -212,7 +230,7 @@ test("07E disposable sealed form survives lost response and fresh login with own
     failBeforeCommit = true;
     await page.evaluate(async (url) => (await import(url)).openManualSealedEntry({ name: "Synthetic Booster Box", set: "Synthetic Set", language: "ja", productType: "booster_box" }), appUrl);
     await page.locator("#manualSealedForm button[type=submit]").click();
-    await page.locator("#sealedCostUnknown").check();
+    await page.locator("#sealedFree").check();
     await page.locator(".intake-more > summary").click();
     await page.locator("#sealedDateUnknown").check();
     await page.locator('button[name="saveMode"][value="view"]').click();
@@ -224,16 +242,16 @@ test("07E disposable sealed form survives lost response and fresh login with own
     const rawRows = await owner.from("collection_items").select("id,identity_snapshot,currency,quantity");
     expect(rawRows.error).toBeNull();
     const allSaved = await loadPortfolio(owner, createdIds[0]);
-    const unknown = allSaved.filter((item) => item.name === "Synthetic Booster Box");
-    expect(unknown, JSON.stringify({ rows: rawRows.data?.map((item) => ({ name: item.identity_snapshot?.name, id: item.id, currency: item.currency })), hydrated: allSaved.map((item) => ({ name: item.name, uid: item.uid, currency: item.currency })) })).toHaveLength(1);
-    expect(unknown[0]).toMatchObject({ currency: "USD", language: "ja", productType: "booster_box", quantity: 2, costBasis: 0 });
-    expect(unknown[0].transactions.filter((item) => item.type === "purchase")).toHaveLength(1);
+    const free = allSaved.filter((item) => item.name === "Synthetic Booster Box");
+    expect(free, JSON.stringify({ rows: rawRows.data?.map((item) => ({ name: item.identity_snapshot?.name, id: item.id, currency: item.currency })), hydrated: allSaved.map((item) => ({ name: item.name, uid: item.uid, currency: item.currency })) })).toHaveLength(1);
+    expect(free[0]).toMatchObject({ currency: "USD", language: "ja", productType: "booster_box", quantity: 2, costBasis: 0 });
+    expect(free[0].transactions.filter((item) => item.type === "purchase")).toHaveLength(1);
     const sibling = client(anonKey);
     expect((await sibling.auth.signInWithPassword({ email: siblingEmail, password })).error).toBeNull();
     expect((await loadPortfolio(sibling, createdIds[1])).find((item) => item.uid === saved[0].uid)).toBeUndefined();
     const forbidden = await sibling.from("collection_items").select("id").eq("id", saved[0].uid);
     expect(forbidden.data).toEqual([]);
-    await page.evaluate(async () => { const { supabase } = await import("/app.js?v=126"); await supabase.auth.signOut(); });
+    await page.evaluate(async () => { const { supabase } = await import("/app.js?v=127"); await supabase.auth.signOut(); });
     freshContext = await browser.newContext();
     const freshPage = await freshContext.newPage();
     await routePage(freshPage);
@@ -246,9 +264,10 @@ test("07E disposable sealed form survives lost response and fresh login with own
     const freshItem = await freshPage.evaluate(async (url) => (await import(url)).state.items.find((item) => item.name === "Synthetic ETB"), appUrl);
     expect(freshItem).toMatchObject({ currency: "EUR", sealedRegion: "EU", sealedVariant: "Standard", costBasis: 24 });
     await freshPage.evaluate(async (url) => { const app = await import(url); app.openCardDetail(app.state.items.find((item) => item.name === "Synthetic ETB"), true); }, appUrl);
+    await freshPage.getByRole("button", { name: "More options" }).click();
     await freshPage.locator(".collection-attachments > summary").click();
     await expect(freshPage.locator(".collection-attachments")).toContainText("synthetic-etb.png");
-    expect(await freshPage.evaluate(async (url) => (await import(url)).state.items.find((item) => item.name === "Synthetic Booster Box")?.costBasis, appUrl)).toBeNull();
+    expect(await freshPage.evaluate(async (url) => (await import(url)).state.items.find((item) => item.name === "Synthetic Booster Box")?.costBasis, appUrl)).toBe(0);
     await freshPage.locator('[data-detail-tool="purchases"] > summary').click();
     await freshPage.locator("#recordSaleButton").click();
     await expect(freshPage.locator("#saleCurrency")).toHaveValue("EUR");
@@ -261,9 +280,25 @@ test("07E disposable sealed form survives lost response and fresh login with own
     expect(eur.realizedMinor).toBe(800);
     expect(eur.knownRealizedSales).toBe(1);
     expect(eur.missingUnits).toBe(1);
-    expect(usd.unknownBasisUnits).toBe(2);
+    // "No cost" is a known zero. Legacy saves could instead have an unknown basis.
+    expect(usd.unknownBasisUnits).toBe(0);
+    const previous = rpcPayloads[3];
+    expect(previous.p_identity.acquisitionCostKnown).toBe(true);
+    const legacy = await owner.rpc("create_collection_position", {
+      ...previous, p_idempotency_key: randomUUID(),
+      p_identity: { ...previous.p_identity, name: "Legacy sealed copy", acquisitionCostKnown: false }
+    });
+    expect(legacy.error).toBeNull();
+    const withLegacy = await loadPortfolio(owner, createdIds[0]);
+    expect(portfolioProfitLoss(withLegacy, "USD").unknownBasisUnits).toBe(2);
     expect(portfolioProfitLossHistory(afterSale, "EUR").at(-1).realizedMinor).toBe(800);
   } finally {
+    for (const active of [page, ...(freshContext?.pages() ?? [])]) {
+      if (!active.isClosed()) {
+        await active.goto("about:blank");
+        await active.unrouteAll({ behavior: "wait" });
+      }
+    }
     await freshContext?.close();
     for (const id of createdIds) expect((await admin.auth.admin.deleteUser(id)).error).toBeNull();
   }

@@ -35,7 +35,27 @@ const config = JSON.parse(
 );
 for (const pathname of ["/profile", "/profile/", "/index.html"])
   assert.equal(config.routes.find(route => route.dest && new RegExp(route.src).test(pathname))?.dest, "/", `${pathname} must reach the served app shell`);
-await fs.access(path.join(stage, ".vercel/output/static/index.html"));
+const staticRoot = path.join(stage, ".vercel/output/static");
+await fs.access(path.join(staticRoot, "index.html"));
+for (const pathname of ["/auth/native-return", "/auth/native-return/"]) {
+  const matched = config.routes.filter(route => route.src && new RegExp(route.src).test(pathname));
+  assert.equal(matched.find(route => route.dest)?.dest, "/auth/native-return.html");
+  const headers = Object.assign({}, ...matched.map(route => route.headers));
+  assert.equal(headers["Cache-Control"], "no-store");
+  assert.equal(headers["Referrer-Policy"], "no-referrer");
+  assert.match(headers["X-Robots-Tag"], /noindex/);
+}
+const fallback = await fs.readFile(path.join(staticRoot,"auth/native-return.html"),"utf8");
+assert.match(fallback, /src="\/auth\/clear-return.js"/);
+assert.doesNotMatch(fallback, /app\.js|https?:\/\//i);
+await fs.access(path.join(staticRoot,"auth/clear-return.js"));
+const associationPath = path.join(staticRoot,".well-known/apple-app-site-association");
+if (process.env.MICA_INCLUDE_APP_LINKS === "1") {
+  const { selectedProfile, association } = await import("./ios-release.mjs");
+  assert.deepEqual(JSON.parse(await fs.readFile(associationPath,"utf8")), association(await selectedProfile()));
+} else {
+  await assert.rejects(fs.access(associationPath), {code: "ENOENT"});
+}
 const functionRoot = path.join(stage, ".vercel/output/functions");
 const names = [];
 async function walk(d) {

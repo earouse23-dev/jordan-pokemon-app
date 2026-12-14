@@ -50,3 +50,10 @@
     grid-template-columns: max-content minmax(0, 1fr);
   }
 }
+
+/* The internal launcher sits outside the normal page content inset. */
+@media (max-width: 1023px) {
+  #certificateInternalBadge {
+    padding: calc(72px + var(--safe-top, 0px)) 16px 0;
+  }
+}

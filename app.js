@@ -1,3 +1,4 @@
+import { SCAN_PERMISSION, cloudPermission, withoutPhotoMetadata } from "./lib/cloud-scan.js";
 import { marketBucket, matchingMarketSales, combineSaleHistory, marketName } from "./lib/market-sales.js";
 import auctionReferences from "./lib/auction-references.json" with { type: "json" };
 import { savedPsaCopy, legacyDeckPrinting, standardLegacyHolo } from "./lib/psa-label.js";
@@ -6445,7 +6446,6 @@ function openSelectedShareSheet() {
       "text/csv;charset=utf-8",
       `mica-selected-${share.mode}-${localIsoDate()}.csv`,
     );
-    toast("Complete selected list downloaded");
   });
   $("#nativeShareSelectedList")?.addEventListener("click", async () => {
     const button = $("#nativeShareSelectedList");
@@ -7704,7 +7704,7 @@ async function refreshCollectionOrganization() {
     if (!accountRequestIsCurrent(ownerId, loadVersion)) return;
     state.organization.status = "error";
     console.warn("[collection-organization] unavailable", {
-      name: error?.name || "Error",
+      name: error?.name === "AbortError" ? "AbortError" : "Error",
     });
   }
   renderCollectionOrganization();
@@ -8838,7 +8838,7 @@ async function loadOwnedGradingReports(item) {
     if (state.route === "detail" && state.detailId === item.uid) renderDetail();
   } catch (error) {
     console.warn("[grading-reports] history unavailable", {
-      name: error?.name || "Error",
+      name: error?.name === "AbortError" ? "AbortError" : "Error",
     });
   }
 }
@@ -13013,7 +13013,7 @@ function openGradingResultSheet(item) {
               proofAttached = true;
             } catch (proofError) {
               console.warn("[grading-outcome] proof upload unavailable", {
-                name: proofError?.name || "Error",
+                name: proofError?.name === "AbortError" ? "AbortError" : "Error",
               });
             }
           }
@@ -13035,7 +13035,7 @@ function openGradingResultSheet(item) {
           outcomeLinked = true;
         } catch (outcomeError) {
           console.warn("[grading-outcome] report comparison unavailable", {
-            name: outcomeError?.name || "Error",
+            name: outcomeError?.name === "AbortError" ? "AbortError" : "Error",
           });
         }
       }
@@ -13594,6 +13594,7 @@ function closeSheet(options = {}) {
   if (!options.preserveDigitalGradeTarget) state.digitalGradeTargetId = null;
   if (!options.preservePendingCardAdd) state.pendingCardAdd = null;
   $("#bottomSheet").dataset.lockClose = "false";
+  cancelCloudRequest();
   delete $("#bottomSheet").dataset.visionOperation;
   delete $("#bottomSheet").dataset.cameraOperation;
   if (sensitive) {
@@ -13611,6 +13612,7 @@ function closeSheet(options = {}) {
 }
 
 function handleDialogKeydown(event) {
+  if ($("#cloudPermissionDialog")?.open) return;
   if ($("#bottomSheet").hidden) return;
   if (event.key === "Escape") {
     closeSheet();
@@ -15322,7 +15324,7 @@ function canvasBlob(canvas, quality) {
   return new Promise((resolve, reject) =>
     canvas.toBlob(
       (blob) =>
-        blob ? resolve(blob) : reject(new Error("image_encode_failed")),
+        blob ? withoutPhotoMetadata(blob).then(resolve,reject) : reject(new Error("image_encode_failed")),
       "image/jpeg",
       quality,
     ),
@@ -16008,6 +16010,35 @@ async function prepareVisionImage(file, options = {}) {
 
 // Session memory only. Store the matched identity, never the uploaded photograph.
 const identifiedPhotos = new Map();
+let cloudRequest = null;
+const scanPermission = cloudPermission({
+  dialog: $("#cloudPermissionDialog"),
+  currentOwner: () => state.session?.user?.id,
+  onChange: renderCloudPermission,
+});
+function cancelCloudRequest() {
+  scanPermission.cancel();
+  cloudRequest?.abort();
+  cloudRequest = null;
+}
+function renderCloudPermission() {
+  const active = scanPermission.allowed(state.session?.user?.id);
+  $("#cloudIdentification").setAttribute("aria-pressed", String(active));
+  $("#cloudIdentificationState").textContent = active ? "On" : "Off";
+}
+async function toggleCloudPermission() {
+  const owner = state.session?.user?.id;
+  if (!owner) return;
+  if (scanPermission.allowed(owner)) {
+    cancelCloudRequest();
+    scanPermission.revoke(owner);
+    toast("Cloud identification turned off");
+    return;
+  }
+  if (await scanPermission.ask(owner, () => owner === state.session?.user?.id, true)) {
+    if (!scanPermission.allowed(owner)) toast("Permission couldn't be saved. Mica will ask before each scan.");
+  }
+}
 async function requestVisionAnalysis(
   mode,
   preparedImages,
@@ -16053,40 +16084,78 @@ async function requestVisionAnalysis(
       context.onReadLabel?.(legacyLabel);
     }
   }
-  const response = await fetch("/api/vision", {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      Authorization: `Bearer ${state.session.access_token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      mode,
-      ...(legacyLabel ? { legacyLabelText: legacyLabel.legacyText } : {}),
-      images: preparedImages.map((image) => mode === "identify" ? image.identityDataUrl || image.dataUrl : image.dataUrl),
-      ...(mode === "grade"
-        ? {
-            captureDescriptors: preparedImages.map((image, index) => ({
-              type: image.captureType || (index === 0 ? "front" : "back"),
-              side: image.side || (index === 1 ? "back" : "front"),
-              reason: image.captureReason || "",
-            })),
-            captureMeasurements: preparedImages.map(
-              (image) => image.printedBorderCentering || {},
-            ),
-            captureGeometry: preparedImages.map(
-              (image) => image.geometryMeasurements || {},
-            ),
-          }
-        : {}),
-      requestId: context.requestId,
-      scanSessionId: context.scanSessionId,
-      ...(mode === "match" ? { candidates } : {}),
-    }),
-  });
-  const payload = await response.json().catch(() => ({}));
+  const identify = mode === "identify";
+  const active = () => accountRequestIsCurrent(context.owner,context.loadVersion) &&
+    $("#bottomSheet").dataset.visionOperation === context.requestId && !$("#bottomSheet").hidden;
+  if (identify) {
+    if (!active()) throw new Error("Scan closed");
+    const permission = await scanPermission.ask(context.owner, active);
+    if (!active()) throw new Error("Scan closed");
+    if (!permission) {
+      openVisionSearchFallback(legacyLabel?.name, legacyLabel?.language);
+      throw new Error("Scan closed");
+    }
+  }
+  const controller = new AbortController();
+  if (identify) {
+    cloudRequest?.abort();
+    cloudRequest = controller;
+  }
+  const timeout = setTimeout(() => controller.abort(), 55_000);
+  let response, payload;
+  try {
+    response = await fetch("/api/vision", {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${state.session.access_token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          mode,
+          ...(identify ? { permission: SCAN_PERMISSION } : {}),
+          ...(legacyLabel ? { legacyLabelText: legacyLabel.legacyText } : {}),
+          images: preparedImages.map((image) => mode === "identify" ? image.identityDataUrl || image.dataUrl : image.dataUrl),
+          ...(mode === "grade"
+            ? {
+                captureDescriptors: preparedImages.map((image, index) => ({
+                  type: image.captureType || (index === 0 ? "front" : "back"),
+                  side: image.side || (index === 1 ? "back" : "front"),
+                  reason: image.captureReason || "",
+                })),
+                captureMeasurements: preparedImages.map(
+                  (image) => image.printedBorderCentering || {},
+                ),
+                captureGeometry: preparedImages.map(
+                  (image) => image.geometryMeasurements || {},
+                ),
+              }
+            : {}),
+          requestId: context.requestId,
+          scanSessionId: context.scanSessionId,
+          ...(mode === "match" ? { candidates } : {}),
+        }),
+      });
+    payload = await response.json().catch(() => null);
+    if (identify && (!active() || controller.signal.aborted)) throw new Error("Scan closed");
+    if (identify && response.ok && !payload?.analysis?.identity) throw new Error("Invalid scan response");
+  } catch (error) {
+    if (!identify || !active()) throw error;
+    const interrupted = new Error("Your scan was interrupted.");
+    interrupted.retryPhoto = true;
+    throw interrupted;
+  } finally {
+    clearTimeout(timeout);
+    if (cloudRequest === controller) cloudRequest = null;
+  }
   if (!response.ok) {
-    const error = new Error(payload.error || "AI analysis is temporarily unavailable.");
+    const error = new Error(payload?.error || "AI analysis is temporarily unavailable.");
+    if (identify) {
+      error.retryPhoto = payload?.code !== "scan_paused" && (response.status === 408 || response.status >= 500);
+      error.paused = payload?.code === "scan_paused";
+      error.staleClient = response.status === 428;
+    }
     if (mode === "identify" && response.status === 429) {
       error.scanLimited = true;
       error.retryAfter = Number(response.headers.get("Retry-After"));
@@ -17649,6 +17718,24 @@ async function analyzeCardImages(mode, preparedImages, options = {}) {
       $("#visionErrorSearch").addEventListener("click", () => searchWithLabel(error.label));
       return;
     }
+    if (mode === "identify") {
+      const message = error.paused ? "Photo lookup is paused." :
+        error.staleClient ? "Reopen Mica to review cloud scans." :
+        error.retryPhoto ? "Try the same photo again or search by name." :
+        "Check your photo or search by name.";
+      openSheet(
+        `<div class="sheet-heading"><div><h2 id="sheetTitle">Scan interrupted</h2><p>${message}</p></div><button class="sheet-close" aria-label="Close">×</button></div><div class="sheet-actions"><button class="secondary" id="visionErrorSearch" type="button">Search by name</button>${error.retryPhoto ? '<button class="primary" id="visionErrorRetry" type="button">Retry photo</button>' : ""}</div>`,
+      );
+      const current = () => accountRequestIsCurrent(identificationOwner, identificationLoadVersion) &&
+        $("#bottomSheet").dataset.visionOperation === requestId && !$("#bottomSheet").hidden;
+      $("#visionErrorSearch").addEventListener("click", () => {
+        if (current()) searchWithLabel(readLabel);
+      });
+      $("#visionErrorRetry")?.addEventListener("click", () => {
+        if (current()) void analyzeCardImages("identify", preparedImages, options);
+      }, { once: true });
+      return;
+    }
     openSheet(
       `<div class="sheet-heading"><div><h2 id="sheetTitle">AI scan did not finish</h2><p>${cleanupWarning ? "A private temporary upload may still need cleanup" : "Temporary uploads were removed"}</p></div><button class="sheet-close" aria-label="Close">×</button></div><div class="unavailable-panel">${esc(`${error.message || "The analysis service is temporarily unavailable."}${cleanupWarning ? ` ${cleanupWarning}` : ""}`)}</div><div class="sheet-actions"><button class="secondary" id="visionErrorClose" type="button">Choose another</button><button class="primary" id="visionErrorSearch" type="button">Search manually</button></div>`,
     );
@@ -17711,7 +17798,7 @@ async function showProcessing(file) {
       : "<span></span> Retake needed";
     $("#visionLocalCheck").innerHTML = front.blockers.length
       ? `<strong>Retake this photo</strong><span>${esc(front.blockers[0])}</span>`
-      : `<strong>Finding your card…</strong><span>${esc(front.warnings[0] || "Sent privately for identification")}</span>`;
+      : `<strong>Finding your card…</strong><span>${esc(front.warnings[0] || "Reading the card on this device")}</span>`;
     $("#photoAssistSearch").hidden = frontReady;
   } catch (error) {
     if (!$("#visionLocalCheck") || $("#bottomSheet").dataset.visionOperation !== operationId) return;
@@ -18094,7 +18181,7 @@ function openInfo(kind) {
     sources:
       "Mica checks connected card-price services without showing them your private collection. Each price stays attached to the exact card version, wear level or professional grade, currency, date, and source. A price for a different card is never used as a substitute.",
     retention:
-      "Mica makes a smaller copy of your photo on your device. One request may use several private model checks. No card is added until you confirm it. Identification saves your front photo with the confirmed copy.",
+      "Mica prepares a smaller image on your device. With your permission, Vercel AI Gateway sends it to OpenAI or Microsoft Azure for identification. A saved card can include its own private photo. Turn off Cloud identification in Privacy to stop future transfers.",
     privacy:
       "Your collection is private to your signed-in account. You can download your data or permanently delete the account from Settings.",
   }[kind];
@@ -18803,14 +18890,30 @@ async function clearDeletedAccountClientData(ownerId) {
   }
 }
 
-function downloadTextFile(content, type, filename) {
-  const blob = new Blob([content], { type });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+async function downloadTextFile(content, type, filename) {
+  const owner = state.session?.user?.id;
+  try {
+    if (nativeBuild) {
+      const saved = await nativeRuntime().saveFile(filename, content);
+      if (!saved || owner !== state.session?.user?.id) return false;
+      toast("File saved");
+    } else {
+      const url = URL.createObjectURL(new Blob([content], { type }));
+      try {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        link.click();
+        toast("Download started");
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    }
+    return true;
+  } catch {
+    if (owner === state.session?.user?.id) toast("Couldn’t save the file. Try again.");
+    return false;
+  }
 }
 
 function accountDataUnavailable() {
@@ -18825,13 +18928,11 @@ function requireAccountData() {
 function downloadCollectionCsv() {
   if (!requireAccountData()) return false;
   const date = localIsoDate();
-  downloadTextFile(
+  return downloadTextFile(
     collectionToCsv(state.items.map(itemWithPriceEvidence)),
     "text/csv;charset=utf-8",
     `mica-collection-${date}.csv`,
   );
-  toast("Importable collection CSV downloaded");
-  return true;
 }
 
 function downloadAccountBackup() {
@@ -18844,13 +18945,11 @@ function downloadAccountBackup() {
     accountEmail: state.session?.user?.email || "",
     exportedAt,
   });
-  downloadTextFile(
+  return downloadTextFile(
     content,
     "application/json;charset=utf-8",
     `mica-collection-backup-${date}.json`,
   );
-  toast("Collection backup downloaded");
-  return true;
 }
 
 function openInsuranceReport() {
@@ -20735,7 +20834,6 @@ function downloadLiquidationScenario() {
     "text/csv;charset=utf-8",
     `mica-take-home-scenario-${localIsoDate()}.csv`,
   );
-  toast("Take-home scenario downloaded");
 }
 
 function downloadBusinessReport() {
@@ -20746,14 +20844,11 @@ function downloadBusinessReport() {
     to: period.to,
     currency: "USD",
   });
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `mica-business-${state.businessRange}-${period.to}.csv`;
-  link.click();
-  URL.revokeObjectURL(url);
-  toast("Business report downloaded");
+  void downloadTextFile(
+    csv,
+    "text/csv;charset=utf-8",
+    `mica-business-${state.businessRange}-${period.to}.csv`,
+  );
 }
 
 function renderInventoryHealth() {
@@ -22460,6 +22555,12 @@ function bindEvents() {
     event.target.value = "";
     if (file) handleCsv(file);
   });
+  $("#cloudIdentification").addEventListener("click", toggleCloudPermission);
+  window.addEventListener("storage", event => {
+    if (event.key && !event.key.startsWith("mica:scan-permission:")) return;
+    if (!scanPermission.allowed(state.session?.user?.id)) cancelCloudRequest();
+    renderCloudPermission();
+  });
   $$("[data-info]").forEach((button) =>
     button.addEventListener("click", () => openInfo(button.dataset.info)),
   );
@@ -22494,11 +22595,16 @@ function bindEvents() {
       `<div class="sheet-heading"><div><h2 id="sheetTitle">Collection options</h2><p>Keep copies of your card data.</p></div><button class="sheet-close" aria-label="Close">×</button></div><div class="settings-group"><button type="button" id="sheetAccountBackup"><span>Collection backup<small>Cards, purchases, sales, and watched cards</small></span><b>›</b></button><button type="button" id="sheetCollectionCsv"><span>Export collection spreadsheet<small>Download your collection as a CSV</small></span><b>›</b></button></div>`,
     );
   });
-  document.addEventListener("click", (event) => {
-    if (event.target.closest("#sheetAccountBackup") && downloadAccountBackup())
-      closeSheet();
-    if (event.target.closest("#sheetCollectionCsv") && downloadCollectionCsv())
-      closeSheet();
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest("#sheetAccountBackup, #sheetCollectionCsv");
+    if (!button || button.disabled) return;
+    button.disabled = true;
+    try {
+      const saved = await (button.id === "sheetAccountBackup" ? downloadAccountBackup() : downloadCollectionCsv());
+      if (saved && button.isConnected && !$("#bottomSheet").hidden) closeSheet();
+    } finally {
+      button.disabled = false;
+    }
   });
   document.addEventListener("keydown", handleDialogKeydown);
   window.addEventListener("popstate", (event) => {
@@ -22586,7 +22692,7 @@ function openAuthLegal(kind) {
   if (kind === "privacy") {
     title.textContent = "Privacy notice";
     content.innerHTML =
-      "<p>Mica stores your account, collection, purchases, sales, watched cards, and value history so its private collection tools can work.</p><p>Your collection belongs only to your signed-in account. Card photos sent for AI help are used for that one request and are not intentionally saved by Mica’s scan service.</p><p>Mica may ask connected price services for matching card prices. Do not put payment-card details or other sensitive information in notes.</p><p>You can export your collection or delete your account in Settings. Photos you attach to a saved card are private to your account.</p>";
+      "<p>Mica stores your account, collection, purchases, sales, watched cards, and value history so its private collection tools can work.</p><p>Your collection belongs only to your signed-in account. Cloud scans are optional. If you allow them, a resized image, visible label details and a safety ID go through Vercel AI Gateway to OpenAI or Microsoft Azure for identification. You can turn this off under Privacy.</p><p>Mica may ask connected price services for matching card prices. Do not put payment-card details or other sensitive information in notes.</p><p>You can export your collection or delete your account in Settings. Photos you attach to a saved card are private to your account.</p>";
   } else {
     title.textContent = "Mica terms";
     content.innerHTML =
@@ -23594,6 +23700,9 @@ async function applySession(session) {
     pendingProfileAction(ownerId);
   }
   if (previousOwnerId !== ownerId) {
+    cancelCloudRequest();
+    if (previousOwnerId) scanPermission.revoke(previousOwnerId);
+    renderCloudPermission();
     if (previousOwnerId) try {
       localStorage.removeItem(`mica:portfolio-view:${previousOwnerId}`);
       localStorage.removeItem("mica:slab-history:" + previousOwnerId);

@@ -51,7 +51,7 @@ async function handler(request, response) {
     );
   } catch (error) {
     console.error("[api/set] provider request failed", {
-      name: error?.name || "Error",
+      name: error?.name === "AbortError" ? "AbortError" : "Error",
     });
     return send(response, 502, {
       error: "The set catalog is temporarily unavailable.",

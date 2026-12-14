@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { rehearsal } from "../scripts/local-rehearsal.mjs";
 import { createClient } from "@supabase/supabase-js";
 
 function localDatabaseConfig() {
@@ -8,6 +9,12 @@ function localDatabaseConfig() {
   const anonKey = process.env.MICA_LOCAL_SUPABASE_ANON_KEY;
   const serviceKey = process.env.MICA_LOCAL_SUPABASE_SERVICE_KEY;
   if (!url || !anonKey || !serviceKey) return null;
+  if (process.env.MICA_CLIENT_06_DISPOSABLE === "1") {
+    const {api,data} = rehearsal();
+    assert(url===api && anonKey===data.ANON_KEY && serviceKey===data.SERVICE_ROLE_KEY,
+      "Test connection differs from the verified local project");
+    return {url,anonKey,serviceKey};
+  }
   const parsed = new URL(url);
   assert.ok(
     ["127.0.0.1", "localhost"].includes(parsed.hostname) &&
