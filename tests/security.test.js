@@ -478,7 +478,7 @@ test("shell reads stay on the installed version across network delays, upgrade a
   assert.equal(stores.has(current), false);
 });
 
-test("optional grading assets cannot block service-worker installation", async () => {
+test("installation skips grading images and survives missing optional artwork", async () => {
   const listeners = {};
   const coreAssets = [];
   const optionalAssets = [];
@@ -489,7 +489,7 @@ test("optional grading assets cannot block service-worker installation", async (
     },
     async add(asset) {
       optionalAssets.push(asset);
-      if (asset.includes("coach-light-retake"))
+      if (asset.includes("mica-valley"))
         throw new Error("Optional asset unavailable");
     },
   };
@@ -532,7 +532,8 @@ test("optional grading assets cannot block service-worker installation", async (
     coreAssets.some((asset) => asset.includes("coach-")),
     false,
   );
-  assert.ok(optionalAssets.includes("./assets/coach-light-retake.jpg"));
+  assert.ok(optionalAssets.includes("./assets/mica-valley.svg"));
+  assert.equal(optionalAssets.some((asset) => asset.includes("coach-")), false);
 });
 
 test("Node 24 and one non-recursive full release gate are canonical", () => {
@@ -650,7 +651,7 @@ test("Mica uses one green interface with synchronized light/dark shell assets", 
   assert.match(themes, /--canvas:\s*#f6f7f4/i);
   assert.match(themes, /--pine:\s*#66785d/i);
   assert.match(vercelConfig, /img-src[^;]*https:\/\/images\.pkmnprices\.com(?: |;)/);
-  assert.match(serviceWorker, /mica-shell-design-180/);
+  assert.match(serviceWorker, /mica-shell-design-181/);
   assert.match(serviceWorker, /themes\.css\?v=130/);
 });
 
@@ -666,7 +667,7 @@ test("signup keeps account existence private and supports confirmation resend", 
 test("one interface uses plain language and keeps mode separate from access", () => {
   assert.match(appSource, /let workspaceMode = "collector"/);
   assert.doesNotMatch(appShell, /How much detail do you want/);
-  assert.match(appShell, /<summary>Digital grading<\/summary>/);
+  assert.doesNotMatch(appShell, /<summary>Digital grading<\/summary>/);
   assert.match(appSource, /Total paid/);
   assert.match(appShell, /Unopened/);
   assert.match(appSource, /number printed at the bottom|bottom number/);
@@ -854,11 +855,11 @@ test("configured provider keys are not presented as live before a real request",
   assert.doesNotMatch(appSource, /pricingConnectionState", "Live"/);
 });
 
-test("card identification and digital grading use the live device camera", () => {
+test("card identification keeps camera access without a digital grading launch", () => {
   assert.match(appShell, /id="autoCaptureButton"/);
   assert.match(appShell, /Take a photo/);
   assert.match(appShell, /Choose photo/);
-  assert.match(appShell, /id="digitalGraderButton"/);
+  assert.doesNotMatch(appShell, /id="digitalGraderButton"/);
   assert.doesNotMatch(appShell, /id="receiptCameraButton"/);
   assert.doesNotMatch(appShell, /for="cameraInput"/);
   assert.doesNotMatch(appShell, /for="receiptInput"/);
@@ -889,12 +890,12 @@ test("card identification and digital grading use the live device camera", () =>
   assert.match(vercelConfig, /camera=\(self\)/);
 });
 
-test("raw card intake saves directly with optional grading and Collection grading stays card-attached", () => {
+test("raw cards save directly and archived digital grades have no user entry points", () => {
   assert.doesNotMatch(appSource, /openNewCardGradingDecision/);
-  assert.match(appSource, /id="positionGradeFirst"/);
-  assert.match(appSource, /Grade first/);
-  assert.match(appShell, /Digitally grade a card/);
-  assert.match(appShell, /Photo estimate · not a professional grade/);
+  assert.doesNotMatch(appSource, /id="positionGradeFirst"/);
+  assert.doesNotMatch(appSource, /Grade first/);
+  assert.doesNotMatch(appShell, /Digitally grade a card/);
+  assert.doesNotMatch(appShell, /Photo estimate · not a professional grade/);
   assert.doesNotMatch(appShell, /grading-workspace-facts/);
   assert.doesNotMatch(appShell, /Full Digital Grade/);
   assert.doesNotMatch(appSource, /function openGradingTargetPicker/);
@@ -905,16 +906,16 @@ test("raw card intake saves directly with optional grading and Collection gradin
     appSource,
     /function beginDigitalGrading[\s\S]{0,1800}openDigitalGradeCaptureStep\(0, \[\]/,
   );
-  assert.match(
-    appSource,
-    /#digitalGraderButton[\s\S]+\(\) => void openDigitalGrader\(\)/,
-  );
+  assert.doesNotMatch(appSource, /#digitalGraderButton|data-digital-grade|detailDigitalGradeButton|data-detail-tool="grading"|gradingPilotReviewButton/);
+  assert.doesNotMatch(appShell, /gradingActivity|gradingResearchConsentButton|gradingCalibration|batchGradingButton|bulkGradeButton/);
+  assert.match(appSource, /saveGradingResearchConsent\(supabase, false\)/);
+  assert.doesNotMatch(appSource, /saveGradingResearchConsent\(supabase, (?:true|consented)\)/);
   assert.match(appSource, /await saveCardAddDraft\(draft/);
   assert.doesNotMatch(appShell, /add-grade-report-preview/);
 });
 
-test("recent grading activity is owner-scoped and recoverable", () => {
-  assert.match(appShell, /id="gradingActivity"/);
+test("archived grading activity stays owner-scoped and off the collection screen", () => {
+  assert.doesNotMatch(appShell, /id="gradingActivity"/);
   assert.match(appSource, /loadRecentGradingSessions/);
   assert.match(
     supabaseData,
@@ -1965,10 +1966,9 @@ test("evidence-first grading is owner isolated, consent gated, and retry safe", 
     supabaseData,
     /recordProfessionalGradingOutcome[\s\S]+from\("grading_outcomes"\)/,
   );
-  assert.match(
-    appSource,
-    /recordProfessionalGradingOutcome\(supabase[\s\S]+returnedGrade:\s*psaOutcome\?\.returnedGrade\s*\?\?\s*normalizedGrade/,
-  );
+  const returnedGrade = appSource.slice(appSource.indexOf("function openGradingResultSheet("), appSource.indexOf("function openRemapPositionSheet("));
+  assert.match(returnedGrade, /recordGradingResult\(supabase[\s\S]+grade: normalizedGrade/);
+  assert.doesNotMatch(returnedGrade, /recordProfessionalGradingOutcome|uploadGradingOutcomeProof|gradingResultProof/);
   assert.match(
     appSource,
     /function gradingMarketContextMarkup[\s\S]+gradingQuote\(item,\s*"PSA",\s*String\(predictedGrade\)\)[\s\S]+gradingDecision/,
@@ -2049,10 +2049,8 @@ test("returned-label proof is private, owner-scoped, hashed, and never self-veri
     supabaseData,
     /uploadGradingOutcomeProof[\s\S]+crypto\.subtle\.digest\("SHA-256"[\s\S]+from\("grading-outcome-proofs"\)/,
   );
-  assert.match(
-    appSource,
-    /id="gradingResultProof"[\s\S]+uploadGradingOutcomeProof[\s\S]+proofStoragePath:\s*proof\?\.path/,
-  );
+  assert.match(appSource, /uploadGradingOutcomeProof\(supabase[\s\S]+proofStoragePath:\s*uploaded\?\.path/);
+  assert.doesNotMatch(appSource, /id="gradingResultProof"/);
   assert.match(
     psaAccuracyFoundationMigration,
     /new\.verification_status:=case[\s\S]+then 'proof_attached'[\s\S]+else 'user_reported'/,

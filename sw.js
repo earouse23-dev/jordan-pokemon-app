@@ -1,4 +1,4 @@
-const SHELL_CACHE = "mica-shell-design-180";
+const SHELL_CACHE = "mica-shell-design-181";
 const RUNTIME_CACHE = "mica-runtime-v2";
 const RUNTIME_LIMIT = 80;
 const CORE_SHELL = [
@@ -18,14 +18,6 @@ const OPTIONAL_SHELL = [
   "./assets/mica-engraving.svg",
   "./assets/mica-foothills.svg",
   "./assets/mica-valley.svg",
-  "./assets/coach-parallel-pass.jpg",
-  "./assets/coach-parallel-retake.jpg",
-  "./assets/coach-frame-pass.jpg",
-  "./assets/coach-frame-retake.jpg",
-  "./assets/coach-light-pass.jpg",
-  "./assets/coach-light-retake.jpg",
-  "./assets/coach-background-pass.jpg",
-  "./assets/coach-background-retake.jpg",
   "./icons/apple-touch-icon.png",
 ];
 

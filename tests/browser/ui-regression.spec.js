@@ -189,37 +189,13 @@ test("retired organization stays inaccessible while catalog languages remain ava
   expect(audit.undersizedMobileButtons).toEqual([]);
 });
 
-test("digital grading lives in Collection while Add Cards stays focused", async ({
+test("Collection and Add cards keep identification and omit digital grading", async ({
   page,
 }) => {
   await page.goto("/");
   await revealShell(page, "view-collection");
-  await expect(page.locator("#digitalGraderButton")).not.toBeVisible();
-  await page.locator(".collection-grading-workspace > summary").click();
-  await expect(
-    page.getByRole("heading", { name: "Digitally grade a card" }),
-  ).toBeVisible();
-  await expect(page.locator("#digitalGraderButton")).toBeVisible();
-  await expect(page.locator("#digitalGraderButton strong")).toHaveText(
-    "Open the camera",
-  );
-  await expect(page.locator("#digitalGraderButton em")).toContainText(
-    "not a professional grade",
-  );
-  await expect(page.locator("[data-collection-grading-mode]")).toHaveCount(0);
-  await expect(page.locator(".grading-workspace-facts")).toHaveCount(0);
-  expect(
-    await page.evaluate(() => {
-      const cards = document.querySelector("#cardLedger");
-      const grader = document.querySelector(".collection-grading-workspace");
-      return Boolean(
-        cards &&
-        grader &&
-        cards.compareDocumentPosition(grader) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      );
-    }),
-  ).toBe(true);
+  await expect(page.locator("#cardLedger")).toHaveCount(1);
+  await expect(page.locator(".collection-grading-workspace, #digitalGraderButton, #gradingActivity, #bulkGradeButton")).toHaveCount(0);
   await expect(page.locator(".add-grade-report-preview")).toHaveCount(0);
   await revealShell(page, "view-scan");
   await expect(page.getByRole("heading", { name: "Add cards" })).toBeVisible();
@@ -519,14 +495,8 @@ test("result lists announce concise statuses instead of whole containers", async
   await expect(page.locator("#quickSearchResults")).not.toHaveAttribute(
     "aria-live",
   );
-  await expect(page.locator("#gradingActivityList")).not.toHaveAttribute(
-    "aria-live",
-  );
+  await expect(page.locator("#gradingActivityList, #gradingActivityStatus")).toHaveCount(0);
   await expect(page.locator("#quickSearchStatus")).toHaveAttribute(
-    "role",
-    "status",
-  );
-  await expect(page.locator("#gradingActivityStatus")).toHaveAttribute(
     "role",
     "status",
   );
@@ -561,7 +531,7 @@ test("account setup failure contains focus and keeps the app inert for retry", a
   );
 });
 
-test("light sidebar panels and grading CTA keep readable contrast", async ({
+test("light sidebar panels and Scan card keep readable contrast", async ({
   page,
 }) => {
   await page.goto("/");
@@ -604,14 +574,14 @@ test("light sidebar panels and grading CTA keep readable contrast", async ({
     };
     return {
       account: minimumGradientRatio("#sidebarAccountName", ".sidebar-account"),
-      grader: minimumGradientRatio(
-        ".digital-grader-launch em",
-        ".digital-grader-launch",
+      scan: ratio(
+        getComputedStyle(document.querySelector(".collection-actions .quick-add")).color,
+        getComputedStyle(document.querySelector(".collection-actions .quick-add")).backgroundColor,
       ),
     };
   });
   expect(contrast.account).toBeGreaterThanOrEqual(4.5);
-  expect(contrast.grader).toBeGreaterThanOrEqual(4.5);
+  expect(contrast.scan).toBeGreaterThanOrEqual(4.5);
 });
 
 test("reduced-motion preference suppresses transitions and animation", async ({
@@ -621,12 +591,12 @@ test("reduced-motion preference suppresses transitions and animation", async ({
   await page.goto("/");
   await revealShell(page, "view-collection");
   const timings = await page.evaluate(() => {
-    const grader = document.querySelector(".digital-grader-launch");
+    const scan = document.querySelector(".collection-actions .quick-add");
     const sidebar = document.querySelector(".sidebar-item");
     return {
-      graderTransition: getComputedStyle(grader).transitionDuration,
+      scanTransition: getComputedStyle(scan).transitionDuration,
       sidebarTransition: getComputedStyle(sidebar).transitionDuration,
-      sheenAnimation: getComputedStyle(grader, "::after").animationDuration,
+      scanAnimation: getComputedStyle(scan, "::after").animationDuration,
     };
   });
   const seconds = (value) =>
@@ -638,9 +608,9 @@ test("reduced-motion preference suppresses transitions and animation", async ({
           : Number.parseFloat(timing);
       }),
     );
-  expect(seconds(timings.graderTransition)).toBeLessThanOrEqual(0.00001);
+  expect(seconds(timings.scanTransition)).toBeLessThanOrEqual(0.00001);
   expect(seconds(timings.sidebarTransition)).toBeLessThanOrEqual(0.00001);
-  expect(seconds(timings.sheenAnimation)).toBeLessThanOrEqual(0.00001);
+  expect(seconds(timings.scanAnimation)).toBeLessThanOrEqual(0.00001);
 });
 
 test("grading capture keeps four views and live checks in one focused surface", async ({
@@ -757,20 +727,17 @@ test("grading capture uses four directional bubbles and compact reports lead wit
   expect(contrast.decision).toBeGreaterThanOrEqual(4.5);
 });
 
-test("research capture consent stays optional and separate from normal grading", async ({
+test("Privacy omits new research enrollment and keeps scan controls", async ({
   page,
 }) => {
   await page.goto("/");
   await revealShell(page, "view-profile");
-  await page.locator("#advancedSettings > summary").click();
-  await expect(page.locator("#gradingResearchConsentButton")).toBeVisible();
-  await expect(page.locator("#gradingResearchConsentHelp")).toContainText(
-    "normal grading photos are deleted after analysis",
-  );
-  await expect(page.locator("#gradingResearchConsentState")).toHaveText("Off");
+  await expect(page.locator("#advancedSettings, #gradingResearchConsentButton, #gradingPilotReviewButton")).toHaveCount(0);
+  await expect(page.locator("#withdrawPhotoResearch")).toBeHidden();
+  await expect(page.locator("#cloudIdentification")).toBeVisible();
 });
 
-test("grading-to-sale lifecycle and calibration remain readable across the supported shell", async ({
+test("archived grading-to-sale lifecycle remains readable without public calibration settings", async ({
   page,
 }) => {
   await page.goto("/");
@@ -810,12 +777,7 @@ test("grading-to-sale lifecycle and calibration remain readable across the suppo
   expect(audit.outsideViewport).toEqual([]);
 
   await revealShell(page, "view-profile");
-  await expect(page.locator("#gradingCalibrationSummary")).not.toBeVisible();
-  await page.locator("#gradingCalibration > summary").click();
-  await expect(page.locator("#gradingCalibrationSummary")).toBeVisible();
-  await expect(page.locator("#gradingCalibrationSummary")).toContainText(
-    "Checking linked grading returns",
-  );
+  await expect(page.locator("#gradingCalibration, #gradingCalibrationSummary")).toHaveCount(0);
   audit = await layoutAudit(page);
   expect(audit.overflow).toBeLessThanOrEqual(0);
   expect(audit.textBelowFloor).toEqual([]);
@@ -952,7 +914,7 @@ test("Add card saves in one step and retries safely without exposing server erro
   });
 });
 
-test("optional grading stays separate from the default add action and slab details remain required", async ({
+test("raw cards offer one save action and slab details remain required", async ({
   page,
 }) => {
   await page.goto("/");
@@ -970,7 +932,7 @@ test("optional grading stays separate from the default add action and slab detai
   await expect(page.locator("#positionState")).toHaveValue("graded");
   await expect(page.locator("#positionQuantity")).toHaveValue("1");
   await expect(page.locator("#positionQuantity")).toHaveAttribute("readonly");
-  await expect(page.locator("#positionGradeFirst")).not.toBeVisible();
+  await expect(page.locator("#positionGradeFirst")).toHaveCount(0);
   await expect(page.locator("#positionGrader")).toHaveAttribute("required", "");
   await expect(page.locator("#positionGrade")).toHaveAttribute("required", "");
   await page.getByRole("button", { name: "Add card", exact: true }).click();
@@ -981,11 +943,9 @@ test("optional grading stays separate from the default add action and slab detai
       .evaluate((node) => node.validity.valueMissing),
   ).toBe(true);
   await page.locator("#positionState").selectOption("raw");
-  await expect(page.locator("#positionGradeFirst")).toBeVisible();
+  await expect(page.locator("#positionGradeFirst")).toHaveCount(0);
   await expect(page.locator("#positionCondition")).toHaveValue("unknown");
-  await page.locator("#positionGradeFirst").click();
-  await expect(page.locator("#positionForm")).toBeVisible();
-  await expect(page.locator("#positionGradeFirst")).toBeEnabled();
+  await expect(page.locator('#positionForm button[type="submit"]')).toHaveCount(1);
   await expect(
     page.getByRole("button", { name: "Add card", exact: true }),
   ).toBeEnabled();

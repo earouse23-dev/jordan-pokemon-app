@@ -1137,16 +1137,12 @@ test("currency preference saves preserve hidden selling, mode and trade values",
   expect(writes[0].preferences).toMatchObject(preferences);
   expect(writes[0]).not.toHaveProperty("display_currency");
   await expect(page.locator("#workflowDefaultsStatus")).toHaveText("Changes saved");
-  await expect(page.locator("#gradingCalibration")).not.toHaveAttribute("open", "");
+  await expect(page.locator("#gradingCalibration, #advancedSettings")).toHaveCount(0);
   await page.locator("#profileCollectionTools > summary").click();
   const heading = await page.locator("#profileTitle").boundingBox();
-  for (const id of ["collectionInsights", "gradingCalibration"]) {
-    const secondary = await page.locator("#"+id).boundingBox();
-    expect(secondary.y).toBeGreaterThan(heading.y + heading.height);
-  }
+  const secondary = await page.locator("#collectionInsights").boundingBox();
+  expect(secondary.y).toBeGreaterThan(heading.y + heading.height);
   await page.screenshot({path:testInfo.outputPath("profile-viewport-fixture.png"),animations:"disabled"});
-  await page.locator("#gradingCalibration > summary").click();
-  await expect(page.locator("#gradingCalibrationSummary")).toBeVisible();
 });
 
 test("saved display currency converts the portfolio and survives profile reload without changing native items", async ({ page }, testInfo) => {

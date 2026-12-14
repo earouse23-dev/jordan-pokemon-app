@@ -114,14 +114,12 @@ requirePattern(
   /recordGradingSubmissionBatch[\s\S]+recordGradingInputCorrection[\s\S]+loadGradingCalibrationSummary/,
   "browser data contracts",
 );
-requirePattern(app, /gradingLifecycleMarkup/, "connected lifecycle UI");
-requirePattern(app, /openBatchSubmissionSheet/, "durable batch UI");
-requirePattern(app, /openGradingCorrectionSheet/, "correction UI");
-requirePattern(
-  shell,
-  /id="gradingCalibrationSummary"/,
-  "calibration dashboard",
-);
+requirePattern(app, /id="startGradingSubmissionButton"/, "professional submission action");
+requirePattern(app, /id="recordGradingResultButton"/, "professional return action");
+requirePattern(app, /openBatchSubmissionSheet/, "retained batch support");
+requirePattern(app, /openGradingCorrectionSheet/, "retained correction support");
+if (/id="(?:gradingCalibrationSummary|gradingActivity|digitalGraderButton)"/.test(shell))
+  failures.push("digital grading exposed on the public shell");
 requirePattern(
   databaseTest,
   /returned grades update the same owned item/i,
@@ -139,5 +137,5 @@ if (failures.length)
   );
 
 console.info(
-  "Verified the connected grading state machine, atomic batches, status history, corrections, confidence gate, and owner calibration contracts.",
+  "Verified professional grading controls, archived grading data contracts and absence of digital grading entry points.",
 );

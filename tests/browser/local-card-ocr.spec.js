@@ -146,22 +146,25 @@ test("light and dark mode persist, retaining green primary actions", async ({
   });
   await page.locator("#appearanceSelect").selectOption("dark");
   await expect(page.locator("body")).toHaveAttribute("data-appearance", "dark");
-  const usesDarkSurface = await page.locator("#view-profile .simple-note").evaluate(el => {
+  // Sample after the theme transition, using an always available control.
+  const usesDarkSurface = () => page.locator("#appearanceSelect").evaluate(el => {
     const probe = document.createElement("span");
-    probe.style.cssText = "background:var(--paper-strong);color:var(--ink)";
-    el.appendChild(probe);
+    probe.style.cssText = "background:var(--mint);color:var(--pine)";
+    el.parentElement.appendChild(probe);
     const matches = getComputedStyle(el).backgroundColor === getComputedStyle(probe).backgroundColor &&
       getComputedStyle(el).color === getComputedStyle(probe).color;
     probe.remove();
     return matches;
   });
-  expect(usesDarkSurface).toBe(true);
+  await expect.poll(usesDarkSurface).toBe(true);
   expect(
     await page.evaluate(
       () => getComputedStyle(document.documentElement).colorScheme,
     ),
   ).toBe("dark");
   await page.evaluate(async () => (await import("/app.js")).openNotificationPreferencesSheet());
+  await expect(page.locator('input[value="grading_opportunity"]')).toHaveCount(0);
+  await expect(page.locator('input[value="grading_status"]')).toHaveCount(1);
   const primary = page.getByRole("button", { name: "Save alert settings", exact: true });
   await expect(primary).toBeVisible();
   const colors = await primary.evaluate(el => {

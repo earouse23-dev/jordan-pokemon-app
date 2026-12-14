@@ -182,6 +182,46 @@ async function openCollection(page) {
   await expect(page.locator(".ledger-row")).toHaveCount(2);
 }
 
+test("saved digital estimates stay private while raw condition and professional returns remain usable", async ({ page }) => {
+  await openCollection(page);
+  await page.evaluate(() => {
+    const { state, renderCollection, saveCollectionViewState, restoreCollectionViewState } = fixtureApp;
+    state.gradingCapability = "active";
+    state.session.user.app_metadata = { grading_review_role: "reviewer" };
+    state.items[0].gradingSubmissions = [{ grader: "PSA", status: "cancelled", statusHistory: [
+      { status: "submitted", occurredOn: "2026-07-02" }, { status: "cancelled", occurredOn: "2026-07-03" },
+    ] }];
+    state.items[0].digitalGrade = { predictedGrade: 8, low: 7, high: 9 };
+    state.items[0].rawCondition = "near_mint";
+    state.ledgerView = "all";
+    state.conditionFilter = "Raw";
+    state.gradeFilter = "8";
+    saveCollectionViewState();
+    restoreCollectionViewState();
+    renderCollection();
+  });
+  await expect(page.locator(".ledger-row")).toHaveCount(2);
+  const raw = page.locator(".ledger-row").filter({ hasText: "Charizard" });
+  await expect(raw).toContainText("Like new");
+  await expect(raw).not.toContainText(/DG\b|digital grade/i);
+  await expect(page.locator("[data-digital-grade], #gradingActivity, #gradingPilotReviewButton")).toHaveCount(0);
+  await raw.locator(".ledger-open-overlay").click();
+  await expect(page.locator('[data-detail-tool="grading"], #detailDigitalGradeButton')).toHaveCount(0);
+  await page.locator('[data-detail-tool="submission"] > summary').click();
+  await expect(page.locator(".grading-status-history li span")).toHaveText(["Sent to grader", "Cancelled"]);
+  await page.locator('[data-detail-tool="purchases"] > summary').click();
+  await expect(page.locator("#view-detail .copy-row")).toContainText("Like new");
+  await expect(page.locator("#view-detail")).not.toContainText(/DG\b|digital grad|pregrade|grading report/i);
+  await page.locator("#startGradingSubmissionButton").click();
+  await expect(page.locator("#gradingSubmissionForm")).toBeVisible();
+  await page.locator("#gradingSubmissionCancel").click();
+  await page.locator("#recordGradingResultButton").click();
+  await expect(page.locator("#gradingResultGrade")).toBeVisible();
+  await expect(page.locator("#gradingResultProof")).toHaveCount(0);
+  await page.locator("#gradingResultCancel").click();
+  expect(await page.evaluate(() => fixtureApp.state.items[0].digitalGrade.predictedGrade)).toBe(8);
+});
+
 test("client portfolio preserves unpriced inventory without rejected workspace controls", async ({ page }, testInfo) => {
   await openCollection(page);
   await page.evaluate(async url => {
@@ -322,7 +362,7 @@ test("pregrading keeps raw intake without turning estimates into slab labels", a
   await expect(page.locator("#positionCertification")).toBeDisabled();
 });
 
-test("save feedback claims a digital grade only after its report is attached", async ({ page }) => {
+test("saving an old draft preserves its report without advertising digital grades", async ({ page }) => {
   await openCollection(page);
   let attached = 0;
   await page.route("https://mica-detail-test.supabase.co/rest/v1/rpc/**", async route => {
@@ -336,11 +376,8 @@ test("save feedback claims a digital grade only after its report is attached", a
       const graded = kind === "identified slab";
       await saveCardAddDraft({ card: state.items[0], input: { cardState: graded ? "graded" : "raw", grader: graded ? "PSA" : null, grade: graded ? 10 : null, rawCondition: "near_mint", quantity: 1, unitPrice: "100", transactionDate: "2026-09-01", currency: "USD" }, idempotencyKey: crypto.randomUUID() }, { mode: graded ? "identify" : "grade", estimatedGradeLow: 8, scanSessionId: kind === "attached pregrade" ? "55555555-5555-4555-8555-555555555555" : null }, { closeAfterSave: false, refreshAfterSave: false });
     }, { url: appUrl, kind });
-    if (kind === "attached pregrade") await expect(page.locator("#toastRegion")).toContainText("Card and digital grade saved");
-    else {
-      await expect(page.locator("#toastRegion")).toContainText("Added to your collection");
-      await expect(page.locator("#toastRegion")).not.toContainText("digital grade saved");
-    }
+    await expect(page.locator("#toastRegion")).toContainText("Added to your collection");
+    await expect(page.locator("#toastRegion")).not.toContainText(/digital grade|pregrade/i);
   }
   expect(attached).toBe(1);
 });
@@ -826,7 +863,7 @@ test('primary detail hides extra evidence tools and retains them through an expl
   await openDetail(page);
   await expect(page.locator('[data-detail-tool="prices"]')).not.toHaveAttribute('open','');
   await expect(page.locator('[data-detail-tool="attachments"]')).toBeHidden();
-  await expect(page.locator('[data-detail-tool="grading"]')).toBeVisible();
+  await expect(page.locator('[data-detail-tool="grading"]')).toHaveCount(0);
   await expect(page.locator('[data-detail-tool="grading-comparison"]')).toHaveCount(0);
   expect(await page.locator('#detailTitle').evaluate(node=>getComputedStyle(node).fontFamily)).toMatch(/system-ui|-apple-system/);
   await page.screenshot({path:testInfo.outputPath('compact-detail-fixture.png')});
@@ -1133,16 +1170,13 @@ test('delayed sheet autofocus cannot steal focus after an explicitly focused sea
  expect(stayedNeutral).toBe(true);
 });
 
-test('held grading blocks new and resumed scans before any write while saved reports remain accessible',async({page})=>{
+test('held grading blocks new and resumed scans and keeps archived reports off-screen',async({page})=>{
   await openCollection(page);
   let writes=0,analyses=0;
   await page.route('**/api/capabilities',route=>route.fulfill({json:{vision:{grading:'release_hold'},notifications:{inApp:'active',email:'release_hold',webPush:'release_hold'}}}));
   await page.route('https://mica-detail-test.supabase.co/rest/v1/rpc/**',route=>{writes++;return route.fulfill({json:null});});
   await page.route('**/api/vision',route=>{analyses++;return route.fulfill({status:503,json:{code:'release_hold'}});});
-  await page.locator('.collection-grading-workspace>summary').click();
-  await page.locator('#digitalGraderButton').click();
-  await expect(page.locator('#digitalGraderButton')).toBeDisabled();
-  await expect(page.locator('#digitalGraderButton')).toContainText('Currently unavailable');
+  await expect(page.locator('.collection-grading-workspace, #digitalGraderButton')).toHaveCount(0);
   await page.evaluate(async url=>{
     const app=await import(url);
     app.state.gradingActivityStatus='ready';
@@ -1152,8 +1186,7 @@ test('held grading blocks new and resumed scans before any write while saved rep
     await app.continueGradingActivity('unfinished');
     await app.analyzeCardImages('grade',[]);
   },appUrl);
-  await expect(page.locator('[data-continue-grading="unfinished"]')).toBeDisabled();
-  await expect(page.locator('[data-open-grading-report="saved-report"]')).toBeEnabled();
+  await expect(page.locator('[data-continue-grading], [data-open-grading-report]')).toHaveCount(0);
   expect(writes).toBe(0);expect(analyses).toBe(0);
   await expect(page.locator('#bottomSheet')).toBeHidden();
 });
@@ -1350,7 +1383,7 @@ test("audit fixes preserve return destinations, value units and available action
   await expect(page.locator(".ledger-row").first().locator(".position-price-grid")).toContainText("Total");
   await expect(page.locator("[data-digital-grade]:visible")).toHaveCount(0);
   await page.evaluate(() => { fixtureApp.state.gradingCapability = "active"; fixtureApp.renderCollection(); });
-  await expect(page.locator("[data-digital-grade]").first()).toBeEnabled();
+  await expect(page.locator("[data-digital-grade]")).toHaveCount(0);
   await page.evaluate(() => fixtureApp.routeTo("dashboard", {focus:false}));
   await page.locator("#dashboardHighestCards button").first().click();
   await expect(page.locator("#detailBack")).toHaveText("Portfolio");
@@ -1359,7 +1392,7 @@ test("audit fixes preserve return destinations, value units and available action
   await page.evaluate(() => fixtureApp.routeTo("collection", {focus:false}));
   await page.locator(".ledger-open-overlay").first().click();
   await expect(page.locator("#detailBack")).toHaveText("Collection");
-  await expect(page.locator('[data-detail-tool="grading"]>summary')).toHaveText("Grading history");
+  await expect(page.locator('[data-detail-tool="grading"], .detail-digital-grade')).toHaveCount(0);
   await expect(page.locator(".identity-details>summary")).toHaveAccessibleName(/Printing details/);
   await page.locator("#detailBack").click();
   await expect(page.locator("#view-collection")).toBeVisible();

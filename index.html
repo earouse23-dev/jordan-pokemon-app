@@ -158,7 +158,7 @@
       <form method="dialog">
         <h2 id="cloudPermissionTitle">Allow cloud identification?</h2>
         <p id="cloudPermissionText">When needed, Mica sends a resized card photo, including visible slab details, and a safety ID through Vercel AI Gateway to OpenAI or Microsoft Azure to identify the card.</p>
-        <p id="cloudPermissionNote">Keep private details out of frame. You can turn this off in Settings → Privacy. Saving a photo and research access are separate choices.</p>
+        <p id="cloudPermissionNote">Keep private details out of frame. You can turn this off in Settings → Privacy. Saving a photo is a separate choice.</p>
         <p>Cloud providers may retain requests for safety checks. Mica doesn’t save a scan to your collection unless you choose to.</p>
         <button class="primary" value="allow" type="submit">Allow cloud scans</button>
         <button class="secondary" value="decline" type="submit" autofocus>Search instead</button>
@@ -656,70 +656,6 @@
               Clear filters
             </button>
           </div>
-
-          <details
-            class="collection-grading-workspace"
-            aria-labelledby="collectionGradingTitle"
-          >
-            <summary>Grading &amp; reports</summary>
-            <div class="collection-grading-copy">
-              <span class="condition-lab-icon" aria-hidden="true">
-                <svg viewBox="0 0 48 48">
-                  <rect x="10" y="7" width="28" height="34" rx="5" />
-                  <path d="M16 15h16M16 21h10M16 33l5-5 4 3 7-8" />
-                  <circle cx="33" cy="13" r="6" />
-                </svg>
-              </span>
-              <div>
-                <p class="eyebrow">Mica condition lab</p>
-                <h2 id="collectionGradingTitle">Digitally grade a card</h2>
-                <p>
-                  See your card’s condition with a guided photo scan.
-                </p>
-              </div>
-            </div>
-            <button
-              class="digital-grader-launch"
-              id="digitalGraderButton"
-              type="button"
-            >
-              <span class="digital-grader-mark" aria-hidden="true">
-                <svg viewBox="0 0 32 32">
-                  <path d="M5 10h4l2-3h10l2 3h4v16H5z" />
-                  <circle cx="16" cy="18" r="5" />
-                  <path d="M3 7V3h4M25 3h4v4M29 25v4h-4M7 29H3v-4" />
-                </svg>
-              </span>
-              <span>
-                <small>Digital grader</small>
-                <strong>Open the camera</strong>
-                <em>Photo estimate · not a professional grade</em>
-              </span>
-              <b>Start scan →</b>
-            </button>
-            <section
-              class="grading-activity"
-              id="gradingActivity"
-              aria-labelledby="gradingActivityTitle"
-              hidden
-            >
-              <div class="grading-activity-heading">
-                <div>
-                  <h2 id="gradingActivityTitle">Recent grading</h2>
-                </div>
-                <button type="button" data-refresh-grading-activity>
-                  Refresh
-                </button>
-              </div>
-              <p
-                class="sr-only"
-                id="gradingActivityStatus"
-                role="status"
-                aria-live="polite"
-              ></p>
-              <div id="gradingActivityList"></div>
-            </section>
-          </details>
         </section>
 
         <section
@@ -1038,19 +974,16 @@
           <section class="workspace-lens" aria-label="More tools are available">
             <div>
               <span>Keeping this page simple</span>
-              <strong>Selling and grading math is hidden</strong>
-              <small
-                >Turn on More tools whenever you want profit reports, grading
-                plans, and selling estimates.</small
-              >
+              <strong>Selling estimates are hidden</strong>
+                <small>Turn on More tools for profit reports and selling estimates.</small>
             </div>
             <button id="workspaceExpand" type="button">Show more tools</button>
           </section>
           <details class="seller-tools-disclosure advanced-workspace">
             <summary>
-              <span>Seller &amp; grading tools</span
+              <span>Seller tools</span
               ><small
-                >Collection age, grading plans, sales, and money reports</small
+                >Collection age, sales, and money reports</small
               >
             </summary>
             <section
@@ -1067,27 +1000,6 @@
               </div>
               <div id="inventoryHealth"></div>
               <p class="inventory-health-note" id="inventoryHealthNote"></p>
-            </section>
-            <section
-              class="grading-batch-launch"
-              aria-labelledby="batchGradingLaunchTitle"
-            >
-              <div>
-                <span>Grade several cards</span>
-                <h2 id="batchGradingLaunchTitle">
-                  Plan multiple cards together
-                </h2>
-                <p>
-                  Share shipping and insurance across several cards, then
-                  compare grading them with selling them ungraded.
-                </p>
-                <small id="batchGradingCount"
-                  >Add an ungraded card to begin</small
-                >
-              </div>
-              <button id="batchGradingButton" type="button">
-                Compare grading costs
-              </button>
             </section>
             <section
               class="business-report"
@@ -1277,7 +1189,7 @@
                 aria-pressed="true"
               >
                 <strong>Collector</strong
-                ><small>Cards, sets, and grading</small>
+                ><small>Cards and sets</small>
               </button>
               <button
                 type="button"
@@ -1297,70 +1209,10 @@
               </button>
             </div>
           </div>
-          <details
-            class="settings-group workflow-defaults advanced-workspace"
-            id="advancedSettings"
-          >
-            <summary>Digital grading</summary>
-            <button type="button" id="gradingResearchConsentButton">
-              <span
-                >Help improve digital grading<small
-                  id="gradingResearchConsentHelp"
-                  >Off · normal grading photos are deleted after analysis</small
-                ></span
-              ><strong id="gradingResearchConsentState">Off</strong>
-            </button>
-            <div class="simple-note">
-              <strong>Grading assumptions · version 2026.07</strong><br />
-              Service-tier fees were last reviewed July 29, 2026. Shipping and
-              insurance stay at $0 until you enter them for a comparison; verify
-              every fee before submitting cards.
-            </div>
-            <label hidden inert
-              >Trade estimate<small
-                >Starting percentage of the matching market price</small
-              ><span class="suffix-input"
-                ><input
-                  id="defaultTradePercent"
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value="90"
-                /><i>%</i></span
-              ></label
-            >
-            <label hidden inert
-              >Quick-sale estimate<small
-                >Starting percentage for a faster direct sale</small
-              ><span class="suffix-input"
-                ><input
-                  id="defaultQuickSalePercent"
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value="80"
-                /><i>%</i></span
-              ></label
-            >
-
-          </details>
-          <details
-            class="settings-group grading-calibration"
-            id="gradingCalibration"
-          >
-            <summary>Returned-grade accuracy</summary>
-            <p>
-              Private accuracy results grouped by grading company and capture
-              quality. A digital estimate is never an official grade.
-            </p>
-            <div id="gradingCalibrationSummary" aria-live="polite">
-              <div class="compact-empty">
-                <strong>Checking linked grading returns…</strong>
-              </div>
-            </div>
-          </details>
+          <div hidden inert>
+            <input id="defaultTradePercent" type="number" min="0" max="100" step="1" value="90" />
+            <input id="defaultQuickSalePercent" type="number" min="0" max="100" step="1" value="80" />
+          </div>
           <div class="settings-group" id="collectionDataSettings" hidden inert>
             <h2>Collection &amp; data</h2>
             <button type="button" id="sharePortfolioButton" hidden inert>
@@ -1485,6 +1337,10 @@
             <button type="button" data-info="retention">
               <span>Scan retention</span>
             </button>
+            <button type="button" id="withdrawPhotoResearch" hidden>
+              <span>Photo research<small>Stop sharing photos and results for research</small></span>
+              <strong>Withdraw consent</strong>
+            </button>
             <button type="button" data-info="privacy">
               <span>Privacy &amp; account deletion</span>
             </button>
@@ -1551,8 +1407,6 @@
           >0 selected</strong
         ><button id="bulkSelectShown" type="button">Select shown</button
         ><button id="bulkShareButton" type="button" disabled>Share list</button
-        ><button id="bulkGradeButton" type="button" disabled>
-          Plan grading</button
         ><button id="bulkOrganizeButton" hidden inert type="button" disabled>Organize</button
         ><button id="bulkDoneButton" type="button">Done</button>
       </div>

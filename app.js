@@ -694,6 +694,11 @@ function restoreCollectionViewState() {
     ].forEach((name) => {
       if (typeof saved[name] === "string") state[name] = saved[name];
     });
+    // Older views could store a photo estimate as a raw card's grade filter.
+    if (state.conditionFilter && state.conditionFilter !== "Graded") {
+      state.graderFilter = "";
+      state.gradeFilter = "";
+    }
     if ($("#collectionSearch")) $("#collectionSearch").value = state.query;
     return Math.max(0, Number(saved.scrollY) || 0);
   } catch {
@@ -893,6 +898,11 @@ const normalizeIdentity = (value) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "");
 
+function rawCardLabel(item) {
+  const condition = item.rawCondition || item.condition;
+  return normalizeRawCondition(condition).normalized === "unknown" ? "Ungraded" : conditionLabel(condition);
+}
+
 function digitalGradeNumber(item) {
   const direct = Number(item?.digitalGrade?.predictedGrade);
   if (Number.isFinite(direct)) return direct.toFixed(1);
@@ -1020,7 +1030,6 @@ function renderGradingActivity() {
       return `<article class="grading-activity-row"><span class="grading-activity-score">${identity.image ? `<img src="${esc(identity.image)}" alt="${esc(identity.title)}">` : ""}<b>${Number.isFinite(grade) ? esc(grade.toFixed(1)) : "DG"}</b></span><div><strong>${esc(identity.title)}</strong><small>${esc(identity.details || `Report ${session.id.slice(0, 8).toUpperCase()}`)} · ${esc(date)}</small></div><em class="${esc(statusClass)}">${esc(statusLabel)}</em>${action}</article>`;
     })
     .join("");
-  renderGradingAvailability();
 }
 
 function savedSubscoreRange(entry = {}) {
@@ -5242,8 +5251,6 @@ function routeTo(route, options = {}) {
   syncWorkspaceChrome();
   if (route === "scan") $("#quickSearchResults")?.dispatchEvent(new Event("mica:preview-history-updated"));
   if (route === "profile") void refreshCapabilityStatus();
-  if (route === "collection" && state.gradingActivityStatus === "idle")
-    void refreshGradingActivity();
   if (route === "detail") renderDetail();
   // A newly selected workspace should never inherit the previous page's
   // scroll position. Smooth scrolling exposed half-rendered transitions.
@@ -5803,12 +5810,9 @@ function renderWatchlistRows() {
       (item) => item.gradingCompany === state.graderFilter,
     );
   if (state.gradeFilter)
-    visible = visible.filter((item) => {
-      const grade = item.gradingCompany
-        ? item.grade
-        : (item.digitalGrade?.predictedGrade ?? item.digitalGrade?.low);
-      return String(grade || "") === state.gradeFilter;
-    });
+    visible = visible.filter(
+      (item) => item.gradingCompany && String(item.grade || "") === state.gradeFilter,
+    );
   if (state.acquisitionFilter)
     visible = visible.filter((item) => {
       const methods = [
@@ -5897,7 +5901,6 @@ function renderWatchlistRows() {
     .join("");
   observeMarketPreviews(visible, true);
   const trulyEmpty = state.watchlist.length === 0;
-  renderGradingAvailability();
   $("#collectionEmpty").classList.toggle("hidden", visible.length > 0);
   $("#collectionEmptyTitle").textContent = trulyEmpty
     ? "You are not watching any cards yet"
@@ -6220,17 +6223,6 @@ function syncBulkControls() {
   $("#bulkSelectedCount").textContent = `${selectedCount} selected`;
   $("#bulkOrganizeButton").disabled = selectedCount === 0;
   $("#bulkShareButton").disabled = selectedCount === 0;
-  $("#bulkGradeButton").disabled =
-    selectedCount === 0 ||
-    [...state.bulkSelected].some((id) => {
-      const item = state.items.find((candidate) => candidate.uid === id);
-      return (
-        !item ||
-        item.cardState === "sealed" ||
-        item.gradingCompany ||
-        !item.digitalGrade
-      );
-    });
   const allShown =
     shown.length > 0 && shown.every((id) => state.bulkSelected.has(id));
   $("#bulkSelectShown").textContent = allShown ? "Clear shown" : "Select shown";
@@ -7102,14 +7094,6 @@ function softwareModeMetrics(mode) {
   );
   const setCount = new Set(liveItems.map((item) => item.set).filter(Boolean))
     .size;
-  const gradingCandidates = liveItems.reduce(
-    (sum, item) =>
-      sum +
-      (!item.gradingCompany && item.cardState !== "sealed" && item.digitalGrade
-        ? Number(item.quantity || 0)
-        : 0),
-    0,
-  );
   const listed = liveItems.reduce(
     (sum, item) =>
       sum + (item.status === "listed" ? Number(item.quantity || 0) : 0),
@@ -7200,12 +7184,6 @@ function softwareModeMetrics(mode) {
       value: `${setCount.toLocaleString()} set${setCount === 1 ? "" : "s"}`,
       detail: "Open exact checklists and missing cards.",
       target: "sets",
-    },
-    {
-      label: "Digitally graded",
-      value: `${gradingCandidates.toLocaleString()} units`,
-      detail: "Ungraded cards with a saved digital estimate.",
-      target: "graded",
     },
     {
       label: "Watched items",
@@ -7398,8 +7376,9 @@ function applyOrganizationView(view = {}) {
   state.labelFilter = config.label;
   state.locationFilter = config.location;
   state.languageFilter = config.language;
-  state.graderFilter = config.grader;
-  state.gradeFilter = config.grade;
+  const allowGrades = !config.condition || config.condition === "Graded";
+  state.graderFilter = allowGrades ? config.grader : "";
+  state.gradeFilter = allowGrades ? config.grade : "";
   state.minimumValue = config.minimumValue;
   state.maximumValue = config.maximumValue;
   if ($("#collectionSearch")) $("#collectionSearch").value = state.query;
@@ -7915,7 +7894,7 @@ function updateCollectionRows(markup) {
   const nextChildren = [...template.content.children];
   const active = document.activeElement, focusedRow = active?.closest(".ledger-row");
   const focusedId = ledger.contains(focusedRow) ? focusedRow.dataset.id : null;
-  const action = ["data-open-position", "data-toggle-favorite", "data-add-purchase", "data-digital-grade"].find(key => active?.hasAttribute(key));
+  const action = ["data-open-position", "data-toggle-favorite", "data-add-purchase"].find(key => active?.hasAttribute(key));
   const restoreFocus = () => {
     const row = [...ledger.querySelectorAll(".ledger-row")].find(node => node.dataset.id === focusedId);
     (action ? row?.querySelector(`[${action}]`) : row?.matches("[tabindex]") ? row : null)?.focus({ preventScroll: true });
@@ -8080,7 +8059,6 @@ function renderCollection() {
     "#exportButton",
     "#exportCsvButton",
     "#insuranceReportButton",
-    "#batchGradingButton",
   ].forEach((selector) => {
     const button = $(selector);
     if (button) button.disabled = accountUnavailable;
@@ -8592,12 +8570,6 @@ function renderCollection() {
       ? copyGroup.copies.length - copyGroup.activeCount
       : 0;
     const total = itemValue(item);
-    const canDigitalGrade =
-      state.gradingCapability === "active" &&
-      item.cardState !== "sealed" &&
-      !item.gradingCompany &&
-      item.status === "owned";
-    const dgNumber = digitalGradeNumber(item);
     const purchasePerformance = itemPurchasePerformance(item, portfolioUnitPrice(item));
     const moveClass = purchasePerformance
       ? purchasePerformance.change > 0
@@ -8624,13 +8596,7 @@ function renderCollection() {
         ? "Archived"
         : null;
     const tags = [
-      item.cardState === "sealed"
-        ? "Unopened"
-        : item.gradingCompany
-          ? slabLabel(item)
-          : item.digitalGrade
-            ? `DG ${dgNumber || `${item.digitalGrade.low}–${item.digitalGrade.high}`}`
-            : normalizeRawCondition(item.rawCondition || item.condition).normalized !== "unknown" ? conditionLabel(item.rawCondition || item.condition) : "Ungraded",
+      item.cardState === "sealed" ? "Unopened" : item.gradingCompany ? slabLabel(item) : rawCardLabel(item),
       copyGroup?.copies.length > 1
         ? `${activeCopies} active${soldCopies ? `/${soldCopies} sold` : ""}`
         : null,
@@ -8649,7 +8615,7 @@ function renderCollection() {
       <img class="card-thumb" data-source-key="${esc(privatePhoto || cover.thumb)}"${privatePhoto ? " data-private-photo" : ""} src="${esc(privatePhoto || cover.thumb)}" data-fallback="${esc(cover.image)}" alt="${esc(item.name)} from ${esc(item.set)}" loading="lazy">
       <div class="card-main"><div class="card-name-line"><span class="card-name">${esc(item.name)}</span>${activeCopies > 1 ? `<span class="quantity">×${activeCopies}</span>` : ""}</div><span class="card-set">${esc(item.set)} · ${esc(item.number || "Number unavailable")}</span><div class="card-tags">${tags.map((tag, i) => `<span class="micro-tag ${i === 0 && item.gradingCompany ? "graded" : ""}">${esc(tag)}</span>`).join("")}</div></div>
       <div class="position-price-grid compact" role="group" aria-label="Card value"><div class="holding-value"${!state.bulkMode && total == null && item.cardState === "graded" && item.status !== "archived" ? " data-market-placeholder" : ""}><span class="holding-amount"><small class="${copyGroup?.copies.length > 1 || activeCopies > 1 ? "" : "sr-only"}">${copyGroup?.copies.length > 1 ? "Each" : activeCopies > 1 ? "Total" : "Value"}</small><strong title="${esc(displayPriceSource(copyGroup?.copies.length > 1 ? portfolioUnitPrice(item) : total, item.currency))}">${total == null ? "—" : individualPriceMoney(copyGroup?.copies.length > 1 ? portfolioUnitPrice(item) : total, item.currency)}</strong></span>${movementLabel ? `<span class="row-move ${moveClass}" title="Gain/loss since purchase">${esc(movementLabel)}</span>` : ""}</div>${renderCardPreviewTrend(item)}</div>
-      <div class="price-cell">${item.pricingStatus === "stale" || total == null ? `<span class="row-unit price-provenance">${item.pricingStatus === "stale" ? "Older price" : "Price unavailable"}</span>` : ""}</div>${state.bulkMode ? "" : `<div class="ledger-row-actions">${canDigitalGrade ? `<button class="ledger-grade-action" type="button" data-digital-grade="${esc(item.uid)}" aria-label="${item.digitalGrade ? "Regrade" : "Digitally grade"} ${esc(item.name)}"><svg class="ledger-grade-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="m8 12 3 3 5-6"/></svg><span>${item.digitalGrade ? `Regrade · DG ${esc(dgNumber || "")}` : "Digital grade"}</span></button>` : ""}<button class="ledger-quick-add" type="button" data-add-purchase="${esc(item.uid)}" aria-label="Add another ${esc(item.name)}">+</button></div>`}
+      <div class="price-cell">${item.pricingStatus === "stale" || total == null ? `<span class="row-unit price-provenance">${item.pricingStatus === "stale" ? "Older price" : "Price unavailable"}</span>` : ""}</div>${state.bulkMode ? "" : `<div class="ledger-row-actions"><button class="ledger-quick-add" type="button" data-add-purchase="${esc(item.uid)}" aria-label="Add another ${esc(item.name)}">+</button></div>`}
     </article>`;
   };
   const groups = groupCollectionOrganization(displayedRows, state.groupBy);
@@ -8661,7 +8627,6 @@ function renderCollection() {
     .join(""));
   observeMarketPreviews(displayedRows);
   if (state.route === "collection") void loadOwnedCollectionPhotos(displayedRows);
-  renderGradingAvailability();
   $("#collectionEmpty").classList.toggle("hidden", visible.length > 0);
   const trulyEmpty = state.largeInventory.active
     ? Number(state.organization.summary?.positionCount || 0) === 0
@@ -8701,15 +8666,6 @@ function renderCollection() {
       if (!item) return;
       if (item.cardState === "graded") openAnotherPhysicalCopy(item);
       else openPurchaseLotSheet(item);
-    },
-  );
-  $$("[data-digital-grade]").forEach((button) =>
-    button.onclick = (event) => {
-      event.stopPropagation();
-      const item = state.items.find(
-        (candidate) => candidate.uid === button.dataset.digitalGrade,
-      );
-      if (item) void openDigitalGrader(item);
     },
   );
   $$("[data-toggle-favorite]").forEach((button) =>
@@ -8773,7 +8729,6 @@ function openCardDetail(card, preferOwned = false, initialContext = null, scanDr
       beginDetailRequest(owned, state.detailValuationContext),
       true,
     );
-    void loadOwnedGradingReports(owned);
     void loadOwnedCollectionAttachments(owned);
   } else if (!waitingForPrinting && detailContextReady(state.detailValuationContext))
     void loadCardPreviewPricing(
@@ -10311,7 +10266,6 @@ function renderDetail() {
         )
       : new Set();
   detailRoot.dataset.itemKey = detailKey;
-  const dgNumber = digitalGradeNumber(item);
   const sealed = item.cardState === "sealed" || Boolean(item.productType);
   const printing = selectedPrinting(item);
   const watched = matchingWatchEntry(item, context);
@@ -10435,20 +10389,22 @@ function renderDetail() {
       profile: "Settings",
     }[state.detailReturnRoute] || (owned ? "Collection" : "Search results");
   const activeSubmission = owned?.activeGradingSubmission || null;
-  const gradingStatusLabel = activeSubmission
-    ? {
-        submitted: "Sent to grader",
-        received: "Received by grader",
-        grading: "Grading in progress",
-        assembly: "Being sealed in its case",
-        shipped: "Return shipped",
-      }[activeSubmission.status] || "At grader"
-    : "";
+  const submissionStatus = {
+    submitted: "Sent to grader",
+    received: "Received by grader",
+    grading: "Grading in progress",
+    assembly: "Being sealed in its case",
+    shipped: "Return shipped",
+    returned: "Returned",
+    cancelled: "Cancelled",
+  };
+  const gradingStatusLabel = submissionStatus[activeSubmission?.status] || "At grader";
+  const submissionHistory = owned?.gradingSubmissions?.[0]?.statusHistory || [];
   const gradingSubmissionSection = activeSubmission
     ? `<section class="detail-section grading-submission-status"><div class="detail-section-head"><h2>Cards sent for grading</h2><span>${esc(activeSubmission.grader)} · ${esc(gradingStatusLabel)}</span></div><div class="position-summary"><div><span>Cards away</span><strong>${activeSubmission.quantity}</strong></div><div><span>Date sent</span><strong>${esc(activeSubmission.submittedAt)}</strong></div><div><span>Last update</span><strong>${esc(activeSubmission.statusUpdatedAt)}</strong></div><div><span>Expected back</span><strong>${esc(activeSubmission.expectedReturnDate || "Not estimated")}</strong></div><div><span>Order number</span><strong>${esc(activeSubmission.submissionReference || "Not added")}</strong></div><div><span>Estimated cost</span><strong>${activeSubmission.estimatedTotalCost === null ? "Not estimated" : money(activeSubmission.estimatedTotalCost, item.currency)}</strong></div></div><p class="legal-copy">You update this status yourself; it is not connected to ${esc(activeSubmission.grader)}. Mica adds grading cost only after you enter the amount you actually paid.</p><div class="sheet-actions"><button class="secondary" id="updateGradingSubmissionButton" type="button">Update status</button><button class="primary" id="recordGradingResultButton" type="button">Add returned grade</button></div></section>`
     : "";
   const ownedSection = owned
-    ? `<section class="detail-section"><div class="detail-section-head"><h2>${physicalCopy ? "Selected physical copy" : "Your copy"}</h2><span>${physicalCopy ? copyStatus : `×${item.quantity}`}</span></div><div class="copy-row"><div><strong>${item.gradingCompany ? `${esc(item.gradingCompany)} ${esc(item.grade)}${item.gradeQualifier ? ` · ${esc(item.gradeQualifier)}` : ""}` : item.digitalGrade ? `DG ${esc(dgNumber || `${item.digitalGrade.low}–${item.digitalGrade.high}`)}` : "Ungraded"}</strong><span>${item.purchaseDate ? `Acquired ${esc(item.purchaseDate)}` : "Acquisition date not added"}${item.cost !== null && item.cost !== undefined ? ` · ${money(item.cost, item.currency)} each` : " · Amount paid not recorded"}${item.certificationNumber ? ` · cert ${esc(item.certificationNumber)}` : ""}</span></div><b>${physicalCopy ? copyStatus : `×${item.quantity}`}</b></div>${item.notes ? `<div class="purchase-notes"><strong>Purchase notes</strong><p>${esc(item.notes)}</p></div>` : ""}${!sealed && !item.gradingCompany && item.status === "owned" && !activeSubmission ? '<button class="position-new-state" id="startGradingSubmissionButton" type="button">Send to professional grading</button><button class="position-new-state" id="recordGradingResultButton" type="button">Record a grade already returned</button>' : ""}${sealed ? "" : '<button class="position-new-state" id="correctPositionMatchButton" type="button">Choose a different card version</button><button class="position-new-state" id="identityHistoryButton" type="button">Identity correction history</button>'}<button class="record-remove" id="removeCopyButton" type="button">Remove this saved entry</button></section>`
+    ? `<section class="detail-section"><div class="detail-section-head"><h2>${physicalCopy ? "Selected physical copy" : "Your copy"}</h2><span>${physicalCopy ? copyStatus : `×${item.quantity}`}</span></div><div class="copy-row"><div><strong>${item.gradingCompany ? `${esc(item.gradingCompany)} ${esc(item.grade)}${item.gradeQualifier ? ` · ${esc(item.gradeQualifier)}` : ""}` : sealed ? "Unopened" : esc(rawCardLabel(item))}</strong><span>${item.purchaseDate ? `Acquired ${esc(item.purchaseDate)}` : "Acquisition date not added"}${item.cost !== null && item.cost !== undefined ? ` · ${money(item.cost, item.currency)} each` : " · Amount paid not recorded"}${item.certificationNumber ? ` · cert ${esc(item.certificationNumber)}` : ""}</span></div><b>${physicalCopy ? copyStatus : `×${item.quantity}`}</b></div>${item.notes ? `<div class="purchase-notes"><strong>Purchase notes</strong><p>${esc(item.notes)}</p></div>` : ""}${!sealed && !item.gradingCompany && item.status === "owned" && !activeSubmission ? '<button class="position-new-state" id="startGradingSubmissionButton" type="button">Send to professional grading</button><button class="position-new-state" id="recordGradingResultButton" type="button">Record a grade already returned</button>' : ""}${sealed ? "" : '<button class="position-new-state" id="correctPositionMatchButton" type="button">Choose a different card version</button><button class="position-new-state" id="identityHistoryButton" type="button">Identity correction history</button>'}<button class="record-remove" id="removeCopyButton" type="button">Remove this saved entry</button></section>`
     : "";
   const performance = owned
     ? positionPerformance({
@@ -10490,7 +10446,7 @@ function renderDetail() {
     ? `<div class="owned-actions"><button class="favorite-heart${favorite ? " selected" : ""}" id="favoriteCopyButton" type="button" aria-pressed="${String(favorite)}" aria-label="${favorite ? "Remove from favorites" : "Add to favorites"}">${favoriteIcon}</button><button id="editCopyButton" type="button">Edit</button><button id="duplicateCopyButton" type="button">Add copy</button></div>`
     : state.detailScanDraft ? `<div class="detail-sticky-action scan-add-action"><button id="addLibraryButton" type="button">${sealed ? "Add product" : "Add card"}</button></div>` : `<div class="detail-sticky-action split"><button class="secondary" id="watchCardButton" type="button">${watched ? "Edit watch" : sealed ? "Watch product" : "Watch card"}</button><button id="addLibraryButton" type="button">Add card</button></div>`;
   const action = owned
-    ? `<div class="owned-banner"><div><span>${Number(item.quantity) === 0 ? "Sold copy" : item.status === "listed" ? "Listed for sale" : "In your collection"}</span><strong>${physicalCopy ? `${copyGroup.activeCount} active ${copyGroup.activeCount === 1 ? "copy" : "copies"}` : `${item.quantity} owned`} · ${ownedValuationPrice == null ? "Current price unavailable" : `${individualPriceMoney(ownedValuationPrice, owned.currency)} each`}</strong></div></div>${physicalCopy && copyGroup.copies.length === 1 ? `<details class="single-copy-details"><summary>Your copy</summary>${copyNavigation}</details>` : copyNavigation}${!sealed && !item.gradingCompany && item.status === "owned" ? `<section class="detail-digital-grade"><div><span>${item.digitalGrade ? "Digital grade" : "Ungraded card"}</span><strong>${item.digitalGrade ? `DG ${esc(dgNumber || `${item.digitalGrade.low}–${item.digitalGrade.high}`)}` : "Check condition before you submit"}</strong><small>${item.digitalGrade ? "Your latest photo estimate" : "Four guided views · one uninterrupted grader"}</small></div><button id="detailDigitalGradeButton" type="button">${item.digitalGrade ? "Regrade" : "Digital grade"}</button></section>` : ""}`
+    ? `<div class="owned-banner"><div><span>${Number(item.quantity) === 0 ? "Sold copy" : item.status === "listed" ? "Listed for sale" : "In your collection"}</span><strong>${physicalCopy ? `${copyGroup.activeCount} active ${copyGroup.activeCount === 1 ? "copy" : "copies"}` : `${item.quantity} owned`} · ${ownedValuationPrice == null ? "Current price unavailable" : `${individualPriceMoney(ownedValuationPrice, owned.currency)} each`}</strong></div></div>${physicalCopy && copyGroup.copies.length === 1 ? `<details class="single-copy-details"><summary>Your copy</summary>${copyNavigation}</details>` : copyNavigation}`
     : "";
   const watchedPerformance = watched
     ? watchPerformance({
@@ -10585,7 +10541,10 @@ function renderDetail() {
     ${action}
     ${listingSection}
     ${gradingSubmissionSection}
-    ${owned && !sealed ? `<details class="detail-tool-group" data-detail-tool="grading"><summary><span><strong>Grading history</strong></span></summary><div class="detail-tool-content">${gradingLifecycleMarkup(item)}${!item.gradingCompany ? gradingReportHistoryMarkup(item) : ""}</div></details>` : ""}
+    ${submissionHistory.length ? `<details class="detail-tool-group grading-status-history" data-detail-tool="submission">
+      <summary><strong>Submission history</strong></summary>
+      <ol>${submissionHistory.map(event => `<li><span>${esc(submissionStatus[event.status] || "At grader")}</span><time>${esc(event.occurredOn)}</time></li>`).join("")}</ol>
+    </details>` : ""}
     ${owned ? `<details class="detail-tool-group" data-detail-tool="purchases"><summary><span><strong>Purchases, sales &amp; notes</strong></span></summary><div class="detail-tool-content">${positionSection}${ownedSection}</div></details>` : ""}
     <button class="secondary" id="detailMoreToolsButton" type="button" aria-controls="detailMoreTools" aria-expanded="false">More options</button>
     <div id="detailMoreTools" hidden>    <details class="detail-tool-group" data-detail-tool="prices"><summary><span><strong>Price details</strong></span></summary><div class="detail-tool-content"><section class="detail-section"><div class="detail-section-head"><h2>${context.cardState === "graded" ? "Market reference" : "Matching prices"}</h2><span>${context.cardState === "graded" ? "Same grade only" : "Same card version only"}</span></div>${sourceRows}</section>${guide}
@@ -10609,7 +10568,6 @@ function renderDetail() {
   artwork.addEventListener("error", syncArtwork);
   syncArtwork();
   expand.onclick = () => inspectArtwork(artwork, item.name);
-  const conditionTool = detailRoot.querySelector(".detail-digital-grade");
   $("#copyCardTitle").addEventListener("click", async () => {
     const button = $("#copyCardTitle");
     try {
@@ -10619,8 +10577,6 @@ function renderDetail() {
       if (button.isConnected) { button.querySelector("span").textContent = "Select title to copy"; toast("Select the card title to copy it"); }
     }
   });
-  const gradingTools = detailRoot.querySelector('[data-detail-tool="grading"] .detail-tool-content');
-  if (conditionTool && gradingTools) gradingTools.prepend(conditionTool);
   const conversionNote = detailRoot.querySelector(".detail-currency-note");
   const sourceDetails = detailRoot.querySelector(".sold-price-details > div, .price-source-details");
   if (conversionNote && sourceDetails) sourceDetails.append(conversionNote);
@@ -10789,37 +10745,6 @@ function renderDetail() {
       }
     }),
   );
-  $$("[data-grading-lifecycle-decision]").forEach((button) =>
-    button.addEventListener("click", async () => {
-      const decision = button.dataset.gradingLifecycleDecision;
-      const report = state.gradingReports.get(item.uid)?.[0];
-      button.disabled = true;
-      try {
-        await recordGradingLifecycleDecision(supabase, {
-          collectionItemId: item.uid,
-          state: decision,
-          scanSessionId: report?.id || item.digitalGrade?.reportId || null,
-          reason:
-            decision === "selected"
-              ? "Selected after reviewing the visible evidence and submission assumptions."
-              : "Kept ungraded after reviewing the visible evidence and submission assumptions.",
-        });
-        await reloadPortfolio(item.uid);
-        toast(
-          decision === "selected"
-            ? "Marked for submission"
-            : "Decision saved · card remains ungraded",
-        );
-      } catch (error) {
-        button.disabled = false;
-        toast(
-          String(error.message || "").includes("grading_report_required")
-            ? "Complete a grading report before selecting this card"
-            : "That lifecycle decision could not be saved",
-        );
-      }
-    }),
-  );
   const openCopy = (copyId) => {
     const copy = copyGroup?.copies.find(
       (candidate) => candidate.uid === copyId,
@@ -10917,96 +10842,6 @@ function renderDetail() {
     "click",
     () => void toggleFavorite(item),
   );
-  $("#addDigitalGradeButton")?.addEventListener("click", () => {
-    void openDigitalGrader(item);
-  });
-  $("#detailDigitalGradeButton")?.addEventListener(
-    "click",
-    () => void openDigitalGrader(item),
-  );
-  $("[data-open-card-grade-report]")?.addEventListener("click", (event) => {
-    const reportId = event.currentTarget.dataset.openCardGradeReport;
-    const report = (state.gradingReports.get(item.uid) || []).find(
-      (candidate) => candidate.id === reportId,
-    );
-    if (!report?.prediction) {
-      toast("That full report is not available yet");
-      return;
-    }
-    openGradingActivityReport(report.id, {
-      ...report,
-      collection_item_id: item.uid,
-      identity_snapshot: {
-        name: item.name,
-        set: item.set,
-        number: item.number,
-        language: item.language,
-        variant: item.variant,
-      },
-      thumbnail_url: item.thumb || item.image || "",
-    });
-  });
-  $$("[data-grading-feedback]").forEach((button) =>
-    button.addEventListener("click", async () => {
-      button.disabled = true;
-      try {
-        await saveGradingFeedback(supabase, {
-          scanSessionId: button.dataset.scan,
-          evidenceId: button.dataset.gradingFeedback,
-          feedbackType: "false_defect",
-        });
-        button.textContent = "Feedback saved";
-      } catch {
-        button.disabled = false;
-        toast("Feedback could not be saved");
-      }
-    }),
-  );
-  $("#shareGradingReportButton")?.addEventListener("click", async () => {
-    const report = state.gradingReports.get(item.uid)?.[0];
-    const prediction = report?.prediction;
-    if (!prediction) return;
-    const button = $("#shareGradingReportButton");
-    button.disabled = true;
-    button.textContent = "Making report image…";
-    try {
-      const action = await shareGradingReportImage({
-        item,
-        prediction,
-        score: reportScoreFromPrediction(prediction),
-        pregrade:
-          prediction.pregrade_score == null
-            ? null
-            : { status: "estimate", score: prediction.pregrade_score },
-        evidenceProfile: prediction.evidence_profile || null,
-        evidenceCount: report.evidence?.length || 0,
-        reportId: report.id,
-        reportDate: report.completed_at?.slice(0, 10),
-      });
-      toast(
-        action === "shared" ? "Report image shared" : "Report image downloaded",
-      );
-    } catch (error) {
-      if (error?.name !== "AbortError") toast("Sharing is unavailable");
-    } finally {
-      button.disabled = false;
-      button.textContent = "Share report";
-    }
-  });
-  $("#compareGradingReportsButton")?.addEventListener("click", () => {
-    const reports = state.gradingReports.get(item.uid) || [];
-    const [latest, previous] = reports;
-    if (!latest?.prediction || !previous?.prediction) return;
-    const latestGrade = latest.prediction.most_likely_grade;
-    const previousGrade = previous.prediction.most_likely_grade;
-    const change =
-      latestGrade == null || previousGrade == null
-        ? "At least one scan abstained, so a grade comparison is unavailable."
-        : `The most likely PSA outcome changed from ${previousGrade} to ${latestGrade}.`;
-    openSheet(
-      `<div class="sheet-heading"><div><h2 id="sheetTitle">Compare two scans</h2><p>${esc(item.name)}</p></div><button class="sheet-close" aria-label="Close">×</button></div><div class="info-copy"><p><strong>${esc(change)}</strong></p><p>Latest scan: ${esc(latest.completed_at?.slice(0, 10) || "date unavailable")} · ${latest.evidence.length} visible finding${latest.evidence.length === 1 ? "" : "s"}.</p><p>Previous scan: ${esc(previous.completed_at?.slice(0, 10) || "date unavailable")} · ${previous.evidence.length} visible finding${previous.evidence.length === 1 ? "" : "s"}.</p><p>Differences can come from lighting or angle. Mica does not silently replace your confirmed Collection estimate.</p></div>`,
-    );
-  });
   $("#removeCopyButton")?.addEventListener("click", () =>
     openDeleteCopySheet(item),
   );
@@ -11948,7 +11783,6 @@ async function saveCardAddDraft(
     if (savedCopyPricing.size > 50) savedCopyPricing.delete(savedCopyPricing.keys().next().value);
   }
   let digitalGradeWarning = false;
-  let digitalGradeSaved = false;
   let photoPending = Boolean(draft.photoRequired && !draft.photoDataUrl);
   if (draft.photoDataUrl) {
     try {
@@ -11972,7 +11806,6 @@ async function saveCardAddDraft(
           scanSessionId: visionAnalysis.scanSessionId,
           collectionItemId: itemId,
         });
-        digitalGradeSaved = true;
       }
     } catch {
       digitalGradeWarning = true;
@@ -11985,14 +11818,7 @@ async function saveCardAddDraft(
     return { itemId, staleSession: true };
   state.pendingCardAdd = null;
   if (closeAfterSave) closeSheet({ discardHistory: true });
-  if (notifyAfterSave && (!firstSingleCard || digitalGradeWarning || digitalGradeSaved))
-    toast(
-      digitalGradeWarning
-        ? "Card saved · digital grade can be retried"
-        : digitalGradeSaved
-          ? "Card and digital grade saved"
-          : "Added to your collection",
-    );
+  if (notifyAfterSave && !firstSingleCard) toast("Added to your collection");
   let refreshPending = false;
   const focusId = focusAfterSave && !firstSingleCard ? itemId : null;
   try {
@@ -12156,19 +11982,18 @@ export function openPositionSheet(card, options = {}) {
       <div class="field"><label for="positionState">Card type</label><select id="positionState" name="cardState"><option value="raw" ${initialState === "raw" ? "selected" : ""}>Raw</option><option value="graded" ${initialState === "graded" ? "selected" : ""}>Graded</option></select></div>
       <div class="field"><label for="positionQuantity" id="positionQuantityLabel">How many cards?</label><input id="positionQuantity" name="quantity" type="number" inputmode="numeric" min="1" max="99999" step="1" value="${esc(initialQuantity)}" required><small id="positionQuantityHelp">One record per slab.</small></div>
       <div class="field raw-position"><label for="positionCondition">Condition</label><select id="positionCondition" name="rawCondition"><option value="unknown" ${!prefill.rawCondition || prefill.rawCondition === "unknown" ? "selected" : ""}>Not sure yet</option><option value="near_mint" ${prefill.rawCondition === "near_mint" ? "selected" : ""}>Like new (Near Mint)</option><option value="lightly_played" ${prefill.rawCondition === "lightly_played" ? "selected" : ""}>Light wear (Lightly Played)</option><option value="moderately_played" ${prefill.rawCondition === "moderately_played" ? "selected" : ""}>Noticeable wear (Moderately Played)</option><option value="heavily_played" ${prefill.rawCondition === "heavily_played" ? "selected" : ""}>Heavy wear (Heavily Played)</option><option value="damaged" ${prefill.rawCondition === "damaged" ? "selected" : ""}>Damaged</option></select><small>Choose a condition for pricing.</small></div>
-      ${options.visionAnalysis ? `<div class="simple-note raw-position"><strong>Mica pregrade: ${esc(options.visionAnalysis.gradeRange || "unavailable")}</strong><br>Photo estimate · not a professional grade.</div>` : ""}
       <div class="field graded-position" hidden><label for="positionGrader">Grading company</label><select id="positionGrader" name="grader"><option value="">Choose grader</option>${MARKET_GRADERS.map((value) => `<option ${value === prefill.grader ? "selected" : ""}>${value}</option>`).join("")}</select></div>
       <div class="field graded-position" hidden><label for="positionGrade">Grade</label><input id="positionGrade" name="grade" type="number" inputmode="decimal" min="1" max="10" step="0.5" value="${esc(prefill.grade || "")}" placeholder="10"></div>
       <div class="field full graded-position" hidden><label for="positionQualifier">Slab label <span id="positionLabelHint" class="optional-label">Optional</span></label><input id="positionQualifier" name="gradeQualifier" maxlength="80" list="slabLabels" value="${esc(slabLabelInput(prefill.gradeQualifier, prefill.grader, prefill.grade))}" placeholder="Standard, Pristine, Black Label…"></div>
       <div class="field graded-position full" hidden><label for="positionCertification">Certification number <span class="optional-label">Optional</span></label><input id="positionCertification" name="certificationNumber" maxlength="120" autocomplete="off" value="${esc(prefill.certificationNumber || "")}"><small>User entered · not verified. Leading zeros are kept.</small></div>
-      ${options.visionAnalysis ? options.visionAnalysis.mode === "grade" ? `<div class="vision-prefill-note full"><strong>AI suggestion · confirm before saving</strong><span>Mica pregrade ${esc(options.visionAnalysis.gradeRange || "unavailable")} · ${esc(conditionLabel(options.visionAnalysis.condition))} · ${esc(confidenceLabel(options.visionAnalysis.confidence))}. This is not an official grade or condition guarantee.</span></div>` : '<p class="simple-note full">Read from photo · confirm the card and slab details.</p>' : ""}
+      ${options.visionAnalysis && options.visionAnalysis.mode !== "grade" ? '<p class="simple-note full">Read from photo · confirm the card and slab details.</p>' : ""}
       <details class="full intake-more" id="positionPurchaseDetails"><summary id="positionMoreSummary">Purchase details · optional</summary><div class="form-grid">
       <input id="positionAcquisitionMethod" name="acquisitionMethod" type="hidden" value="direct_purchase">
       <div class="field full acquisition-field" id="positionPaidField"><label for="positionTotalCost">Total paid</label><label for="positionCurrency">Currency</label><select id="positionCurrency" name="currency"><option value="USD" ${prefill.currency !== "EUR" ? "selected" : ""}>USD</option><option value="EUR" ${prefill.currency === "EUR" ? "selected" : ""}>EUR</option></select><div class="money-input"><span id="positionCurrencyMark">$</span><input id="positionTotalCost" name="totalAcquisitionCost" type="number" inputmode="decimal" min="0" step="0.01" value="${esc(initialTotal)}" placeholder="Not recorded"></div><input id="positionCostUnknown" type="checkbox" hidden><label class="field-choice"><input id="positionFree" type="checkbox"> No cost</label></div>
       <div class="field full"><label for="positionDate">Purchase date</label><input id="positionDate" name="transactionDate" type="date" max="${today}" value="${esc(initialDate)}"><input id="positionDateUnknown" type="checkbox" hidden></div><div class="field full"><label for="positionNotes">Notes <span class="optional-label">Optional</span></label><textarea id="positionNotes" name="notes" maxlength="10000" placeholder="A note about this copy or purchase…">${esc(prefill.notes || "")}</textarea></div></div></details>
       <p class="form-error" id="positionError" role="alert"></p>
     </div><div class="position-total"><span id="positionCostSummary">Total for 1 card</span><strong id="positionTotal">$0.00</strong></div><p class="unknown-basis-note" id="positionUnknownBasisNote" hidden>Add the missing purchase details later to see profit or loss.</p>
-    <div class="sheet-actions"><button class="secondary" type="button" id="positionCancel">Cancel</button><button class="primary" type="submit">Add card</button>${!options.visionAnalysis ? '<button class="secondary raw-position" type="submit" id="positionGradeFirst">Grade first</button>' : ""}</div></form>`);
+    <div class="sheet-actions"><button class="secondary" type="button" id="positionCancel">Cancel</button><button class="primary" type="submit">Add card</button></div></form>`);
   if (previewPhoto) $("#sheetContent .position-photo").src = previewPhoto;
   const form = $("#positionForm");
   // Purchase facts lead; existing identity controls remain editable and submit unchanged.
@@ -12424,26 +12249,17 @@ export function openPositionSheet(card, options = {}) {
     const submit =
       event.submitter || form.querySelector('button[type="submit"]');
     const submitLabel = submit.textContent;
-    submit.textContent =
-      submit.id === "positionGradeFirst" ? "Opening camera…" : "Adding…";
+    submit.textContent = "Adding…";
     try {
       if (
-        event.submitter?.id === "positionGradeFirst" &&
-        input.cardState === "raw"
-      ) {
-        state.pendingCardAdd = draft;
-        await beginDigitalGrading(null, "full");
-      } else {
-        if (
-          typeof __MICA_INTERNAL_CERTIFICATES__ !== "undefined" &&
-          __MICA_INTERNAL_CERTIFICATES__ &&
-          (form.internalFixtureSave || options.internalFixtureSave)
-        )
-          await (form.internalFixtureSave || options.internalFixtureSave)(
-            draft,
-          );
-        else await saveCardAddDraft(draft, options.visionAnalysis || null);
-      }
+        typeof __MICA_INTERNAL_CERTIFICATES__ !== "undefined" &&
+        __MICA_INTERNAL_CERTIFICATES__ &&
+        (form.internalFixtureSave || options.internalFixtureSave)
+      )
+        await (form.internalFixtureSave || options.internalFixtureSave)(
+          draft,
+        );
+      else await saveCardAddDraft(draft, options.visionAnalysis || null);
     } catch (error) {
       const queued = state.intakeQueue.find(
         (entry) => entry.key === options.queueEntryKey,
@@ -12479,11 +12295,9 @@ export function openPositionSheet(card, options = {}) {
       if (form.isConnected) {
         submits.forEach((button) => (button.disabled = false));
         submit.textContent = submitLabel;
-        renderGradingAvailability();
       }
     }
   });
-  renderGradingAvailability();
 }
 
 async function finishSavedCollectionChange(focusId, successMessage) {
@@ -12941,7 +12755,6 @@ function openGradingResultSheet(item) {
     <div class="field"><label for="gradingResultDate">Return date</label><input id="gradingResultDate" name="transactionDate" type="date" min="${esc(earliestReturn)}" max="${today}" value="${today}" required></div>
     <div class="field"><label for="gradingResultCost">Total grading cost</label><div class="money-input"><span>$</span><input id="gradingResultCost" name="totalGradingCost" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0.00" required></div><small>Include fees, shipping, insurance, and supplies for these ${item.quantity} card${item.quantity === 1 ? "" : "s"} as one total.</small></div>
     <div class="field full"><label for="gradingResultCert">Certification number <span class="optional-label">Optional</span></label><input id="gradingResultCert" name="certificationNumber" maxlength="120" autocomplete="off"><small>${item.quantity === 1 ? "Printed on the returned graded case." : "If the numbers are different, keep each graded card in a separate saved entry."}</small></div>
-    <div class="field full"><label for="gradingResultProof">Label photo or PDF <span class="optional-label">Optional</span></label><input id="gradingResultProof" name="proof" type="file" accept="image/jpeg,image/png,image/webp,application/pdf"><small>Private PSA research proof · review required · 10 MB max.</small></div>
     <div class="field full"><label for="gradingResultNotes">Notes <span class="optional-label">Optional</span></label><textarea id="gradingResultNotes" name="notes" maxlength="10000" placeholder="Submission or return details"></textarea></div>
     <p class="form-error" id="gradingResultError" role="alert">${basisReady ? "" : "Add the missing amount paid first so Mica can keep an honest purchase history."}</p>
   </div><div class="warning-panel"><strong>All ${item.quantity} current card${item.quantity === 1 ? "" : "s"} will become professionally graded.</strong><p>${esc(batchNote)} Grading cost is shared across these copies; purchase history is kept.</p></div><div class="sheet-actions"><button class="secondary" type="button" id="gradingResultCancel">Cancel</button><button class="primary" type="submit" ${basisReady ? "" : "disabled"}>Save grade</button></div></form>`);
@@ -12995,58 +12808,7 @@ function openGradingResultSheet(item) {
         totalGradingCost: total,
         idempotencyKey: crypto.randomUUID(),
       });
-      const report =
-        (state.gradingReports.get(item.uid) || []).find(
-          (candidate) => candidate.prediction?.estimate_status === "confirmed",
-        ) || state.gradingReports.get(item.uid)?.[0];
-      let outcomeLinked = false;
-      let proofAttached = false;
-      if (report?.id) {
-        try {
-          let proof = null;
-          if (data.proof instanceof File && data.proof.size > 0) {
-            try {
-              proof = await uploadGradingOutcomeProof(supabase, {
-                scanSessionId: report.id,
-                file: data.proof,
-              });
-              proofAttached = true;
-            } catch (proofError) {
-              console.warn("[grading-outcome] proof upload unavailable", {
-                name: proofError?.name === "AbortError" ? "AbortError" : "Error",
-              });
-            }
-          }
-          await recordProfessionalGradingOutcome(supabase, {
-            scanSessionId: report.id,
-            collectionItemId: item.uid,
-            grader: normalizedGrader,
-            returnedGrade: psaOutcome?.returnedGrade ?? normalizedGrade,
-            outcomeKind: psaOutcome?.outcomeKind || "numeric",
-            returnedLabel: psaOutcome?.returnedLabel || String(normalizedGrade),
-            qualifier: psaOutcome?.qualifier || null,
-            noGradeCode: psaOutcome?.noGradeCode || null,
-            submissionDate: activeSubmission?.submittedAt || null,
-            returnDate: data.transactionDate,
-            certificationNumber: data.certificationNumber || null,
-            proofStoragePath: proof?.path || null,
-            proofSha256: proof?.sha256 || null,
-          });
-          outcomeLinked = true;
-        } catch (outcomeError) {
-          console.warn("[grading-outcome] report comparison unavailable", {
-            name: outcomeError?.name === "AbortError" ? "AbortError" : "Error",
-          });
-        }
-      }
-      await finishSavedCollectionChange(
-        item.uid,
-        proofAttached
-          ? "Returned grade recorded · private proof attached for review"
-          : outcomeLinked
-            ? "Returned grade recorded · digital estimate linked for evaluation"
-            : "Returned grade recorded · purchase history preserved",
-      );
+      await finishSavedCollectionChange(item.uid, "Returned grade recorded · purchase history preserved");
     } catch (error) {
       const message = String(error.message || "");
       $("#gradingResultError").textContent = message.includes(
@@ -13669,15 +13431,14 @@ function openFilterSheet() {
   cardType.value = ["Raw", "Graded", "Sealed"].includes(state.conditionFilter) ? state.conditionFilter : state.conditionFilter ? "Raw" : "";
   const syncTypeFields = () => {
     conditionField.hidden = cardType.value !== "Raw";
-    $("#sheetGrader").closest(".field").hidden = ["Raw", "Sealed"].includes(cardType.value);
+    const hideGrades = ["Raw", "Sealed"].includes(cardType.value);
+    $("#sheetGrader").closest(".field").hidden = hideGrades;
     const grade = $("#sheetGrade");
     const selected = grade.value;
-    const applicable = source.filter(item => cardType.value === "Graded" ? item.gradingCompany : cardType.value === "Raw" ? !item.gradingCompany && item.cardState !== "sealed" : true);
-    const values = [...new Set(applicable.map(item => item.grade || item.digitalGrade?.predictedGrade || item.digitalGrade?.low).filter(Boolean).map(String))].sort((a,b) => Number(b)-Number(a));
+    const values = [...new Set(source.filter(item => item.gradingCompany && item.grade).map(item => String(item.grade)))].sort((a,b) => Number(b)-Number(a));
     grade.innerHTML = '<option value="">Every grade</option>' + values.map(value => `<option>${esc(value)}</option>`).join("");
     grade.value = values.includes(selected) ? selected : "";
-    grade.closest(".field").hidden = cardType.value === "Sealed";
-    grade.previousElementSibling.textContent = cardType.value === "Raw" ? "Digital estimate" : cardType.value === "Graded" ? "Grade" : "Grade or digital estimate";
+    grade.closest(".field").hidden = hideGrades;
   };
   cardType.addEventListener("change", syncTypeFields);
   syncTypeFields();
@@ -13746,7 +13507,7 @@ function openFilterSheet() {
     state.locationFilter = "";
     state.languageFilter = $("#sheetLanguage").value;
     state.graderFilter = ["Raw", "Sealed"].includes(cardType.value) ? "" : $("#sheetGrader").value;
-    state.gradeFilter = cardType.value === "Sealed" ? "" : $("#sheetGrade").value;
+    state.gradeFilter = ["Raw", "Sealed"].includes(cardType.value) ? "" : $("#sheetGrade").value;
     state.performanceFilter = $("#sheetPerformance").value;
     state.movementFilter = $("#sheetMovement").value;
     state.coverageFilter = $("#sheetCoverage").value;
@@ -18190,23 +17951,6 @@ function openInfo(kind) {
   );
 }
 
-function renderGradingAvailability() {
-  const held = state.gradingCapability && state.gradingCapability !== "active";
-  const launch = $("#digitalGraderButton");
-  if (launch) {
-    launch.disabled = Boolean(held);
-    $("strong", launch).textContent = held ? "Currently unavailable" : "Open the camera";
-    $("em", launch).textContent = held ? "Your saved reports are still available" : "Photo estimate · not a professional grade";
-    $("b", launch).textContent = held ? "" : "Start scan →";
-  }
-  $$("[data-digital-grade], [data-continue-grading], #positionGradeFirst").forEach(button => {
-    button.disabled = Boolean(held);
-    if (button.matches("[data-digital-grade]")) button.hidden = Boolean(held);
-    if (held) button.title = "Digital grading is currently unavailable";
-    else button.removeAttribute("title");
-  });
-}
-
 async function requireDigitalGrading(refresh = false) {
   const owner = state.session?.user?.id, version = sessionLoadVersion;
   if (!accountRequestIsCurrent(owner, version)) return false;
@@ -18235,7 +17979,6 @@ async function refreshCapabilityStatus() {
     if (!response.ok) throw new Error("Connection check unavailable");
     if (!accountRequestIsCurrent(owner, version)) return;
     state.gradingCapability = capabilities.vision?.grading || "unavailable";
-    renderGradingAvailability();
     state.actionCenter.capabilities = {
       ...state.actionCenter.capabilities,
       ...(capabilities.notifications || {}),
@@ -18270,7 +18013,6 @@ async function refreshCapabilityStatus() {
   } catch {
     if (!accountRequestIsCurrent(owner, version)) return;
     state.gradingCapability = null;
-    renderGradingAvailability();
     [
       "catalogConnectionState",
       "pricingConnectionState",
@@ -18300,14 +18042,6 @@ function openAutomationInfo(kind) {
         "Mica already accepts a photo, extracts visible identity details, searches the catalog, and requires the user to confirm the exact printing before anything is saved.",
       connection:
         "Finish Vercel AI Gateway billing verification. Vercel OIDC supplies server authentication in production; local development can use the server-only AI_GATEWAY_API_KEY. No key is exposed to the browser.",
-    },
-    grading: {
-      title: "Raw grade estimate",
-      state: "Code complete · connection required",
-      summary:
-        "Mica uses four guided views and returns a conservative grade range, confidence, visible evidence, and photo-quality warnings. It remains an estimate, not an official grade.",
-      connection:
-        "Use the same Vercel AI Gateway connection as card identification. One connection activates both features; a separate ChatGPT console or separate Claude account is not needed.",
     },
     pricing: {
       title: "Automatic market data",
@@ -18421,7 +18155,7 @@ function localActionSnapshot() {
     })),
     gradingSubmissions,
     listings,
-  });
+  }).filter(action => action.kind !== "grading_opportunity");
 }
 
 async function refreshActionCenter({ persist = true } = {}) {
@@ -18564,7 +18298,6 @@ function notificationKindLabel(kind) {
     coverage_loss: "Pricing coverage",
     stale_data: "Stale data",
     collection_goal: "Collection goals",
-    grading_opportunity: "Grading opportunities",
     grading_status: "Grading status",
     listing_review: "Listing reviews",
     inventory_aging: "Inventory age",
@@ -18597,6 +18330,7 @@ function openNotificationPreferencesSheet() {
   const pushAvailable = capabilities.webPush === "configured_unverified";
   const optionalEnabled = preferences.channels.email || preferences.channels.webPush;
   const kindControls = actionRuleKinds()
+    .filter((kind) => kind !== "grading_opportunity")
     .map(
       (kind) =>
         `<label class="notification-kind"><input type="checkbox" name="mutedKind" value="${kind}" ${preferences.mutedKinds.includes(kind) ? "" : "checked"}><span>${esc(notificationKindLabel(kind))}</span></label>`,
@@ -18738,7 +18472,9 @@ function openNotificationPreferencesSheet() {
       dailyCap: data.get("dailyCap"),
       cooldownHours: preferences.cooldownHours,
       mutedKinds: actionRuleKinds().filter(
-        (kind) => !data.getAll("mutedKind").includes(kind),
+        (kind) => kind === "grading_opportunity"
+          ? preferences.mutedKinds.includes(kind)
+          : !data.getAll("mutedKind").includes(kind),
       ),
     });
     setSaving(true);
@@ -20323,9 +20059,10 @@ function renderBusinessReview() {
     const now = Date.now();
     const durableActions = state.actionCenter.items.filter(
       (item) =>
-        item.status === "open" ||
-        (item.status === "snoozed" &&
-          new Date(item.snoozedUntil || 0).getTime() <= now),
+        item.kind !== "grading_opportunity" &&
+        (item.status === "open" ||
+          (item.status === "snoozed" &&
+            new Date(item.snoozedUntil || 0).getTime() <= now)),
     );
     briefButton.disabled = !actions.length;
     briefButton.textContent = actions.length
@@ -20439,6 +20176,7 @@ function applyPendingActionDestination() {
   pendingActionDestinationApplied = true;
   const action = state.actionCenter.items.find(
     (candidate) =>
+      candidate.kind !== "grading_opportunity" &&
       (!id ||
         candidate.destination?.id === id ||
         candidate.subject?.id === id) &&
@@ -20914,12 +20652,6 @@ function renderInsights() {
         .join("")
     : '<div class="data-boundary"><strong>No cards yet</strong><p>Add a card and what you paid to start seeing collection insights.</p></div>';
   renderInventoryHealth();
-  const rawCount = state.items
-    .filter((item) => item.cardState !== "sealed" && !item.gradingCompany)
-    .reduce((sum, item) => sum + Number(item.quantity || 0), 0);
-  $("#batchGradingCount").textContent = rawCount
-    ? `${rawCount} ungraded card${rawCount === 1 ? "" : "s"} available`
-    : "Add an ungraded card to begin";
   const recent = state.items
     .flatMap((item) =>
       (item.transactions || []).map((transaction) => ({ item, transaction })),
@@ -22205,36 +21937,33 @@ function nextImageSource(image) {
   return true;
 }
 
-async function openGradingResearchConsent() {
-  let current = { consented: false };
-  try {
-    current = await loadGradingResearchConsent(supabase);
-  } catch {}
-  openSheet(
-    `<div class="sheet-heading"><div><h2 id="sheetTitle">Help improve digital grading</h2><p>Optional research consent · separate from normal grading</p></div><button class="sheet-close" aria-label="Close">×</button></div><div class="info-copy"><p><strong>Normal grading does not save your card photos.</strong> Mica keeps measurements, findings, and an image hash after the report is made.</p><p>If you opt in, future prepared grading captures may be stored privately to train and test condition models. When you later provide a verified PSA return, that outcome may be linked to the same physical card for accuracy evaluation. Captures and outcomes are never public or shared with other accounts.</p><p>You can turn this off later. Turning it off deletes retained captures and removes their training eligibility.</p></div><label class="field-choice research-consent-choice"><input id="gradingResearchConsentCheck" type="checkbox" ${current.consented ? "checked" : ""}> I voluntarily allow future grading captures and verified PSA outcomes to be used privately under consent version mica-grading-research-v2.</label><p class="legal-copy">This setting does not make an estimate more accurate today and is not required to use digital grading.</p><p class="form-error" id="gradingResearchConsentError" role="alert"></p><div class="sheet-actions"><button class="secondary" id="gradingResearchCancel" type="button">Cancel</button><button class="primary" id="gradingResearchSave" type="button">Save choice</button></div>`,
-  );
-  $("#gradingResearchCancel").addEventListener("click", closeSheet);
-  $("#gradingResearchSave").addEventListener("click", async () => {
-    const button = $("#gradingResearchSave");
-    const consented = $("#gradingResearchConsentCheck").checked;
+// Existing participants can still withdraw consent while new enrollment is closed.
+function openPhotoResearchWithdrawal() {
+  const owner = state.session?.user?.id, version = sessionLoadVersion;
+  if (!owner || !state.gradingResearchConsent) return;
+  openSheet(`<div class="sheet-heading"><h2 id="sheetTitle">Withdraw consent?</h2><button class="sheet-close" aria-label="Close">×</button></div>
+    <p>This deletes the photos saved for research and stops future use of your photos and results for research. Your collection stays intact.</p>
+    <p id="researchError" role="alert" class="form-error"></p>
+    <div class="sheet-actions"><button type="button" class="secondary" id="keepConsent">Cancel</button><button type="button" class="primary" id="withdrawConsent">Withdraw consent</button></div>`);
+  $("#keepConsent").addEventListener("click", closeSheet);
+  $("#withdrawConsent").addEventListener("click", async ({ currentTarget: button }) => {
+    if (!accountRequestIsCurrent(owner, version) || button.disabled) return;
     button.disabled = true;
-    button.textContent = "Saving…";
+    button.textContent = "Withdrawing…";
     try {
-      await saveGradingResearchConsent(supabase, consented);
-      state.gradingResearchConsent = consented;
-      $("#gradingResearchConsentState").textContent = consented ? "On" : "Off";
-      $("#gradingResearchConsentHelp").textContent = consented
-        ? "On · future captures may be retained only when the scan also uses research mode"
-        : "Off · normal grading photos are deleted after analysis";
-      closeSheet();
-      toast(
-        consented ? "Research consent turned on" : "Research consent revoked",
-      );
-    } catch (error) {
+      await saveGradingResearchConsent(supabase, false);
+      if (!accountRequestIsCurrent(owner, version)) return;
+      state.gradingResearchConsent = false;
+      $("#withdrawPhotoResearch").hidden = true;
+      if (button.isConnected) closeSheet();
+      toast("Research consent withdrawn");
+    } catch {
+      if (!accountRequestIsCurrent(owner, version)) return;
+      const message = "Couldn’t finish withdrawing consent. Please try again.";
+      if (!button.isConnected) return toast(message);
       button.disabled = false;
-      button.textContent = "Save choice";
-      $("#gradingResearchConsentError").textContent =
-        error.message || "This choice could not be saved.";
+      button.textContent = "Retry";
+      $("#researchError").textContent = message;
     }
   });
 }
@@ -22271,15 +22000,15 @@ function clearCollectionFilters() {
 function bindEvents() {
   $("#otherAlertSettings")?.addEventListener("click", openNotificationPreferencesSheet);
   const secondarySettings = $("#profileCollectionTools");
-  if (secondarySettings) for (const id of ["collectionInsights", "advancedSettings", "gradingCalibration"])
-    secondarySettings.append($("#" + id));
-  for (const id of ["collectionInsights", "advancedSettings", "gradingCalibration"]) {
-    const panel = $("#" + id);
-    const summary = panel?.querySelector(":scope > summary");
+  $("#withdrawPhotoResearch").addEventListener("click", openPhotoResearchWithdrawal);
+  const insights = $("#collectionInsights");
+  if (secondarySettings && insights) {
+    secondarySettings.append(insights);
+    const summary = insights.querySelector(":scope > summary");
     summary?.addEventListener("click", (event) => {
-      if (panel.classList.contains("secondary-panel")) return;
+      if (insights.classList.contains("secondary-panel")) return;
       event.preventDefault();
-      openSecondaryPanel(panel, summary.textContent.trim());
+      openSecondaryPanel(insights, summary.textContent.trim());
     });
   }
   document.addEventListener(
@@ -22415,9 +22144,6 @@ function bindEvents() {
   $("#bulkDoneButton").addEventListener("click", () => setBulkMode(false));
   $("#bulkOrganizeButton").addEventListener("click", openBulkOrganizeSheet);
   $("#bulkShareButton").addEventListener("click", openSelectedShareSheet);
-  $("#bulkGradeButton").addEventListener("click", () =>
-    openBatchGradingPlanner(state.bulkSelected),
-  );
   $("#bulkSelectShown").addEventListener("click", () => {
     const allShown =
       state.visiblePositionIds.length &&
@@ -22450,27 +22176,6 @@ function bindEvents() {
     "click",
     () => void openAutoCapture(),
   );
-  $("#digitalGraderButton").addEventListener(
-    "click",
-    () => void openDigitalGrader(),
-  );
-  $("#gradingActivity").addEventListener("click", (event) => {
-    const refresh = event.target.closest("[data-refresh-grading-activity]");
-    if (refresh) {
-      void refreshGradingActivity();
-      return;
-    }
-    const reportButton = event.target.closest("[data-open-grading-report]");
-    if (reportButton) {
-      openGradingActivityReport(reportButton.dataset.openGradingReport);
-      return;
-    }
-    const continueButton = event.target.closest("[data-continue-grading]");
-    if (continueButton) {
-      continueGradingActivity(continueButton.dataset.continueGrading);
-      return;
-    }
-  });
   $("#legacyCameraButton").addEventListener(
     "click",
     () => void openCardCamera(),
@@ -22491,7 +22196,6 @@ function bindEvents() {
   $("#reviewIntakeQueue").addEventListener("click", openBatchIntakeSheet);
   $("#sharePortfolioButton").addEventListener("click", openSharePortfolioSheet);
   $("#insuranceReportButton").addEventListener("click", openInsuranceReport);
-  $("#batchGradingButton").addEventListener("click", openBatchGradingPlanner);
   $("#portfolioBriefButton").addEventListener(
     "click",
     explainPortfolioPriorities,
@@ -22585,10 +22289,6 @@ function bindEvents() {
   $("#profileDisplayCurrency")?.addEventListener("change", () => void persistWorkflowDefaults());
   $("#retryDisplayFx").addEventListener("click", () => void loadDisplayFx());
   $("#retryPortfolio").addEventListener("click", () => void refreshLivePricing());
-  $("#gradingResearchConsentButton")?.addEventListener(
-    "click",
-    () => void openGradingResearchConsent(),
-  );
   $("#moreButton").addEventListener("click", () => {
     if (!requireAccountData()) return;
     openSheet(
@@ -22696,7 +22396,7 @@ function openAuthLegal(kind) {
   } else {
     title.textContent = "Mica terms";
     content.innerHTML =
-      "<p>Mica is a collection and decision-support tool. Prices, grading estimates, sale plans, and trade comparisons are references—not appraisals, guarantees, or financial advice.</p><p>You are responsible for confirming card identity, condition, authenticity, provider prices, fees, and transaction details before acting.</p><p>Do not use Mica to violate marketplace, data-provider, or intellectual-property terms.</p>";
+      "<p>Mica is a collection and decision-support tool. Prices, sale plans, and trade comparisons are references—not appraisals, guarantees, or financial advice.</p><p>You are responsible for confirming card identity, condition, authenticity, provider prices, fees, and transaction details before acting.</p><p>Do not use Mica to violate marketplace, data-provider, or intellectual-property terms.</p>";
   }
   dialog.showModal();
 }
@@ -23339,21 +23039,6 @@ function ensureProfileAccount() {
     if (domain) span.replaceChildren(accountLabel.slice(0, domain), document.createElement("wbr"), accountLabel.slice(domain));
     else span.textContent = accountLabel;
   }
-  let pilotButton = $("#gradingPilotReviewButton");
-  const pilotRole = gradingPilotRole();
-  if (pilotRole && !pilotButton) {
-    pilotButton = document.createElement("button");
-    pilotButton.id = "gradingPilotReviewButton";
-    pilotButton.type = "button";
-    pilotButton.className = "profile-admin";
-    pilotButton.innerHTML =
-      "<span>PSA accuracy review<small>Independent proof and condition labels</small></span><strong>Open</strong>";
-    $("#accountSettings").append(pilotButton);
-  } else if (!pilotRole && pilotButton) {
-    pilotButton.remove();
-    pilotButton = null;
-  }
-  if (pilotButton) pilotButton.onclick = openGradingPilotReview;
   let button = $("#signOutButton");
   if (!button) {
     button = document.createElement("button");
@@ -23794,6 +23479,7 @@ async function applySession(session) {
     state.gradingCalibration = [];
     state.gradingCalibrationStatus = session ? "idle" : "ready";
     state.gradingResearchConsent = false;
+    $("#withdrawPhotoResearch").hidden = true;
     state.preferences = {
       tradeValuePercent: 90,
       quickSalePercent: 80,
@@ -23921,17 +23607,11 @@ async function applySession(session) {
     appEventsBound = true;
   }
   ensureProfileAccount();
-  void refreshGradingCalibration();
   void loadGradingResearchConsent(supabase)
     .then((consent) => {
-      if (state.session?.user?.id !== ownerId) return;
+      if (!accountRequestIsCurrent(ownerId, loadVersion)) return;
       state.gradingResearchConsent = consent.consented;
-      $("#gradingResearchConsentState").textContent = consent.consented
-        ? "On"
-        : "Off";
-      $("#gradingResearchConsentHelp").textContent = consent.consented
-        ? "On · future grading captures can be retained privately for research"
-        : "Off · normal grading photos are deleted after analysis";
+      $("#withdrawPhotoResearch").hidden = !consent.consented;
     })
     .catch(() => {});
   state.items = [];

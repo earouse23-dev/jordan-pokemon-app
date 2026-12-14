@@ -123,7 +123,8 @@ test("card details preserve uncertainty and keyboard-open tools across refreshes
   await expect(page.locator(".owned-banner")).toContainText(
     "Current price unavailable",
   );
-  for (const tool of ["prices", "grading", "purchases", "attachments"]) {
+  await expect(page.locator('[data-detail-tool="grading"]')).toHaveCount(0);
+  for (const tool of ["prices", "purchases", "attachments"]) {
     await expect(
       page.locator(`[data-detail-tool="${tool}"]`),
     ).not.toHaveAttribute("open", "");

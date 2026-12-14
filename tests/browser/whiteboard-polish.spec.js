@@ -72,8 +72,9 @@ test('type and condition filters retain exact saved choices without mixing slab 
  await expect(page.locator('#sheetCardType')).toHaveValue('Raw');
  await expect(page.locator('#sheetCondition')).toHaveValue('Near Mint');
  await expect(page.locator('#sheetGrader')).toBeHidden();
- await expect(page.getByLabel('Digital estimate',{exact:true})).toBeVisible();
- await expect(page.locator('#sheetGrade option')).toHaveText(['Every grade','8']);
+ await expect(page.getByLabel('Digital estimate',{exact:true})).toHaveCount(0);
+ await expect(page.locator('#sheetGrade')).toBeHidden();
+ await expect(page.locator('#sheetGrade option')).toHaveText(['Every grade','10']);
  await page.locator('#sheetCardType').selectOption('Graded');
  await expect(page.locator('#sheetCondition')).toBeHidden();
  await expect(page.locator('#sheetGrader')).toBeVisible();
