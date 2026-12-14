@@ -2883,6 +2883,45 @@ async function openPreviewSlab(page, {copy,compact}) {
   },{copy,compact});
 }
 
+test("a missing cover uses the matching portfolio artwork without changing the saved card", async ({ page }) => {
+  await setup(page);
+  const icon = "./icons/icon.svg";
+  const art = "https://images.pkmnprices.com/mica-test/25.webp";
+  const { copy, compact } = previewSlab({ ...gradedCopy("a"), image: icon, thumb: icon });
+  const { uid, name, set, number } = copy;
+  const holding = { uid, name, set, number, thumb: art, currency: "USD", quantity: 1, total: 885 };
+  await page.route(art, route => route.fulfill({
+    contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="280"><rect width="200" height="280" fill="green"/></svg>',
+  }));
+  const render = (change = {}, cover = {}, snapshot = compact) =>
+    page.evaluate(({ item, view }) => {
+      const a = globalThis.fixtureCopyApp;
+      a.state.items = [item];
+      a.state.portfolioView = view;
+      a.renderCollection();
+      return document.querySelector(".ledger-row .card-thumb").getAttribute("src");
+    }, { item: { ...copy, ...change }, view: { ...snapshot,
+      dashboard: { nativePerformance: [], holdings: [{ ...holding, ...cover }] } } });
+  expect(await render({ grade: "8" })).toBe(icon);
+  expect(await render({ edition: "first_edition" })).toBe(icon);
+  expect(await render({}, { uid: copyIds.b })).toBe(icon);
+  expect(await render({}, { number: "099/100" })).toBe(icon);
+  expect(await render({}, { thumb: "https://example.test/private.webp" })).toBe(icon);
+  expect(await render({}, {}, { displayPricing: [] })).toBe(icon);
+  const ownImage = "https://assets.tcgdex.net/en/test/25/high.webp";
+  await page.route(ownImage, route => route.fulfill({ path: "icons/icon.svg" }));
+  expect(await render({ image: ownImage })).toBe(ownImage);
+  expect(await render()).toBe(art);
+  await page.locator(".ledger-row [data-open-position]").click();
+  await expect(page.locator(".detail-image img")).toHaveAttribute("src", art);
+  await expect(page.locator("#inspectArtwork")).toBeVisible();
+  expect(await page.evaluate(() => {
+    const { image, thumb } = globalThis.fixtureCopyApp.state.items[0];
+    return [image, thumb];
+  })).toEqual([icon, icon]);
+});
+
 test("saved quote expands to every slab sale, survives offline reopen and never crosses a label or owner",async({page})=>{
   await setup(page);
   const fixture = previewSlab({...gradedCopy("a"),grade:"9"});
