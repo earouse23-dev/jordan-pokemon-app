@@ -1,4 +1,5 @@
 """Refresh the attributed CardTrack auction references before a reviewed release."""
+import argparse
 import csv
 import io
 import json
@@ -8,7 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 BASE = "https://cardtrack.com/data/"
 OUTPUT = Path(__file__).resolve().parents[1] / "lib/auction-references.json"
@@ -20,6 +21,7 @@ EDITION_HOLOS = {
     "Neo Revelation": {"2", "65"}, "Gym Heroes": {"14"},
 }
 VENUES = {"Fanatics Collect", "Goldin", "Alt", "Heritage Auctions", "PWCC", "eBay"}
+DEFAULT_VENUES = ("Alt", "Heritage Auctions")
 
 
 # English retail expansion identifiers. Unmarked rows are accepted only when
@@ -31,7 +33,7 @@ SET_IDS = {
     "Next Destinies": "bw4", "Dragons Exalted": "bw6", "Furious Fists": "xy3",
     "Double Crisis": "dc1", "Majestic Dawn": "dp5", "Great Encounters": "dp4",
     "Legends Awakened": "dp6", "Rising Rivals": "pl2", "Arceus": "pl4",
-    "Platinum": "pl1", "Call of Legends": "col1", "Diamond & Pearl": "dp1",
+    "Platinum": "pl1", "Call of Legends": "col1", "Diamond & Pearl": "dp1", "Skyridge": "ecard3",
 }
 # Additional numbered register entries whose original English lots identify
 # the printing independently of the rankings, including reverse holos.
@@ -40,13 +42,18 @@ RAYQUAZA_REPORT = "https://www.cgccards.com/news/article/15580/rayquaza-gold-sta
 RAYQUAZA_LOT = "https://www.fanaticscollect.com/premier/2e2a0268-92b2-11f1-b9c1-0a58a9feac02"
 
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 @lru_cache(maxsize=160)
 def catalog_card(identifier):
     if catalog_card.cache_info().misses > 160:
         raise ValueError("Catalog cross-check budget exceeded")
     request = Request("https://api.tcgdex.net/v2/en/cards/" + identifier, headers={"User-Agent": "Mica auction identity review"})
     try:
-        with urlopen(request, timeout=10) as response:
+        with build_opener(NoRedirect).open(request, timeout=10) as response:
             content = response.read(150_001)
     except HTTPError as err:
         if err.code == 404:
@@ -69,10 +76,20 @@ def matched_card(set_name, card_name, number, set_ids):
     normalized = set_key(set_name)
     if normalized not in set_ids:
         return None
-    identifier = set_ids[normalized] + "-" + number.upper()
+    number = number.upper()
+    # Skyridge's numbered holo series uses H9 in the ranking and H09 in TCGdex.
+    if set_ids[normalized] == "ecard3" and re.fullmatch(r"H[1-9]", number):
+        number = "H0" + number[1]
+    identifier = set_ids[normalized] + "-" + number
     card = catalog_card(identifier)
-    if (not card or card.get("id") != identifier or card.get("localId", "").upper() != number.upper() or
-            set_key(card["set"]["name"]) != normalized or name_key(card_name) != name_key(card["name"])):
+    if (not card or card.get("id") != identifier or card.get("localId", "").upper() != number or
+            set_key(card["set"]["name"]) != normalized or card["set"].get("id", set_ids[normalized]) != set_ids[normalized]):
+        return None
+    # The catalog sometimes puts LV.X in the stage and rarity instead of the name.
+    if (card.get("stage") == "LEVEL-UP" and card.get("rarity") == "Rare Holo LV.X"
+            and card_name.endswith(" LV.X") and not card["name"].endswith(" LV.X")):
+        card_name = card_name.removesuffix(" LV.X")
+    if name_key(card_name) != name_key(card["name"]):
         return None
     return card
 
@@ -124,14 +141,18 @@ def register_printing(row):
     if not card or dex_id.casefold() != card["id"].casefold():
         return None
     if source == RAYQUAZA_REPORT and key == "ex8-107" and grade == ("CGC", "10", "pristine") and row["date"] == "2026-08-28" and float(row["price_usd"]) == 1020000:
+        if row["venue"] != "Fanatics Collect":
+            return None
         source = RAYQUAZA_LOT
     elif parsed.hostname == "comics.ha.com" and parsed.path.startswith("/itm/"):
-        if "holo" not in parsed.path or (finish == "reverse_holofoil") != ("reverse-holo" in parsed.path):
+        if row["venue"] != "Heritage Auctions" or "holo" not in parsed.path or (finish == "reverse_holofoil") != ("reverse-holo" in parsed.path):
             return None
     elif parsed.hostname == "www.fanaticscollect.com" and parsed.path.startswith(("/weekly/", "/premier/")):
-        if "holo" not in parsed.path or not single_standard_holo(card):
+        if row["venue"] != "Fanatics Collect" or "holo" not in parsed.path or not single_standard_holo(card):
             return None
-    elif key == "base1-4" and edition == "first_edition" and grade[0] == "PSA":
+    elif (key == "base1-4" and edition == "first_edition" and grade[0] == "PSA"
+          and parsed.hostname == {"Goldin": "www.dexerto.com", "Heritage Auctions": "cllct.com",
+                                  "PWCC": "edition.cnn.com"}.get(row["venue"])):
         source = BASE + "record-sales"
     else:
         return None
@@ -140,10 +161,15 @@ def register_printing(row):
 
 
 def dataset(path):
+    if path not in {"top-100/data.csv", "record-sales/records.csv"}:
+        raise ValueError("Unknown auction export")
     url = BASE + path
-    with urlopen(Request(url, headers={"User-Agent": "Mica auction reference refresh"}), timeout=20) as response:
+    with build_opener(NoRedirect).open(Request(url, headers={"User-Agent": "Mica auction reference refresh"}), timeout=20) as response:
+        if response.status != 200 or response.headers.get_content_type() != "text/csv":
+            raise ValueError("Expected a complete auction table")
         content = response.read(1_000_001).decode("utf-8-sig")
-    if len(content.encode()) > 1_000_000 or "CC-BY 4.0" not in content[:1000]:
+    if len(content.encode()) > 1_000_000 or not any(
+            line.startswith("#") and re.search(r"\bCC-BY 4\.0\b", line) for line in content[:1000].splitlines()):
         raise ValueError("Unexpected dataset or missing license")
     return content, csv.DictReader(io.StringIO("\n".join(line for line in content.splitlines() if not line.startswith("#"))))
 
@@ -152,9 +178,14 @@ def valid_date(value):
     return date.fromisoformat(value).isoformat()
 
 
-def retain_results(current, previous):
+def retain_results(current, previous, *, results_only=False):
     if current["periodEnd"] < previous["periodEnd"]:
         raise ValueError("Refusing to replace a newer auction snapshot")
+    # A venue-specific update appends missing results to the existing archive.
+    # Its ranking statistics span other markets. Keep the last full summary
+    # and its actual period, including for cards absent from this download.
+    if results_only:
+        current, previous = previous, current
     indexed = {printing_key(row): row for row in current["contexts"]}
     for old in previous["contexts"]:
         item = indexed.get(printing_key(old))
@@ -175,20 +206,29 @@ def retain_results(current, previous):
     return current
 
 
-def build():
+def build(*, venues=DEFAULT_VENUES):
+    if venues is not None and (not venues or not set(venues) <= VENUES):
+        raise ValueError("Unknown auction venue")
+    allowed = VENUES if venues is None else set(venues)
     metadata, rows = dataset("top-100/data.csv")
     window = re.search(r"sales (\d{4}-\d\d-\d\d) to (\d{4}-\d\d-\d\d)", metadata)
     if not window:
         raise ValueError("Unrecognized sale window")
+    start, end = valid_date(window[1]), valid_date(window[2])
+    if start > end:
+        raise ValueError("Invalid sale window")
     contexts = []
     for row in rows:
+        if row["last_sale_venue"] not in allowed:
+            continue
         link = urlsplit(row["url"])
-        number = re.search(r"-([a-z]*[0-9]+[a-z]?)$", link.path, re.I)
+        number = re.fullmatch(r"/(?:pokemon/)?card/[a-z0-9-]+/[a-z0-9-]+-([a-z]*[0-9]+[a-z]?)", link.path, re.I)
         if link.scheme != "https" or link.netloc != "cardtrack.com" or link.query or link.fragment or not number:
             continue
-        if row["language"] != "English" or row["grade"] != "PSA 10" or row["last_sale_venue"] not in VENUES:
+        if row["language"] != "English" or row["grade"] != "PSA 10":
             continue
         number = number[1].upper()
+        name = row["card"]
         identity = {}
         edition, finish = "unlimited", "reverse_holofoil"
         if not row["printing"]:
@@ -197,20 +237,33 @@ def build():
                 continue
             finish = "holofoil"
             identity = dict(catalogId=card["id"], grader="PSA", grade="10", qualifier="", language="en")
+            if name_key(name) != name_key(card["name"]):
+                identity["sourceName"], name = name, card["name"]
+            if number != card["localId"].upper():
+                identity["sourceNumber"], number = number, card["localId"].upper()
         elif row["printing"] != "Reverse Holo":
             if row["printing"] not in {"1st Edition", "Shadowless"} or number not in EDITION_HOLOS.get(row["set"], set()):
                 continue
             edition = "first_edition" if row["printing"] == "1st Edition" else "shadowless"
             finish = "holofoil"
-        count, amount, median = int(row["sales"]), float(row["last_sale_usd"]), float(row["median_usd"])
-        if count < 2 or not (0 < amount < 100_000_000 and 0 < median < 100_000_000):
-            raise ValueError("Invalid reference amount or sale count")
-        contexts.append(dict(name=row["card"], set={"Base": "Base Set", "Deoxys": "EX Deoxys"}.get(row["set"], row["set"]),
-                             number=number, edition=edition, finish=finish, median=median, sales=count, **identity,
-                             results=[dict(date=valid_date(row["last_sale_date"]), amount=amount, venue=row["last_sale_venue"], url=row["url"])]))
+        day, amount = valid_date(row["last_sale_date"]), float(row["last_sale_usd"])
+        if not start <= day <= end or not 0 < amount < 100_000_000:
+            raise ValueError("Invalid reference date or amount")
+        if venues is None:
+            count, median = int(row["sales"]), float(row["median_usd"])
+            if count < 2 or not 0 < median < 100_000_000:
+                raise ValueError("Invalid reference median or sale count")
+            identity.update(median=median, sales=count)
+        contexts.append(dict(name=name, set={"Base": "Base Set", "Deoxys": "EX Deoxys"}.get(row["set"], row["set"]),
+                             number=number, edition=edition, finish=finish, **identity,
+                             results=[dict(date=day, amount=amount, venue=row["last_sale_venue"], url=row["url"])]))
     _, records = dataset("record-sales/records.csv")
     by_printing = {printing_key(item): item for item in contexts}
+    if len(by_printing) != len(contexts):
+        raise ValueError("Duplicate auction printing in ranking")
     for row in records:
+        if row["venue"] not in allowed:
+            continue
         matched = register_printing(row)
         if not matched:
             continue
@@ -235,14 +288,22 @@ def build():
         raise ValueError("No matching printings returned")
     for item in contexts:
         item["results"].sort(key=lambda r: r["date"], reverse=True)
-    data = dict(periodStart=window[1], periodEnd=window[2], contexts=contexts)
+    data = dict(periodStart=start, periodEnd=end, contexts=contexts)
     if OUTPUT.exists():
-        data = retain_results(data, json.loads(OUTPUT.read_text()))
+        data = retain_results(data, json.loads(OUTPUT.read_text()), results_only=venues is not None)
     stage = OUTPUT.with_suffix(".json.tmp")
     stage.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
     stage.replace(OUTPUT)
-    print(f"Refreshed {len(contexts)} graded printings")
+    print(f"Matched {len(contexts)} graded printings. Archive contains "
+          f"{sum(len(row['results']) for row in data['contexts'])} results across {len(data['contexts'])} printings.")
 
 
 if __name__ == "__main__":
-    build()
+    parser = argparse.ArgumentParser(description=__doc__)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--venue", action="append", choices=sorted(VENUES),
+                           help="Select dated results by exact venue. Repeat to select more. Default: Alt and Heritage Auctions.")
+    selection.add_argument("--all-venues", action="store_true",
+                           help="Explicitly refresh all supported venues and cross-market summaries.")
+    args = parser.parse_args()
+    build(venues=None if args.all_venues else args.venue or DEFAULT_VENUES)

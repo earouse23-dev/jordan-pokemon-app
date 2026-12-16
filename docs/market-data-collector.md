@@ -36,6 +36,25 @@ python3 -B scripts/collect-market-data.py --public-sales # same job as launchd
 
 Only the last two commands publish. The first publication for a new machine needs an authenticated Supabase CLI session. If publication fails, keep the SQLite database. Fix access and rerun the publication command. Each batch can safely be repeated.
 
+## Auction references from selected venues
+
+For the Alt and Heritage review, run this command manually before a release.
+
+```sh
+python3 -B scripts/refresh-auction-references.py --venue Alt --venue 'Heritage Auctions'
+git diff -- lib/auction-references.json
+python3 -B tests/auction-references.test.py
+python3 -B tests/market-collector.test.py
+```
+
+The importer reads CardTrack’s [Top 100](https://cardtrack.com/data/top-100) and [record sales](https://cardtrack.com/data/record-sales) CSV files under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The files contain multiple venues. The default selection is Alt and Heritage Auctions. Supplying one or more `--venue` flags replaces that selection with the exact names supplied. The importer drops other rows before catalog lookups. The older broad refresh, including cross-market statistics, now requires an explicit `--all-venues` and is outside this review.
+
+The ranking supplies one latest result per listed printing. The register supplies selected high-value results with source links. These are partial reports. Mica shows them under **Auction references** on matching card details, separately from the MICA Price, portfolio, alerts and sales chart. An amount can include a buyer’s premium. The import never contacts the marketplaces, uses a paid pricing key or runs in the daily job. A reviewed build publishes the bundled archive.
+
+Check that the diff adds only the requested venues. A scoped refresh keeps earlier results and the previous summary period, excludes blended medians and counts from this download, and deduplicates by printing, grade, label, date, amount and venue. Repeating the command against the same exports should produce the same file. A catalog mismatch, ambiguous finish or unsupported grade stays out. The LV.X name variant requires both the level-up stage and the LV.X rarity in TCGdex. The H9/H09 adjustment applies only to Skyridge holos. Preserve the source spelling for display matching.
+
+The December 16, 2026 review added seven Alt results to the existing 66 references. Four printings gained their first reference. No new Heritage result passed beyond those already stored. The review used the offline tools from [Reverse API Engineer](https://github.com/kalil0321/reverse-api-engineer) to inspect the two licensed downloads. The app and importer have no dependency on that tool or on a browser session.
+
 ## Owned and watched cards
 
 With a signed-in `MICA_ACCESS_TOKEN`, `--my-inventory` reads owned, listed and watched cards for that account through row-level security, selecting card and printing fields. For a local export, use **Account → Download backup** and supply the downloaded JSON. A public card identity array is also accepted. Set `MICA_ACCESS_TOKEN` to a valid user session in the process environment for licensed sources. Licensed calls go to Mica's production sales and offers routes. Account inventory reads go to Mica's Supabase service under the signed-in user ID. These share the application's provider budget, durable deduplication and caching. Holding counts, costs, notes, certificate numbers, transaction history and contact information are excluded from the collector's lookup and storage.
@@ -53,7 +72,7 @@ Each distinct printing, language and slab grade has its own inventory context. I
 | eBay sold history through PkmnPrices | `sales` stores provider-validated sales by source sale ID within an exact card context. Provider withdrawals remove invalidated sales. The app route retains the provider pagination cursor. |
 | TCGplayer and Cardmarket listings through PkmnPrices | `evidence.source = 'offers'` stores dated asking-price snapshots for eligible raw lookups. These are distinct from sold prices. |
 | Grader populations through PkmnPrices | `population` snapshots retain the selected grade count, all published grades for that grader and provider date where supplied. Missing counts remain unknown. An explicit reported zero is retained. The app caches the complete report for seven days. |
-| Attributed auction results | `auction_references` snapshots reuse the reviewed CardTrack subset for exact language, printing, grader, grade and qualifier. Results identify the venue, date and amount as reported. Refresh the source with `python3 scripts/refresh-auction-references.py` before a reviewed release. |
+| Attributed auction results | `auction_references` snapshots reuse the reviewed CardTrack subset for exact language, printing, grader, grade and qualifier. Results identify the venue, date and amount as reported. Follow the [selected venue review](#auction-references-from-selected-venues) before release. |
 | Historical US raw market prices | `tcgplayer_raw_history` stores source-day USD market prices with the archive URL. Requires exact TCGplayer product ID, language category and printing subtype. A slab's raw underlying product reference is always identified as raw. |
 
 `partial` means the server has saved a continuation. The default run takes up to eight passes for active cards, stopping on no progress, errors or a throttle. Set `--archive-passes 1` for a single pass. On a rate limit, wait the reported interval and resume. Network errors retain prior records. `needs_session` means no authorized request was made. `no_records` means a successful lookup had no matching evidence.

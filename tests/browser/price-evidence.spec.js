@@ -659,6 +659,39 @@ test("auction references open only for the matched Charizard printing and grade"
   await expect(refs).toHaveCount(0);
 });
 
+test("Alt auction references accept verified catalog aliases and stay separate from the price", async ({page}) => {
+  await openDetail(page, {id:"tcgdex:en:dp5-98", externalIds:{tcgdex:"dp5-98"}, name:"Glaceon", set:"Majestic Dawn",
+    number:"98/100", cardState:"graded", gradingCompany:"PSA", grade:"10", gradeQualifier:"",
+    variantOptions:[{label:"Holofoil", finish:"holofoil", edition:"unlimited", promoType:"none", language:"en", status:"exact"}]});
+  const refs = page.locator('[data-detail-tool="auction-references"]');
+  const update = (fields) => page.evaluate(fields => {
+    Object.assign(fixtureApp.state.detailCard, fields);
+    fixtureApp.renderDetail();
+  }, fields);
+  await refs.locator("summary").click();
+  await expect(refs.getByRole("link", {name:/Alt.*Nov 26, 2026.*451,412/})).toHaveAttribute("href",
+    "https://cardtrack.com/pokemon/card/majestic-dawn/glaceon-lv-x-98");
+  await expect(refs).not.toContainText("median");
+  await expect(page.locator(".exact-sold-value")).not.toContainText("451,412");
+  await expect(refs.getByRole("link", {name:"Top 100"})).toHaveAttribute("href", "https://cardtrack.com/data/top-100");
+  await assertFits(page);
+  await update({name:"Glaceon LV.X"});
+  await expect(refs).toHaveCount(1);
+  await update({number:"20/100"});
+  await expect(refs).toHaveCount(0);
+  await update({id:"tcgdex:en:ecard3-H09", externalIds:{tcgdex:"ecard3-H09"}, name:"Gengar", set:"Skyridge", number:"H9/144"});
+  await expect(refs).toContainText("174,967");
+  await update({number:"H09/144"});
+  await expect(refs).toContainText("174,967");
+  await update({number:"9/144"});
+  await expect(refs).toHaveCount(0);
+  await update({number:"H9/144",externalIds:{tcgdex:"ecard3-9"}});
+  await expect(refs).toHaveCount(0);
+  await update({externalIds:{tcgdex:"ecard3-H09"}});
+  await page.evaluate(() => { fixtureApp.state.detailValuationContext.gradeQualifier="OC"; fixtureApp.renderDetail(); });
+  await expect(refs).toHaveCount(0);
+});
+
 test("the CGC Pristine Rayquaza lot stays with the matching slab and outside its market estimate", async ({page}) => {
   await openDetail(page, {id:"tcgdex:en:ex8-107", externalIds:{tcgdex:"ex8-107"}, name:"Rayquaza ☆", set:"Deoxys",
     number:"107/107", cardState:"graded", gradingCompany:"CGC", grade:"10", gradeQualifier:"pristine",

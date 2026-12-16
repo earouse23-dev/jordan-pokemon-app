@@ -338,13 +338,17 @@ def public_auction_snapshot(db, key, card, auctions):
         return unicodedata.normalize("NFKC", str(value)).strip().replace("’", "'").replace("‘", "'").casefold()
     def name(value):
         return re.sub(r" star(?= δ$|$)", " ☆", norm(value).replace("gold star", "☆").replace("★", "☆"))
+    wanted_name = name(card["name"])
+    if not wanted_name:
+        return 0
     wanted_number = re.sub(r"^0+(?=\d)", "", card["number"].split("/")[0]).upper()
     wanted_slab = (card["language"], card["grader"], card["grade"], norm(card["gradeQualifier"]))
     for row in auctions["contexts"]:
         slab = (row.get("language", "en"), row.get("grader", "PSA"), str(row.get("grade", "10")),
                 norm(row.get("qualifier", "")))
-        if (slab == wanted_slab and str(row["number"]).upper() == wanted_number and
-                name(row["name"]) == name(card["name"]) and norm(row["set"]).removeprefix("ex ") == norm(card["set"]).removeprefix("ex ") and
+        if (slab == wanted_slab and wanted_number in (str(row["number"]).upper(), row.get("sourceNumber")) and
+                (name(row["name"]) == wanted_name or (row.get("sourceName") and name(row["sourceName"]) == wanted_name)) and
+                norm(row["set"]).removeprefix("ex ") == norm(card["set"]).removeprefix("ex ") and
                 (not row.get("catalogId") or not card.get("tcgdexId") or norm(card["tcgdexId"]) == norm(row["catalogId"])) and
                 all(row[k] == card[k] for k in ("edition", "finish"))):
             observed = row.get("periodEnd") or (auctions["periodEnd"] if row.get("median") is not None

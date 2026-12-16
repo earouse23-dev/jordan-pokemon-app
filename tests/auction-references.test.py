@@ -1,8 +1,10 @@
 """Offline provenance and refresh regression checks for the graded auction reference archive."""
 from copy import deepcopy
+from email.message import Message
 import importlib.util
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -29,6 +31,92 @@ class Auctions(unittest.TestCase):
             self.assertFalse(auctions.single_standard_holo(changed))
         self.assertFalse(auctions.single_standard_holo({**self.card, "variants": {**self.card["variants"], "reverse": True}}))
 
+    def test_download_requires_a_known_file_csv_and_license_in_comments(self):
+        with patch.object(auctions, "build_opener") as opener:
+            with self.assertRaises(ValueError):
+                auctions.dataset("other/data.csv")
+            opener.assert_not_called()
+            response = opener.return_value.open.return_value.__enter__.return_value
+            response.headers = Message()
+            response.headers["Content-Type"] = "text/csv; charset=utf-8"
+            response.status = 200
+            response.read.return_value = b"# CC-BY 4.0, https://cardtrack.com/data/top-100\ncard\nGlaceon\n"
+            _, rows = auctions.dataset("top-100/data.csv")
+            self.assertEqual(list(rows), [{"card": "Glaceon"}])
+            for body in [b"card\nCC-BY 4.0", b"# CC-BY 4.01\ncard\n", b"# CC-BY 4.0\n" + b"a" * 1_000_000]:
+                response.read.return_value = body
+                with self.assertRaises(ValueError):
+                    auctions.dataset("top-100/data.csv")
+            response.read.return_value = b"# CC-BY 4.0\ncard\n"
+            response.headers.replace_header("Content-Type", "text/html")
+            with self.assertRaises(ValueError):
+                auctions.dataset("record-sales/records.csv")
+
+    def test_venue_refresh_excludes_blended_prices_preserves_history_and_replays_cleanly(self):
+        # A dated sale can be published after a later full rankings snapshot.
+        previous = dict(periodStart="2024-01-01", periodEnd="2026-01-01", contexts=[
+            dict(name="Mewtwo", set="Base Set", number="10", finish="holofoil", edition="first_edition",
+                 median=129, sales=12, results=[dict(venue="Goldin", date="2025-08-10", amount=100, url="old")])])
+        row = dict(card="Mewtwo", set="Base", printing="1st Edition", grade="PSA 10", language="English",
+                   last_sale_date="2025-12-31", last_sale_usd="165", last_sale_venue="Alt",
+                   median_usd="9999", sales="200", url="https://cardtrack.com/card/base/mewtwo-10")
+        added = dict(row, card="Charizard", url="https://cardtrack.com/card/base/charizard-4")
+        excluded = [dict(row, last_sale_venue=v, last_sale_usd="bad")
+                    for v in ("Goldin", "Fanatics Collect", "eBay", "PWCC", "Alt (eBay)", "Other")]
+        excluded.extend(dict(row, url=u, last_sale_usd="bad") for u in (
+            "https://cardtrack.com/redirect/mewtwo-10", "https://cardtrack.com/card/base/mewtwo-10?next=other",
+            "https://other.example/card/base/mewtwo-10"))
+        def tables(path):
+            if path == "top-100/data.csv":
+                return "sales 2024-02-01 to 2026-02-01", [row, added, *excluded]
+            return "", [self.record]
+        with TemporaryDirectory() as tmp, patch.object(auctions, "OUTPUT", Path(tmp) / "data.json") as dest, \
+             patch.object(auctions, "dataset", side_effect=tables), \
+             patch.object(auctions, "catalog_card", side_effect=AssertionError("excluded venue requested")):
+            dest.write_text(json.dumps(previous))
+            for selection in [[], ["Unknown"]]:
+                with self.assertRaises(ValueError):
+                    auctions.build(venues=selection)
+            self.assertEqual(set(auctions.DEFAULT_VENUES), {"Alt", "Heritage Auctions"})
+            auctions.build()
+            saved = dest.read_bytes()
+            data = json.loads(saved)
+            self.assertEqual((data["periodStart"], data["periodEnd"]), ("2024-01-01", "2026-01-01"))
+            old, new = data["contexts"]
+            self.assertEqual((old["median"], old["sales"]), (129, 12))
+            self.assertEqual([x["venue"] for x in old["results"]], ["Alt", "Goldin"])
+            self.assertEqual(old["results"][1], previous["contexts"][0]["results"][0])
+            self.assertEqual([x["venue"] for x in new["results"]], ["Alt"])
+            self.assertNotIn("median", new)
+            self.assertNotIn("sales", new)
+            auctions.build(venues=["Alt", "Heritage Auctions"])
+            self.assertEqual(dest.read_bytes(), saved)
+            auctions.build(venues=["Alt"])
+            self.assertEqual(dest.read_bytes(), saved)
+            for invalid in ("2026-03-01", "2025-02-30"):
+                added["last_sale_date"] = invalid
+                with self.assertRaises(ValueError):
+                    auctions.build(venues=["Alt"])
+                self.assertEqual(dest.read_bytes(), saved)
+
+    def test_catalog_aliases_require_exact_set_number_and_level(self):
+        level = dict(self.card, id="dp5-98", localId="98", name="Glaceon", stage="LEVEL-UP",
+                     rarity="Rare Holo LV.X", set={"name":"Majestic Dawn", "id":"dp5"})
+        def match():
+            return auctions.matched_card("Majestic Dawn", "Glaceon LV.X", "98", auctions.SET_IDS)
+        with patch.object(auctions, "catalog_card", return_value=level) as lookup:
+            self.assertEqual(match(), level)
+            for changed in ({"stage":"Stage1"}, {"rarity":"Rare"}, {"id":"dp5-20"}, {"name":"Leafeon"},
+                            {"localId":"20"}, {"set":{"name":"Majestic Dawn","id":"dp4"}}):
+                lookup.return_value = {**level, **changed}
+                self.assertIsNone(match())
+            gengar = dict(self.card, id="ecard3-H09", localId="H09", name="Gengar", set={"name":"Skyridge","id":"ecard3"})
+            lookup.return_value = gengar
+            self.assertEqual(auctions.matched_card("Skyridge", "Gengar", "H9", auctions.SET_IDS), gengar)
+            lookup.assert_called_with("ecard3-H09")
+            self.assertIsNone(auctions.matched_card("Skyridge", "Gengar", "9", auctions.SET_IDS))
+            self.assertIsNone(auctions.matched_card("Aquapolis", "Gengar", "H9", auctions.RECORD_SETS))
+
     def test_pristine_record_joins_by_verified_grade_printing_and_source(self):
         with patch.object(auctions, "catalog_card", return_value=self.card):
             identity, lot = auctions.register_printing(self.record)
@@ -36,6 +124,9 @@ class Auctions(unittest.TestCase):
                              ("CGC", "10", "pristine", "holofoil"))
             self.assertEqual(lot, auctions.RAYQUAZA_LOT)
             for wrong in [{"grader": "PSA"}, {"grade": "CGC 10"}, {"source_url": "https://example.com/lot"},
+                          {"venue": "Alt"}, {"venue": "Heritage Auctions"},
+                          {"venue": "Alt", "source_url": "https://comics.ha.com/itm/rare-holo"},
+                          {"venue": "Heritage Auctions", "source_url": "https://www.fanaticscollect.com/weekly/rare-holo"},
                           {"card": "Rayquaza"}, {"status": "reported"}, {"sale_type": "private"}, {"cardtrack_id": "ex8-22"}]:
                 self.assertIsNone(auctions.register_printing({**self.record, **wrong}))
 

@@ -233,6 +233,20 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(self.db.execute("select observed from evidence").fetchone()[0], "2025-11")
         self.assertEqual(m.public_auction_snapshot(self.db, "x", {**card,"gradeQualifier":""}, source), 0)
 
+    def test_auction_aliases_do_not_lose_the_holo_prefix_or_grade(self):
+        archive = json.loads((ROOT / "lib/auction-references.json").read_text())
+        for name, expansion, number, catalog_id in [
+            ("Glaceon LV.X", "Majestic Dawn", "98/100", "dp5-98"),
+            ("Palkia", "Great Encounters", "106/106", "dp4-106"),
+            ("Dialga LV.X", "Great Encounters", "105/106", "dp4-105"),
+            ("Gengar", "Skyridge", "H9/144", "ecard3-H09"),
+        ]:
+            card = dict(CARD, name=name, set=expansion, number=number, tcgdexId=catalog_id)
+            self.assertGreater(m.public_auction_snapshot(self.db, catalog_id, card, archive), 0)
+            for wrong in [dict(name="  "), dict(grade="9"), dict(grader="CGC"), dict(language="ja"), dict(gradeQualifier="oc"),
+                          dict(number="9/144"), dict(finish="reverse_holofoil"), dict(tcgdexId="dp5-20")]:
+                self.assertEqual(m.public_auction_snapshot(self.db, catalog_id, {**card, **wrong}, archive), 0)
+
     def test_tcg_lookup_reuses_one_public_set_across_cards_and_grades_and_preserves_the_input(self):
         first = {**CARD, "externalIds": {}, "certNumber": "private", "notes": "private"}
         second = {**first, "name": "Pidgeot ex", "number": "225/197", "grade": "9"}

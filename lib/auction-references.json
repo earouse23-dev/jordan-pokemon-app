@@ -181,6 +181,12 @@
       "language": "en",
       "results": [
         {
+          "date": "2026-12-10",
+          "amount": 405192.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/call-of-legends/rayquaza-sl10"
+        },
+        {
           "date": "2026-11-12",
           "amount": 368207.0,
           "venue": "Alt",
@@ -488,6 +494,12 @@
       "language": "en",
       "results": [
         {
+          "date": "2026-12-10",
+          "amount": 369600.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/card/dragon-frontiers/charizard-100"
+        },
+        {
           "date": "2026-11-30",
           "amount": 296188.0,
           "venue": "Goldin",
@@ -710,6 +722,12 @@
       "median": 99000.0,
       "sales": 10,
       "results": [
+        {
+          "date": "2026-12-10",
+          "amount": 109384.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/base/mewtwo-10"
+        },
         {
           "date": "2026-11-23",
           "amount": 102000.0,
@@ -1172,6 +1190,90 @@
           "amount": 100000.0,
           "venue": "Heritage Auctions",
           "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-umbreon-h29-aquapolis-psa-trading-card-game-gem-mint-10-wizards-of-the-coast-2003-rare-holo/p/7459-41001.s"
+        }
+      ]
+    },
+    {
+      "name": "Glaceon",
+      "set": "Majestic Dawn",
+      "number": "98",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "catalogId": "dp5-98",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "sourceName": "Glaceon LV.X",
+      "results": [
+        {
+          "date": "2026-11-26",
+          "amount": 451412.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/majestic-dawn/glaceon-lv-x-98"
+        }
+      ]
+    },
+    {
+      "name": "Gengar",
+      "set": "Skyridge",
+      "number": "H09",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "catalogId": "ecard3-H09",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "sourceNumber": "H9",
+      "results": [
+        {
+          "date": "2026-11-26",
+          "amount": 174967.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/skyridge/gengar-h9"
+        }
+      ]
+    },
+    {
+      "name": "Palkia",
+      "set": "Great Encounters",
+      "number": "106",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "catalogId": "dp4-106",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "sourceName": "Palkia LV.X",
+      "results": [
+        {
+          "date": "2026-10-08",
+          "amount": 145116.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/great-encounters/palkia-lv-x-106"
+        }
+      ]
+    },
+    {
+      "name": "Dialga",
+      "set": "Great Encounters",
+      "number": "105",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "catalogId": "dp4-105",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "sourceName": "Dialga LV.X",
+      "results": [
+        {
+          "date": "2026-10-08",
+          "amount": 138725.0,
+          "venue": "Alt",
+          "url": "https://cardtrack.com/pokemon/card/great-encounters/dialga-lv-x-105"
         }
       ]
     }

@@ -2546,8 +2546,10 @@ function auctionReferenceMarkup(item, context, printing) {
   const setName = value => normalize(value).replace(/^ex /, "");
   const number = String(item.number).split("/")[0].toUpperCase().replace(/^0+(?=\d)/, "");
   const catalogId = item.externalIds?.tcgdex || String(item.id).match(/^tcgdex:en:(.+)$/i)?.[1];
-  const match = auctionReferences.contexts.find(row => name(row.name) === name(item.name) &&
-    setName(row.set) === setName(item.set) && row.number.toUpperCase() === number &&
+  const cardName = name(item.name);
+  const match = auctionReferences.contexts.find(row =>
+    (name(row.name) === cardName || (row.sourceName && name(row.sourceName) === cardName)) &&
+    setName(row.set) === setName(item.set) && (row.number.toUpperCase() === number || row.sourceNumber === number) &&
     (!row.catalogId || !catalogId || normalize(row.catalogId) === normalize(catalogId).replace(/^tcgdex:en:/, "")) &&
     (row.language || "en") === "en" && (row.grader || "PSA") === context.gradingCompany &&
     (row.grade || "10") === String(context.grade) && (row.qualifier || "") === normalize(context.gradeQualifier) &&
@@ -2562,7 +2564,7 @@ function auctionReferenceMarkup(item, context, printing) {
   return `<details class="detail-section" data-detail-tool="auction-references"><summary>Auction references · ${esc(grade)}</summary>
     ${aggregate}
     <ul>${match.results.map(row => `<li><a href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${esc(row.venue)} · ${esc(reportDate(row.date))} · ${money(row.amount, "USD")}</a></li>`).join("")}</ul>
-    <small>Selected auction results from <a href="https://cardtrack.com/data" target="_blank" rel="noopener noreferrer">CardTrack</a>, adapted under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>.</small></details>`;
+    <small>Adapted from CardTrack’s <a href="https://cardtrack.com/data/top-100" target="_blank" rel="noopener noreferrer">Top 100</a> and <a href="https://cardtrack.com/data/record-sales" target="_blank" rel="noopener noreferrer">record sales</a> under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>.</small></details>`;
 }
 
 // Read only the public guide shard for the product the collector opens.
