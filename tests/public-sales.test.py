@@ -59,6 +59,52 @@ def metadata(**edits):
 
 
 class PublicSalesTest(unittest.TestCase):
+    def test_only_missing_releases_use_an_exact_day_rate_once(self):
+        day = "2026-12-12"
+        observed = dict(base="USDC", quote="USD", date=day, rate=0.99956,
+                        providers=[dict(key="CM", date=day, rate=0.99956)])
+        calls = []
+        network = sales.Network()
+        def get(host, payload=None, path=""):
+            calls.append(host)
+            if host == sales.RATE:
+                raise sales.HTTPError(host, error_code, "test response", {}, None)
+            self.assertEqual(host, sales.BLENDED_RATES)
+            self.assertEqual(path, "?date=2026-12-12&base=USDC&quotes=USD&expand=providers")
+            return [current]
+        network.request = get
+        with sqlite3.connect(":memory:") as db:
+            db.executescript(sales.SCHEMA)
+            trade, = sales.settled_trades(purchase(), SIG, STAMP)
+            facts = sales.traits_for(metadata())
+            db.execute("insert into sales values(?,?,?,null)", (trade["id"], json.dumps(trade), json.dumps(facts)))
+            batches = []
+            send = lambda batch: batches.append(deepcopy(batch))
+            self.assertEqual(sales.publish(db, send)["published"], 1)
+            self.assertIsNone(batches[0]["ja.19.cgc.9"][SIG+":0"]["usdRate"])
+            for error_code in (401, 403, 429, 500):
+                calls.clear()
+                sales.collect_rates(db, network)
+                self.assertEqual(calls, [sales.RATE])
+            error_code = 404
+            for invalid in (dict(date="2026-12-11"), dict(base="SOL"), dict(quote="JPY"),
+                            dict(rate=True), dict(rate=0.92), dict(rate=float("nan")), dict(providers=[]),
+                            dict(providers=[dict(key="CM", date="2026-12-11")])):
+                current = {**observed, **invalid}
+                sales.collect_rates(db, network)
+                self.assertEqual(db.execute("select count(*) from daily_rates").fetchone()[0], 0)
+            calls.clear()
+            current = observed
+            sales.collect_rates(db, network)
+            sales.collect_rates(db, network)
+            self.assertEqual(calls, [sales.RATE, sales.BLENDED_RATES])
+            self.assertEqual(sales.publish(db, send)["published"], 1)
+            self.assertEqual(sales.publish(db, send)["published"], 0)
+            receipt = batches[-1]["ja.19.cgc.9"][SIG+":0"]
+            self.assertEqual(receipt["usdRateSource"], "frankfurter")
+            self.assertEqual(receipt["usdRate"], observed["rate"])
+            self.assertNotIn("providers", receipt)
+
     def test_settled_not_quoted(self):
         for accepted in (False, True):
             tx = purchase(accepted)
@@ -150,6 +196,22 @@ class PublicSalesTest(unittest.TestCase):
             self.assertIsNone(sales.grade_of({**facts, "Grading Company": grader, "The Grade": label}))
         self.assertEqual(sales.grade_of({**facts, "Grading Company": "Beckett", "The Grade": "BLACK LABEL 10"}),
                          ("BGS", "10", "black label"))
+
+    def test_a_single_catalog_surface_still_requires_grade_title_number_year_and_edition(self):
+        facts = sales.traits_for(metadata(**{"Set":"Pokemon Fossil", "Year":"1999", "Grading Company":"PSA",
+            "Serial Number":"50", "Card Name":"Kabuto", "Parallel":"1st Edition", "Subset":""}))
+        key, identity = sales.card_identity(facts)
+        self.assertEqual((key,identity["finish"],identity["edition"],identity["printingSource"]),
+                         ("en.50.psa.9","non_holo","first_edition","cardcorpus"))
+        for changes in [{"Serial Number":"50/64"},{"Set":"Pokemon Jungle"},{"Card Name":"Kabutops"},
+                        {"Parallel":"Base"},{"Year":"2000"},{"Subset":"Prerelease"},{"Parallel":"Shadowless"},
+                        {"Set":"Pokemon Japanese Fossil"},{"Grading Company":"BGS"},{"The Grade":"Mint 9 OC"}]:
+            self.assertIsNone(sales.card_identity({**facts, **changes}))
+        modern = {**facts,"Set":"Pokemon Sword & Shield Vivid Voltage", "Year":"2020", "Card Name":"Celebi",
+                  "Serial Number":"009", "Parallel":"Base"}
+        self.assertEqual(sales.card_identity(modern)[1]["finish"], "holofoil")
+        # An ordinary issue with both regular and reverse copies stays ambiguous.
+        self.assertIsNone(sales.card_identity({**modern,"Card Name":"Weedle","Serial Number":"001"}))
 
     def test_distinct_vintage_printings_and_explicit_foils(self):
         card = sales.traits_for(metadata(**{"Set": "Pokemon Game Base II", "Year":"2000", "Grading Company":"PSA",

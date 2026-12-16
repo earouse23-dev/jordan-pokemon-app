@@ -1,6 +1,7 @@
 import { SCAN_PERMISSION, cloudPermission, withoutPhotoMetadata } from "./lib/cloud-scan.js";
-import { marketBucket, matchingMarketSales, combineSaleHistory, marketName } from "./lib/market-sales.js";
+import { marketBucket, matchingMarketSales, combineSaleHistory, marketName, marketReferenceKey, matchingReferences, guidePrintings, matchedGuideTracks } from "./lib/market-sales.js";
 import auctionReferences from "./lib/auction-references.json" with { type: "json" };
+import { readGuideHistory, guideTrend } from "./lib/guide-history.js";
 import { savedPsaCopy, legacyDeckPrinting, standardLegacyHolo } from "./lib/psa-label.js";
 import { portfolioRangeStart, portfolioPeriodDrivers, portfolioRefreshNote, portfolioPricingKeyMatches, portfolioPricingKey, withSavedPortfolioLabel, portfolioPriceIsFresh, portfolioOlderPriceCount, displayPortfolioView, hasPortfolioValue, compactPortfolioView, portfolioDisplayTimeline } from "./lib/portfolio-view.js";
 import {
@@ -2293,11 +2294,13 @@ function loadMarketBuckets(keys) {
       entry.result = request.then(data => {
         const sales = group.length === 1 ? data?.sales : data?.buckets?.[key];
         if (!Array.isArray(sales)) throw new Error("Invalid sales archive");
+        entry.references = data.references?.[key] || [];
         entry.sales = sales;
         return sales;
       }).catch(() => {
         entry.until = Date.now() + 60_000;
         // A failed read is different from a successful archive correction.
+        entry.references = previous?.references;
         entry.sales = previous?.sales;
         return entry.sales || [];
       });
@@ -2430,7 +2433,14 @@ function marketTradePrice(sale) {
 
 function marketReceiptMarkup(matches, raw) {
   const latest = matches[0];
+  const catalogCredit = matches.some(s => s.printingSource === "cardcorpus")
+    ? ' Printings adapted from <a href="https://www.cardcorpus.com/docs/download" target="_blank" rel="noopener noreferrer">CardCorpus (CC BY 4.0)</a>.' : "";
   const venues = new Set(matches.map(sale => sale.sourceMarket));
+  const rates = new Set(matches.filter(sale => sale.amount).map(sale => sale.usdRateSource));
+  const credits = [
+    rates.has(undefined) && '<a href="https://github.com/fawazahmed0/exchange-api" target="_blank" rel="noopener noreferrer">Exchange API</a>',
+    rates.has("frankfurter") && '<a href="https://frankfurter.dev/" target="_blank" rel="noopener noreferrer">Frankfurter</a>',
+  ].filter(Boolean).join(" and ");
   const label = venues.size === 1 ? marketName(latest.sourceMarket) : "Marketplace sales";
   return `<details class="direct-sales" data-detail-tool="direct-sales">
     <summary><span>${esc(label)}${raw ? " · Ungraded" : ""}</span><strong>${esc(marketTradePrice(latest))}</strong>
@@ -2439,7 +2449,7 @@ function marketReceiptMarkup(matches, raw) {
       <span>${esc(shortPortfolioDate(sale.soldAt, true))}${venues.size > 1 ? " · " + esc(marketName(sale.sourceMarket)) : ""}</span>
       <strong>${esc(marketTradePrice(sale))}</strong>${sale.amount ? `<small>≈ ${money(sale.amount, "USD")} USD</small>` : ""}
     </a></li>`).join("")}</ul>
-    <small>${raw ? "Condition unknown. " : ""}Settled on Solana. USD estimates use the <a href="https://github.com/fawazahmed0/exchange-api" target="_blank" rel="noopener noreferrer">sale-day rate</a>.</small>
+    <small>${raw ? "Condition unknown. " : ""}Settled on Solana.${credits ? ` USD estimates use sale-day rates from ${credits}.` : ""}${catalogCredit}</small>
   </details>`;
 }
 
@@ -2620,28 +2630,272 @@ async function readCardmarketShard(transport, url) {
   }
 }
 
+function referenceChart(points, currency, label, now = Date.now()) {
+  const trend = priceTrendPreview(points, currency, now, { allTime: true });
+  const path = trend && priceTrendPath(trend.line);
+  if (!path?.stroke) return "";
+  const start = shortPortfolioDate(trend.firstDate, true);
+  const end = shortPortfolioDate(trend.lastDate, true);
+  const delta = trend.percent == null ? "" : `${trend.percent > 0 ? "+" : ""}${trend.percent.toFixed(1)}%`;
+  return `<figure class="reference-chart">
+    <svg viewBox="0 0 100 40" preserveAspectRatio="none" role="img" aria-label="${esc(label)} · ${esc(start)} to ${esc(end)} · ${esc(delta)}">
+      <path d="${path.area}" opacity=".09" fill="currentColor"/>
+      <path d="${path.stroke}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+    </svg>
+    <figcaption><span>${esc(start)}</span><strong>${esc(delta)}</strong><span>${esc(end)}</span></figcaption>
+  </figure>`;
+}
+
+function referenceDates(points, amount, label, expanded = false) {
+  if (points.length < 2) return "";
+  return `<details class="reference-dates"${expanded ? " open" : ""}>
+    <summary>${points.length} ${esc(label)}</summary>
+    <dl tabindex="0" aria-label="${esc(label)}">${points.slice().reverse().map(p => `<dt>${esc(shortPortfolioDate(p.recordedAt, true))}</dt><dd>${esc(amount(p.amount))}</dd>`).join("")}</dl>
+  </details>`;
+}
+
+function showMarketReferences(slot, item, context, openTools) {
+  const sealed = item.cardState === "sealed" || Boolean(item.productType);
+  if (!slot || (!sealed && scanNeedsPrintingReview(item, context))) return;
+  const exact = { ...(sealed ? { cardState: "sealed", name: item.name, language: item.language,
+    catalogMatchPending: item.catalogMatchPending } : marketContext(item, context)),
+    tcgplayerId: item.externalIds?.tcgplayer, condition: context.condition };
+  const key = marketReferenceKey(exact);
+  if (!key) return;
+  const keys = key.startsWith("tokyo.") ? [key, marketBucket(exact)] : [key];
+  loadMarketBuckets(keys);
+  for (const bucket of keys) {
+    const child = document.createElement("div");
+    child.hidden = true;
+    slot.append(child);
+    const tool = bucket.startsWith("tokyo.") ? "shop-references" : "market-references";
+    showReferenceSeries(child, exact, context, bucket, tool, openTools.has(tool));
+  }
+}
+
+function showReferenceSeries(slot, exact, context, key, tool, wasOpen) {
+  const tokyo = key.startsWith("tokyo.");
+  const sealed = exact.cardState === "sealed";
+  const entry = publicMarketBuckets.get(key);
+  const owner = state.session?.user?.id;
+  function render() {
+    if (!slot.isConnected || state.session?.user?.id !== owner) return;
+    const rows = matchingReferences(exact, entry.references);
+    if (!rows.length) return;
+    const title = tokyo ? "Japan · Ungraded shop prices" : sealed ? "Store price history" :
+      "Reported transactions · " + valuationContextLabel(context);
+    const credit = tokyo ? `Yuyu-tei asks and buyback offers in Japan. Ungraded cards only, grouped by date in Tokyo.
+      Data from <a href="https://tokyocardreport.com/prices/" target="_blank" rel="noopener noreferrer">Tokyo Card Report</a>
+      (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).` :
+      sealed ? `Lowest advertised prices before tax and shipping. Availability can change.
+      <a href="https://tcgprices.app/data" target="_blank" rel="noopener noreferrer">Sealed price data from TCG Prices</a>,
+      grouped by region (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).`
+      : 'Reported amounts may repeat across sources. These observations are separate from verified sales.' +
+        (exact.cardState === "graded" ? ' Printings adapted from <a href="https://www.cardcorpus.com/docs/download" target="_blank" rel="noopener noreferrer">CardCorpus (CC BY 4.0)</a>.' : "");
+    slot.innerHTML = `<details class="detail-section market-references" data-detail-tool="${tool}"${wasOpen ? " open" : ""}>
+      <summary>${esc(title)}</summary><div class="market-reference-grid"></div><small>${credit}</small></details>`;
+    slot.hidden = slot.parentElement.hidden = false;
+    const details = slot.firstElementChild;
+    function draw() {
+      if (!details.open) return;
+      details.removeEventListener("toggle", draw);
+      details.querySelector(".market-reference-grid").innerHTML = rows.map(row => {
+        const { points, currency } = row;
+        const latest = points.at(-1);
+        const values = points.filter(p => p.recordedAt === latest.recordedAt).map(p => p.amount);
+        const format = new Intl.NumberFormat("en-US", { style: "currency", currency });
+        if (tokyo) {
+          const date = esc(shortPortfolioDate(row.asOf, true));
+          const soldOut = row.stock === "×" && latest.recordedAt === row.asOf;
+          const buy = row.buyback ? `<p>Buyback offer · ${esc(format.format(row.buyback))} · ${date}</p>` : "";
+          return `<div><strong>Yuyu-tei · Asking price</strong>
+            <b>${esc(format.format(latest.amount))}</b>
+            <small>${esc(shortPortfolioDate(latest.recordedAt, true))}${soldOut ? " · Out of stock" : ""}</small>
+            ${referenceChart(points, currency, "Ungraded Yuyu-tei asks in yen", Date.now() + 9 * 3600_000)}
+            ${buy}${referenceDates(points, format.format, "dated asks")}</div>`;
+        }
+        const low = format.format(Math.min(...values)), high = format.format(Math.max(...values));
+        const source = sealed ? row.market : ({ tcgplayer: "TCGplayer", site_s: "Site S", site_a: "Site A" })[row.source];
+        const attribution = sealed ? `${latest.stores} store${latest.stores === 1 ? "" : "s"}` :
+          `<a href="https://index.renaissos.com${esc(row.path)}" target="_blank" rel="noopener noreferrer">Renaiss Index</a>`;
+        return `<div><strong>${esc(source)} · ${esc(currency)}</strong>
+          <b>${esc(low === high ? low : low + " – " + high)}</b>
+          <small>${esc(shortPortfolioDate(latest.recordedAt, true))} · ${attribution}</small>
+          ${referenceChart(points, currency, source + (sealed ? " store lows" : " reported prices") + " in " + currency)}
+          ${referenceDates(points, format.format, sealed ? "dated prices" : "observations")}</div>`;
+      }).join("");
+    }
+    details.addEventListener("toggle", draw);
+    draw();
+  }
+  if (entry.references) render();
+  else void entry.result.then(render);
+}
+
+// Ungraded guide history is requested by product ID only and never updates a
+// saved price. A failed refresh retains the most recent usable guide in memory.
+const productGuides = new Map();
+
+function productGuideReference(item, printing, fallback) {
+  const selection = { ...exactSaleContext(item, {}), catalogMatchPending: item.catalogMatchPending };
+  if (!guidePrintings(selection).length) return null;
+  const ids = [printing.metadata?.crossReferences?.tcgplayer, item.externalIds?.tcgplayer]
+    .filter(value => value != null && value !== "").map(String);
+  if (ids.some(id => id !== ids[0] || !/^[1-9]\d{0,9}$/.test(id))) return null;
+  const language = canonicalLanguage(selection.language);
+  const prefix = "tcgdex:" + language + ":";
+  const cardId = String(item.id || "");
+  const catalog = item.externalIds?.tcgdex || (cardId.startsWith(prefix) ? cardId.slice(prefix.length) : cardId);
+  const key = ids.length ? "t" + ids[0] : fallback?.id ? "m" + fallback.id :
+    /^[A-Za-z0-9.]{1,40}-[A-Za-z0-9]{1,24}$/.test(catalog) ? "d." + language + "." + catalog : null;
+  return key || fallback ? { selection, key, fallback } : null;
+}
+
+function readProductGuide(key) {
+  const previous = productGuides.get(key);
+  if (previous?.until > Date.now()) return previous.promise;
+  const entry = { until: Date.now() + guideDay };
+  entry.promise = fetch("/api/market-sales?guide=" + key, {
+    signal: AbortSignal.timeout(12000), credentials:"omit", redirect:"error",
+  }).then(async response => {
+    if (response.status === 404 && !previous?.data) {
+      entry.until = Date.now() + 3600_000;
+      return null;
+    }
+    if (!response.ok) throw new Error("Guide unavailable");
+    const data = await response.json();
+    if (!data?.product || !data.days?.length || previous?.data?.through > data.through)
+      throw new Error("Invalid guide");
+    entry.data = data;
+    return data;
+  }).catch(() => {
+    entry.until = Date.now() + 300_000;
+    entry.data = previous?.data;
+    return entry.data;
+  });
+  productGuides.delete(key);
+  if (productGuides.size >= 24) productGuides.delete(productGuides.keys().next().value);
+  productGuides.set(key, entry);
+  return entry.promise;
+}
+
+function drawGuideTracks(body, tracks) {
+  const formatDay = new Intl.DateTimeFormat("en-US", {month:"short",day:"numeric",year:"numeric",timeZone:"UTC"});
+  let selected = 0, range = "all";
+  body.innerHTML = `<div class="market-guide-toolbar">
+    ${tracks.length === 1 ? `<strong>${tracks[0].label} · ${tracks[0].currency}</strong>` :
+      `<label><select aria-label="Guide market">${tracks.map(({label,currency},i) =>
+        `<option value="${i}">${label} · ${currency}</option>`).join("")}</select></label>`}
+    ${historyRangeControls("guideHistoryRange","Ungraded guide timeframe",[["1m","1M"],["6m","6M"],["1y","1Y"],["all","All"]],range)}
+  </div><div class="market-guide-plot"></div>
+  <small>Daily guide prices for ungraded copies. These are separate from individual sales.
+    Adapted from <a href="https://www.cardcorpus.com/docs/prices" target="_blank" rel="noopener noreferrer">CardCorpus</a>
+    (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).</small>`;
+  const plot = body.querySelector(".market-guide-plot");
+  const rangeControl = body.querySelector("#guideHistoryRange");
+  function draw() {
+    const { label, currency, points } = tracks[selected];
+    const moneyFormat = new Intl.NumberFormat("en-US", {style:"currency",currency}).format;
+    const since = portfolioRangeStart(new Date().toISOString().slice(0,10), range);
+    const shown = points.filter(p => p.recordedAt >= since);
+    const last = shown.at(-1);
+    const rows = shown.slice().reverse();
+    if (!last) {
+      plot.innerHTML = `<p role="status">No guide prices in this period. Last reported ${esc(shortPortfolioDate(points.at(-1).recordedAt,true))}.</p>`;
+      return;
+    }
+    plot.innerHTML = `<div class="market-guide-value" role="status"><b>${esc(moneyFormat(last.amount))}</b>
+      <span>${esc(shortPortfolioDate(last.recordedAt,true))}</span></div>
+      ${referenceChart(shown,currency,label+" ungraded market history in "+currency)}
+      <details class="reference-dates"><summary>${shown.length.toLocaleString("en-US")} daily ${shown.length === 1 ? "price" : "prices"}</summary>
+      <dl tabindex="0" aria-label="Dated guide prices"></dl>
+      <button type="button" class="secondary" hidden>Show earlier prices</button></details>`;
+    const list = plot.querySelector("dl");
+    const more = plot.querySelector("button");
+    let offset = 0;
+    function nextPage() {
+      const chunk = rows.slice(offset,offset+40);
+      list.insertAdjacentHTML("beforeend",chunk.map(p =>
+        `<dt>${esc(formatDay.format(Date.parse(p.recordedAt)))}</dt><dd>${esc(moneyFormat(p.amount))}</dd>`).join(""));
+      if (offset) {
+        list.scrollTop = list.children[offset*2].offsetTop - list.firstElementChild.offsetTop;
+        list.focus({preventScroll:true});
+      }
+      offset += chunk.length;
+      more.hidden = offset >= rows.length;
+    }
+    nextPage();
+    more.onclick = nextPage;
+  }
+  body.querySelector("select")?.addEventListener("change", e => {
+    selected = e.target.selectedIndex;
+    draw();
+  });
+  bindHistoryRange(body, "guideHistoryRange", next => {
+    range = next;
+    rangeControl.dataset.value = range;
+    for (const button of rangeControl.querySelectorAll("button"))
+      button.setAttribute("aria-pressed",String(button.dataset.range === range));
+    draw();
+  });
+  draw();
+}
+
+function bindProductGuide(details, ref) {
+  const body = details.querySelector("[data-product-guide]");
+  let loaded = false;
+  details.addEventListener("toggle", async () => {
+    if (!details.open || loaded) return;
+    loaded = true;
+    let data = ref.key ? await readProductGuide(ref.key) : null;
+    if (data === null && (!ref.key || ref.key.startsWith("d.")) && ref.fallback?.url && details.isConnected) {
+      const id = await guideProduct(ref.fallback);
+      if (!details.isConnected) return;
+      data = id ? await readProductGuide("m" + id) : id;
+    }
+    if (!details.isConnected) return;
+    if (data === undefined) {
+      body.textContent = "Guide unavailable. Reopen to retry.";
+      loaded = false;
+      return;
+    }
+    const tracks = matchedGuideTracks(ref.selection, data);
+    if (!tracks.length) {
+      body.textContent = "No daily guide matches this printing.";
+      return;
+    }
+    drawGuideTracks(body, tracks);
+  });
+}
+
 function bindCardmarketGuide(details, reference) {
   const body = details.querySelector("[data-guide-body]");
-  function render(record, available) {
+  function render(id, record, available, history) {
     if (!details.isConnected || !details.open) return;
-    if (!record) {
+    const expanded = new Set([...body.querySelectorAll(".reference-dates[open]")].map(node => node.closest("[data-track]")?.dataset.track));
+    const rows = [["Standard", ""], ["Foil / reverse", "-holo"]].map(([label, suffix]) => {
+      const cells = [["Trend", "trend"], ["7-day average", "avg7"], ["30-day average", "avg30"]].flatMap(([name, field]) => {
+        const value = record?.prices[field + suffix];
+        return Number.isFinite(value) && value > 0 ? [`<dt>${name}</dt><dd>${esc(money(value, "EUR"))}</dd>`] : [];
+      });
+      const points = guideTrend(history, id, Boolean(suffix), record);
+      if (!cells.length && !points.length) return "";
+      const dates = referenceDates(points, new Intl.NumberFormat("en-US", { style: "currency", currency: "EUR" }).format,
+        "dated trends", expanded.has(label));
+      return `<div data-track="${label}"><strong>${label}</strong><dl>${cells.join("")}</dl>
+        ${referenceChart(points, "EUR", "Cardmarket " + label + " trend in euros")}${dates}</div>`;
+    }).join("");
+    if (!rows) {
       body.textContent = available ? "No published guide price for this product." : "Guide unavailable. Reopen to retry.";
       return;
     }
-    const rows = [["Standard", ""], ["Holo", "-holo"]].map(([label, suffix]) => {
-      const cells = [["Trend", "trend"], ["7-day average", "avg7"], ["30-day average", "avg30"]].flatMap(([name, field]) => {
-        const value = record.prices[field + suffix];
-        return Number.isFinite(value) && value > 0 ? [`<dt>${name}</dt><dd>${esc(money(value, "EUR"))}</dd>`] : [];
-      });
-      return cells.length ? `<div><strong>${label}</strong><dl>${cells.join("")}</dl></div>` : "";
-    }).join("");
-    body.innerHTML = rows ? `${rows}<small>EUR · across conditions and languages · ${esc(shortPortfolioDate(record.asOf, true))}</small>` : "No published guide price for this product.";
+    body.innerHTML = `${rows}<small>EUR · across conditions and languages${record ? " · " + esc(shortPortfolioDate(record.asOf, true)) : ""}</small>`;
   }
   details.addEventListener("toggle", async () => {
     if (!details.open) return;
     const id = await guideProduct(reference);
     if (!details.open || !details.isConnected) return;
-    if (!id) { render(null, id === null); return; }
+    if (!id) { render("", null, id === null); return; }
     const shard = (Number(id) % 64).toString(16).padStart(2, "0");
     let entry = guideShards.get(shard);
     if (!entry) {
@@ -2663,7 +2917,14 @@ function bindCardmarketGuide(details, reference) {
     remember(bundle);
     remember(entry.live);
     const record = entry.records.get(id);
-    if (bundle || entry.live) render(record, true);
+    if (bundle || entry.live) render(id, record, true, entry.history);
+    if (bundle?.trendHistory && entry.history === undefined) {
+      entry.reading ??= readGuideHistory(bundle);
+      void entry.reading.then(history => {
+        entry.history = history;
+        if (history) render(id, entry.records.get(id), true, history);
+      });
+    }
     if (!details.open || !details.isConnected) return;
     if (Date.now() - Date.parse(record?.asOf || entry.live?.asOf || bundle?.asOf) <= guideDay) return;
     if (!entry.refresh && Date.now() >= entry.nextCheck) {
@@ -2676,7 +2937,7 @@ function bindCardmarketGuide(details, reference) {
     }
     await entry.refresh;
     remember(entry.live);
-    render(entry.records.get(id), Boolean(entry.live || bundle));
+    render(id, entry.records.get(id), Boolean(entry.live || bundle), entry.history);
   });
 }
 
@@ -10525,6 +10786,7 @@ function renderDetail() {
     context.cardState === "graded" && context.grade &&
     ["PSA", "BGS", "CGC", "SGC"].includes(context.gradingCompany);
   const guideAvailable = !sealed && !item.catalogMatchPending && guideReference(item, printing);
+  const productReference = !sealed && !confirmWatch && !confirmSaved && productGuideReference(item, printing, guideAvailable);
   const guide = guideAvailable ? `<details class="cardmarket-guide" data-detail-tool="cardmarket-guide"><summary>Cardmarket ungraded guide</summary><div data-guide-body>Loading guide…</div><a href="https://www.cardmarket.com/en/Pokemon/Data/Price-Guide" target="_blank" rel="noopener noreferrer">Cardmarket price guide</a></details>` : "";
   const listingTitle = sealed ? item.name : cardListingTitle(item, printing, context);
   const nameAt = listingTitle.indexOf(item.name);
@@ -10556,6 +10818,8 @@ function renderDetail() {
     </section>
     ${showPopulation ? '<section class="detail-section slab-population" aria-label="Graded population">Checking population…</section>' : ""}
     ${auctionReferenceMarkup(baseItem, context, printing)}
+    <div class="market-reference-slot" hidden></div>
+    ${productReference ? '<details class="detail-section market-references product-guide" data-detail-tool="market-guide"><summary>Ungraded market history</summary><div data-product-guide>Loading market history…</div></details>' : ""}
     ${performanceSummary}
     ${(item.currency || context.currency || "USD") !== displayCurrency() ? `<p class="detail-currency-note">Display preference ${esc(displayCurrency())}. ${esc(usableFxRate(lastValidatedFxRate) ? `ECB rate dated ${lastValidatedFxRate.effectiveDate} · indicative conversion.` : "Currency conversion unavailable; values retain their original currencies.")} Purchase and sale records retain their original currencies.</p>` : ""}
     ${context.cardState === "graded" ? `<details class="provider-index-details" data-detail-tool="provider-index"><summary>Market reference</summary>${marketHero}</details>` : ""}
@@ -10576,6 +10840,7 @@ function renderDetail() {
 
     ${owned ? collectionAttachmentMarkup(item) : ""}</div>
     <p class="legal-copy">Prices are estimates.</p>`;
+  if (productReference) bindProductGuide(detailRoot.querySelector(".product-guide"), productReference);
   if (guideAvailable) bindCardmarketGuide(detailRoot.querySelector(".cardmarket-guide"), guideAvailable);
   const populationSlot = detailRoot.querySelector(".slab-population");
   if (populationSlot) void showGradedPopulation(populationSlot, saleLookupForItem(valuationItem), openTools.has("population"), context.gradeQualifier != null);
@@ -10958,6 +11223,8 @@ function renderDetail() {
   );
   bindPsaGradeEvidence(valuationItem);
   let mountedWithMarket = false;
+  if (!confirmSaved && !confirmWatch) showMarketReferences(detailRoot.querySelector(".market-reference-slot"),
+    baseItem, context, openTools);
   if (!sealed && !confirmSaved) showMarketSales(detailRoot.querySelector(".direct-sale-slot"),
     baseItem, context, sales || savedSaleEvidenceForContext(baseItem, context), recordedSalesHistory,
     detailHistory, history => {

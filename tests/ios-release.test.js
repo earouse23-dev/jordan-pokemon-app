@@ -180,6 +180,7 @@ test("notices follow actual bundle inputs and stay independent of the install pa
   assert.equal(await from("../../installation/" + file), web);
   assert.match(web, /@supabase\/supabase-js /);
   assert.match(web, /tesseract\.js-core /);
+  assert.match(web, /ZyzyThePizi\/pokemon-price-data[\s\S]+MIT License/);
   assert.doesNotMatch(web, /@capacitor\/ios|node_modules|installation|not-shipped/);
   const native = await from(file, true);
   assert.match(native, /@capacitor\/ios /);

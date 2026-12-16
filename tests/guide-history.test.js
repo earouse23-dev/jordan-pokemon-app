@@ -1,0 +1,115 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { gzipSync } from "node:zlib";
+import archive from "../api/market-sales.js";
+import { readGuideHistory, guideTrend } from "../lib/guide-history.js";
+import { matchedGuideTracks, marketReferenceKey, matchingReferences } from "../lib/market-sales.js";
+import { cardProduct, publicCardHistory } from "../lib/cardcorpus-guide.js";
+
+const guide = (days, series, currency = "EUR") => ({asOf:"2026-12-16T01:02:00Z",currency,
+  trendHistory:gzipSync(JSON.stringify([days,series])).toString("base64")});
+const dates = ["2026-11-01","2026-12-01","2026-12-10"];
+const now = Date.parse("2026-12-16T14:30:00Z");
+const blastoise = {identityStatus:"exact",language:"en",set:"Base Set",name:"Blastoise",number:"2/102",
+  edition:"unlimited",variant:"Holofoil",finish:"holofoil",promoType:"none"};
+const data = {set:"english/base-set",card:"2",through:dates.at(-1),days:dates,currency:{tcgplayer:"USD",cardmarket:"EUR"},
+  copies:{"first-edition-holo":{tcgplayer:[100,null,110]}, "unlimited-holo":{tcgplayer:[20,null,16],cardmarket:[15,17,19]},
+    "shadowless-holo":{tcgplayer:[70,72,null]}},unknown:"ignore"};
+
+test("compressed tracks keep the two Cardmarket variants separate and the current feed wins", async t=>{
+  t.mock.method(Date,"now",()=>now);
+  const stored = await readGuideHistory(guide(dates,{"65":[[100,null,320],[260,280,450]]}));
+  assert.deepEqual(guideTrend(stored,65,false).map(v=>v.amount),[1,3.2]);
+  const update = {asOf:"2026-12-10T13:45:00Z",prices:{"trend-holo":9.75}};
+  assert.deepEqual(guideTrend(stored,65,true,update).map(v=>v.amount),[2.6,2.8,9.75]);
+  assert.deepEqual(guideTrend(stored,65,false,update).map(v=>v.amount),[1]);
+  assert.deepEqual(guideTrend(stored,999,false),[]);
+  assert.deepEqual(guideTrend(stored,65,false,{asOf:"2030-01-01",prices:{trend:900}}).map(v=>v.amount),[1,3.2]);
+});
+
+test("invalid guide dates, bad price arrays and corrupt compressed data fail closed", async()=>{
+  for (const input of [guide(dates,{},"USD"),guide(dates.slice().reverse(),{}),guide(["2026-04-31"],{}),
+      guide(["2026-12-17"],{}),{...guide(dates,{}),trendHistory:"!!!"},{currency:"EUR"}])
+    assert.equal(await readGuideHistory(input),null);
+  for (const amounts of [[100,200],[100,0,null],["100",1,1],[2.5,null,1],[100,Number.MAX_SAFE_INTEGER,100]])
+    assert.deepEqual(guideTrend(await readGuideHistory(guide(dates,{"65":[amounts,[]]})),65,false),[]);
+});
+
+test("the catalog uses its own product IDs, keeps copies separate and refuses arbitrary URLs",()=>{
+  const t = cardProduct("t246723"), m = cardProduct("m574273");
+  assert.deepEqual(t,m);
+  assert.deepEqual(cardProduct("d.en.swsh7-215"), t);
+  assert.notDeepEqual(cardProduct("d.ja.swsh7-215"), t);
+  assert.equal(cardProduct("d.en.unknown-215"), null);
+  assert.equal(cardProduct("d.en.swsh7-215/../"), null);
+  assert.equal(cardProduct("d.en.swsh7-215?token=test"), null);
+  assert.equal(t.set,"english/evolving-skies");
+  assert.equal(t.number,"215/203");
+  assert.equal(cardProduct("t570557").language,"ja");
+  assert.equal(cardProduct("t42360").variant,"unlimited-holo");
+  for(const bad of ["t0123","t0","t-5","m123?url=x","__proto__","//example.org","t12345678901","t/2",null])
+    assert.equal(cardProduct(bad),null);
+});
+
+test("public history coalesces reads, ignores caller credentials, and preserves old values on failure", async t=>{
+  let time = now;
+  t.mock.method(Date,"now",()=>time);
+  const fetch = t.mock.method(globalThis,"fetch",async (url,init)=>{
+    assert.equal(url,"https://prices.cardcorpus.com/history/english/base-set/2.json");
+    assert.equal(init.credentials,"omit");
+    assert.equal(init.redirect,"error");
+    assert.deepEqual(init.headers,{Accept:"application/json"});
+    return Response.json(data);
+  });
+  const [a,b] = await Promise.all([publicCardHistory("t42360"),publicCardHistory("t42360")]);
+  assert.equal(fetch.mock.callCount(),1);
+  assert.equal(a.status,200);
+  assert.deepEqual(a,b);
+  assert.deepEqual(Object.keys(a.body.copies),["unlimited-holo"]);
+  assert.equal(a.body.unknown,undefined);
+  time += 86399000;
+  assert.deepEqual(await publicCardHistory("t42360"),a);
+  assert.equal(fetch.mock.callCount(),1);
+  time += 1000;
+  fetch.mock.mockImplementation(()=>Promise.resolve(Response.json({...data,card:"4"})));
+  const cached = await publicCardHistory("t42360");
+  assert.equal(cached.stale,true);
+  assert.deepEqual(cached.body,a.body);
+  assert.equal(fetch.mock.callCount(),2);
+  const invoke = async query=>{
+    const res={setHeader(){},status(n){this.code=n;return this;},json(body){this.body=body;}};
+    await archive({method:"GET",query,headers:{authorization:"private"}},res);
+    return res;
+  };
+  for (const query of [{guide:"../bad"},{guide:"t002"},{guide:"t42360",keys:"en.2.psa.9"},{guide:["t123"]}])
+    assert.equal((await invoke(query)).code,400);
+  assert.equal((await invoke({guide:"t9999999999"})).code,404);
+  assert.equal(fetch.mock.callCount(),2);
+  assert.equal((await invoke({guide:"t106997"})).code,503);
+  assert.equal(fetch.mock.callCount(),3);
+});
+
+test("a product with multiple copies can never price a different printing or incompatible language",()=>{
+  const guide = {product:cardProduct("t106997"),copies:data.copies,days:dates};
+  assert.deepEqual(matchedGuideTracks(blastoise,guide,now).map(s=>[s.currency,s.points.map(p=>p.amount)]),
+    [["USD",[20,16]],["EUR",[15,17,19]]]);
+  assert.deepEqual(matchedGuideTracks({...blastoise,edition:"shadowless"},guide,now)[0].points.map(p=>p.amount),[70,72]);
+  assert.deepEqual(matchedGuideTracks({...blastoise,edition:"first_edition"},guide,now)[0].points.map(p=>p.amount),[100,110]);
+  const limited = {...guide,product:cardProduct("t42360")};
+  assert.deepEqual(matchedGuideTracks({...blastoise,edition:"first_edition"},limited,now),[]);
+  for (const patch of [{name:"Dark Blastoise"},{set:"Base Set 2"},{language:"ja"},{number:"2/130"},{number:"20"},
+    {finish:"reverse_holofoil"},{variant:"Staff stamp"},{edition:"unknown"},{identityStatus:"unconfirmed"},{promoType:"promo"}])
+    assert.deepEqual(matchedGuideTracks({...blastoise,...patch},guide,now),[]);
+});
+
+test("the Japanese store key and original-language title must agree, even on the same number",()=>{
+  const card={...blastoise,canonicalId:"tcgdex:ja:M4-120",cardState:"graded",grader:"PSA",grade:"10",qualifier:"",
+    name:"メガゲッコウガex",set:"ニンジャスピナー",language:"ja",number:"120/083"};
+  const row={source:"tokyo",code:"M4",name:card.name,number:"120",language:"ja",currency:"JPY",
+    points:[["2026-12-16",39800]],asOf:"2026-12-16",buyback:28000};
+  assert.equal(marketReferenceKey(card),"tokyo.m4.120");
+  assert.equal(matchingReferences(card,[row],now)[0].points[0].amount,39800);
+  for (const patch of [{set:"Abyss Eye"},{canonicalId:"tcgdex:ja:M5-120"},{name:"ゲッコウガex"},{language:"en"},
+    {number:"120/081"},{variant:"Stamped Holofoil"},{finish:"reverse_holofoil"}])
+    assert.deepEqual(matchingReferences({...card,...patch},[row],now),[]);
+});

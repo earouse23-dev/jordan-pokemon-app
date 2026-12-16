@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import sqlite3
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -11,6 +12,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import guide_history
 spec = importlib.util.spec_from_file_location("collector", ROOT / "scripts/collect-market-data.py")
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
@@ -83,6 +86,34 @@ class CollectorTests(unittest.TestCase):
         with self.assertRaises(ValueError), self.db:
             m.import_feed(self.db, "priceGuides", {**prices, "priceGuides": [{"idProduct": None}]})
         self.assertEqual(self.db.execute("select count(*) from guide").fetchone()[0], 2)
+
+    def test_guide_backfill_is_bounded_preserves_prior_days_and_corrects_same_day(self):
+        with tempfile.TemporaryDirectory() as d:
+            directory = Path(d)
+            old = {"trendHistory": guide_history.packed(["2026-10-10","2026-12-11"],
+                                                       {"65":[[540,999],[]],"129":[[40,55],[]]})}
+            file = directory/"01.json"
+            file.write_text(json.dumps(old))
+            with self.db:
+                m.import_feed(self.db, "products", dict(version=1, createdAt=DATE,
+                              products=[dict(idProduct=65,idCategory=51,name="Charmander")]))
+                m.import_feed(self.db, "priceGuides", dict(version=1, createdAt=DATE,priceGuides=[
+                    {"idProduct":65,"idCategory":51,"trend":24.19,"trend-holo":63.41}]))
+            data = guide_history.build(self.db,directory,"2026-12-11")
+            self.assertEqual(guide_history.unpacked(data[1]),
+                             [["2026-10-10","2026-12-11"],{"65":[[540,2419],[None,6341]]}])
+            file.write_text(json.dumps({"trendHistory":data[1]}))
+            self.assertEqual(data,guide_history.build(self.db,directory,"2026-12-11"))
+            with self.assertRaises(ValueError):
+                guide_history.build(self.db,directory,"2026-12-10")
+            with patch.object(guide_history, "archive_files", return_value=[(65,[["2026-12-11",0,41.5,0,0,0,0,63.41,0]])]):
+                with self.assertRaisesRegex(ValueError,"conflicts"):
+                    guide_history.build(self.db,directory,"2026-12-11",directory)
+            with patch.object(guide_history, "archive_files", return_value=[]), self.assertRaisesRegex(ValueError,"Insufficient"):
+                guide_history.build(self.db,directory,"2026-12-11",directory)
+            for price in (False, -1, 0.001, float("inf"),"300",float("nan")):
+                with self.assertRaises(ValueError):
+                    guide_history.cents(price)
 
     def test_midnight_check_before_publication_does_not_hide_todays_guide(self):
         start = m.datetime(2026, 12, 12, tzinfo=m.timezone.utc).timestamp()

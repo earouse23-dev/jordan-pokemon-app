@@ -11911,5 +11911,38 @@ body button:focus-visible, body .inline-source-link:focus-visible, body select:f
 
 .cardmarket-guide > summary { cursor: pointer; padding-block: .65rem; }
 .cardmarket-guide [data-guide-body] { display: grid; gap: .7rem; margin-block: .35rem; }
-.cardmarket-guide dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2rem 1rem; margin-block: .3rem; }
-.cardmarket-guide dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
+.cardmarket-guide [data-track] > strong { font-size: 1rem; line-height: 1.35; color: var(--ink); }
+.cardmarket-guide .reference-chart figcaption > :is(strong,span) { font-size: inherit; margin: 0; line-height: 1.5; color: inherit; }
+.cardmarket-guide .reference-chart figcaption strong { color: var(--ink); font-weight: 650; }
+.cardmarket-guide a { color: var(--pine); text-underline-offset: .2em; }
+.market-reference-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1.5rem; margin-block: 1rem; }
+.market-reference-grid > div { min-width: 0; overflow-wrap: anywhere; }
+.market-reference-grid b { display: block; margin-block: .25rem; color: var(--ink); font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.market-references small { color: var(--muted); line-height: 1.5; }
+.market-references a { color: var(--pine); text-underline-offset: .2em; }
+.market-references > summary { cursor: pointer; padding-block: .75rem; min-height: 44px; font-weight: 600; }
+.market-guide-toolbar, .market-guide-value { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-block: .75rem; }
+.market-guide-toolbar { justify-content: space-between; gap: .5rem; }
+.market-guide-toolbar label { position: relative; min-width: 0; max-width: 100%; }
+.market-guide-toolbar select { appearance: none; min-height: 48px; width: 100%; max-width: 100%; padding: .55rem 2rem .55rem .75rem; font-size: 1rem; cursor: pointer; }
+.market-guide-toolbar label::after { content: ""; position: absolute; right: .85rem; top: calc(50% - .3rem); width: .4rem; height: .4rem; transform: rotate(45deg); border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; pointer-events: none; }
+@media (max-width: 424px) {
+  .market-guide-toolbar label { flex: 1 1 100%; }
+  .market-guide-toolbar #guideHistoryRange { width: 100%; justify-content: space-between; }
+  .market-guide-toolbar #guideHistoryRange button { flex: 1; }
+}
+.market-guide-value { align-items: baseline; font-variant-numeric: tabular-nums; }
+.market-guide-value b { color: var(--ink); font-size: 1.55rem; letter-spacing: -.02em; }
+.market-guide-value span { font-size: .875rem; color: var(--muted); }
+.market-guide-plot .reference-chart svg { height: clamp(100px, 17vw, 200px); }
+.market-guide-plot .reference-dates { max-width: 32rem; }
+.market-guide-plot .reference-dates button { margin-block: .5rem; }
+.reference-dates dl:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
+:is(.cardmarket-guide, .market-references) dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2rem 1rem; margin-block: .3rem; }
+:is(.cardmarket-guide, .market-references) dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
+.reference-chart { margin: .85rem 0 .2rem; min-width: 0; color: var(--pine); }
+.reference-chart svg { display: block; width: 100%; height: clamp(62px, 9vw, 98px); overflow: hidden; }
+.reference-chart figcaption { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .35rem; font-variant-numeric: tabular-nums; color: var(--muted); font-size: .8rem; }
+.reference-chart figcaption strong { color: var(--ink); }
+.reference-dates summary { cursor: pointer; padding-block: .75rem; min-height: 44px; }
+.reference-dates dl { max-height: 14rem; overflow: auto; padding: .3rem .5rem .3rem 0; }

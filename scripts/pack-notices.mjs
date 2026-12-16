@@ -42,6 +42,8 @@ export async function packageNotices(metafile, native) {
     const text = await Promise.all(names.map((n) => read(join(path, n))));
     sections.push(section(info.name + " " + info.version, text.join("\n")));
   }
+  sections.push(section("Cardmarket trend snapshots adapted from ZyzyThePizi/pokemon-price-data\nhttps://github.com/ZyzyThePizi/pokemon-price-data/tree/7fe24f246be6f43f0623ffa62ed388d1f6bcb141",
+    await read(join(root, "scripts/pokemon-price-data.LICENSE"))));
   if (native) {
     sections.push(section("Capacitor Swift Package Manager", await read(join(root, "ios/CapacitorSwift.LICENSE"))));
     sections.push("Capacitor includes Apache Cordova components under the Apache License, Version 2.0. See assets/ocr/CORE-LICENSE.txt.");

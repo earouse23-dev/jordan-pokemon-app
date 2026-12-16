@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=128";
+const appUrl = "/app.js?v=129";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -34,7 +34,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=128", (route) =>
+  await page.route("**/app.js?v=129", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -181,7 +181,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=128");
+        const { chartInstance } = await import("/app.js?v=129");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -976,4 +976,169 @@ test("public receipts fill a graded chart without a provider round trip and stay
   await expect(receipts).toHaveCount(0);
   await expect(page.locator(".slab-market-estimate")).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+
+test("the bundled guide has a separate EUR history with no provider request or slab repricing", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-16T22:00:00Z"));
+  const reads = [];
+  await page.route("**/api/cards?guideShard=*", route => { reads.push(route.request().url()); return route.abort(); });
+  let shards = 0;
+  await page.route("**/assets/cardmarket/01.json", route => {
+    shards++;
+    return route.fulfill({ path: root + "assets/cardmarket/01.json", contentType:"application/json" });
+  });
+  await openDetail(page, { id:"swsh7-215", name:"Umbreon VMAX", number:"215/203", set:"Evolving Skies",
+    externalIds:{ cardmarket:574273 }, cardState:"graded", gradingCompany:"PSA", grade:"10", gradeQualifier:"" });
+  const guide = page.locator(".cardmarket-guide");
+  const primary = page.locator(".exact-sold-value > strong");
+  const price = await primary.innerText();
+  expect(shards).toBe(0);
+  await page.locator(".sold-price-details > summary").click();
+  await guide.locator(":scope > summary").click();
+  await expect(guide.locator(".reference-chart svg").first()).toBeVisible();
+  const dates = guide.locator(".reference-dates").first();
+  await dates.locator("summary").click();
+  await expect(dates.locator("dd").first()).toContainText("€");
+  expect(await dates.locator("dt").count()).toBeGreaterThanOrEqual(70);
+  await expect(primary).toHaveText(price);
+  expect(shards).toBe(1);
+  expect(reads).toEqual([]);
+});
+
+test("reported Japanese prices use the shared archive read without changing the verified sales chart", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-16T22:00:00Z"));
+  const reads = [];
+  const row = { name:"Umbreon VMAX", set:"Eevee Heroes", number:"95/69", language:"ja", year:2021,
+    edition:"unlimited", finish:"holofoil", special:"", source:"site_s", currency:"JPY", grader:"PSA", grade:"10",
+    qualifier:"", path:"/card/pokemon/eevee-heroes/95-umbreon-vmax-psa-10-japanese-f6aea4cc",
+    points:[["2026-12-15",700000],["2026-12-16",710000]] };
+  await page.route("**/api/market-sales?keys=*", route => {
+    reads.push(new URL(route.request().url()).searchParams.get("keys"));
+    return route.fulfill({json:{sales:[],references:{"ja.95.psa.10":[row,{...row, grade:"9"}]}}});
+  });
+  await openDetail(page, { id:"tcgdex:ja:S6a-095", name:"Umbreon VMAX", set:"Eevee Heroes", language:"ja",
+    number:"095/069", cardState:"graded", gradingCompany:"PSA", grade:"10", gradeQualifier:"" });
+  const details = page.locator('[data-detail-tool="market-references"]');
+  await details.locator(":scope > summary").click({ timeout:4000 });
+  await expect(details.locator("b")).toHaveText("¥710,000");
+  await expect(details.getByRole("link",{name:"Renaiss Index"})).toHaveAttribute("href","https://index.renaissos.com" + row.path);
+  await expect(details.locator("svg")).toBeVisible();
+  await expect(page.locator("#cardPriceHistory")).not.toContainText("710");
+  await expect(page.locator(".exact-sold-value")).not.toContainText("710");
+  expect(reads).toEqual(["ja.95.psa.10"]);
+});
+
+test("a sealed product shows attributed dated store offers only for its product ID", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-16T22:00:00Z"));
+  const row = {source:"tcgprices",sku:"644298",name:"Mega Evolution Booster Box",market:"US",currency:"USD",language:"en",
+    points:[["2026-12-16",27999,20]]};
+  await page.route("**/api/market-sales?keys=sealed.644298", route =>
+    route.fulfill({json:{sales:[],references:{"sealed.644298":[row,{...row,sku:"244290"}]}}}));
+  await openDetail(page, { id:"sealed:20", name:row.name, set:"Mega Evolution", externalIds:{tcgplayer:644298}, number:"",
+    cardState:"sealed", condition:"Sealed", variant:"Sealed product", productType:"Booster Box" });
+  const details = page.locator('[data-detail-tool="market-references"]');
+  await details.locator(":scope > summary").click({ timeout:4000 });
+  await expect(details.locator("b")).toHaveText("$279.99");
+  await expect(details).toContainText("20 stores");
+  await expect(details.getByRole("link",{name:/TCG Prices/})).toHaveAttribute("href","https://tcgprices.app/data");
+  await expect(page.locator("#cardPriceHistory")).not.toContainText("279.99");
+});
+
+
+test("a Japanese slab can inspect separate shop asks without a second request or a new comp", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-16T14:00:00Z"));
+  const reads = [];
+  const tokyo = {source:"tokyo", code:"M4", language:"ja", name:"メガゲッコウガex", number:"120",
+    currency:"JPY", asOf:"2026-12-16", points:[["2026-12-13",41000],["2026-12-16",39800]], stock:"×", buyback:28000};
+  await page.route("**/api/market-sales?keys=*", route => {
+    reads.push(new URL(route.request().url()).searchParams.get("keys"));
+    return route.fulfill({json:{buckets:{"ja.120.psa.10":[],"tokyo.m4.120":[]},references:{"tokyo.m4.120":[tokyo]}}});
+  });
+  await openDetail(page, { id:"tcgdex:ja:M4-120", name:tokyo.name, set:"ニンジャスピナー", language:"ja",
+    number:"120/083", cardState:"graded", gradingCompany:"PSA", grade:"10", gradeQualifier:"" });
+  const details = page.locator('[data-detail-tool="shop-references"]');
+  await details.locator(":scope > summary").click({timeout:4000});
+  await expect(details).toContainText("Ungraded shop prices");
+  await expect(details.locator("b")).toHaveText("¥39,800");
+  await expect(details).toContainText("Out of stock");
+  await expect(details).toContainText("Buyback offer · ¥28,000");
+  await expect(details.getByRole("link",{name:"Tokyo Card Report"})).toHaveAttribute("href","https://tokyocardreport.com/prices/");
+  await expect(page.locator(".exact-sold-value")).not.toContainText("39,800");
+  expect(reads).toEqual(["ja.120.psa.10,tokyo.m4.120"]);
+});
+
+
+test("multi-year guides are on demand, isolate currencies and keep timeframe changes local", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-16T22:00:00Z"));
+  const days = Array.from({length:1043},(_,i)=> new Date(Date.UTC(2024,1,8+i)).toISOString().slice(0,10));
+  const data = {
+    product: {language:"en", number:"215/203", names:["Umbreon VMAX"], sets:["Evolving Skies"], variant:null},
+    days, through:days.at(-1), copies: {
+      holo:{tcgplayer:days.map((_,i)=>i === days.length-1 ? null : 2000+i),
+        cardmarket:days.map((_,i)=>i < 980 ? null : 1700+i/10)},
+      "first-edition-holo":{tcgplayer:days.map(()=>9999)},
+    },
+  };
+  let loads = 0;
+  await page.route("**/api/market-sales?guide=*", route => {
+    loads++;
+    expect(new URL(route.request().url()).search).toBe("?guide=t246723");
+    return route.fulfill({json:data});
+  });
+  await openDetail(page,{ id:"swsh7-215", name:"Umbreon VMAX", number:"215/203", set:"Evolving Skies",
+    externalIds:{tcgplayer:246723}, cardState:"graded", gradingCompany:"PSA", grade:"10",gradeQualifier:"" });
+  const guide = page.locator(".product-guide");
+  const primary = page.locator(".exact-sold-value > strong");
+  const before = await primary.textContent();
+  expect(loads).toBe(0);
+  await guide.locator(":scope > summary").click({ timeout:4000 });
+  await expect(guide.locator(".market-guide-value b")).toHaveText("$3,041.00");
+  await expect(guide.locator("figcaption")).toContainText("Feb 8, 2024");
+  await expect(guide.locator(".reference-dates summary")).toHaveText("1,042 daily prices");
+  await guide.locator(".reference-dates summary").click();
+  await guide.getByRole("button",{name:"Show earlier prices"}).click();
+  await expect(guide.locator("dl dt")).toHaveCount(80);
+  const month = guide.locator('[data-range="1m"]');
+  await month.click();
+  await expect(month).toHaveAttribute("aria-pressed","true");
+  await expect(guide.locator("figcaption")).not.toContainText("2024");
+  await month.press("End");
+  await expect(guide.locator("figcaption")).toContainText("2024");
+  await guide.locator("select").selectOption("1");
+  await expect(guide.locator(".market-guide-value b")).toHaveText("€1,804.20");
+  await expect(guide.getByRole("link",{name:"CardCorpus"})).toHaveAttribute("href","https://www.cardcorpus.com/docs/prices");
+  await expect(guide).not.toContainText("9,999");
+  await expect(primary).toHaveText(before);
+  expect(loads).toBe(1);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("an exact catalog ID can load an ungraded guide while a matching slab report stays separate", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-16T18:00:00Z"));
+  const reads = [];
+  const row = {name:"Umbreon VMAX",set:"Evolving Skies",number:"215/203",language:"en",year:2021,
+    edition:"unlimited",finish:"holofoil",special:"",source:"site_a",currency:"USD",grader:"PSA",grade:"10",
+    qualifier:"",path:"/card/pokemon/evolving-skies/215-umbreon-vmax-psa-10-c0663a17",
+    points:[["2026-12-13",315000],["2026-12-15",320000]]};
+  await page.route("**/api/market-sales?keys=*", route => route.fulfill({json:{
+    sales:[],references:{"en.215.psa.10":[row,{...row,grade:"9"},{...row,qualifier:"OC"},{...row,language:"ja"}]}
+  }}));
+  await page.route("**/api/market-sales?guide=*", route => {
+    reads.push(new URL(route.request().url()).searchParams.get("guide"));
+    return route.fulfill({json:{product:{language:"en",number:row.number,names:[row.name],sets:[row.set]},
+      days:["2026-12-14","2026-12-15"],through:"2026-12-15",copies:{holo:{tcgplayer:[1288,1411]}}}});
+  });
+  await openDetail(page,{id:"tcgdex:en:swsh7-215",name:row.name,set:row.set,number:row.number,
+    externalIds:{tcgdex:"swsh7-215"},cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""});
+  const report = page.locator('[data-detail-tool="market-references"]');
+  await report.locator(":scope > summary").click({timeout:4000});
+  await expect(report.locator("b")).toHaveText("$3,200.00");
+  expect(reads).toEqual([]);
+  const guide = page.locator(".product-guide");
+  await guide.locator(":scope > summary").click();
+  await expect(guide.locator("b")).toHaveText("$1,411.00");
+  expect(reads).toEqual(["d.en.swsh7-215"]);
+  await expect(page.locator(".exact-sold-value")).not.toContainText(/3,200|1,411/);
+  await expect(page.locator("#cardPriceHistory")).not.toContainText(/3,200|1,411/);
 });

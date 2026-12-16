@@ -155,18 +155,23 @@ def collect_bulk(db, get=fetch):
                 import_feed(db, source, body)
 
 
-def export_guide(db, directory):
+def export_guide(db, directory, mirror=None):
+    import guide_history
     directory.mkdir(parents=True, exist_ok=True)
     if directory.resolve() == ROOT / "assets/cardmarket":
         directory.chmod(0o755)
     as_of = db.execute("SELECT as_of FROM checks WHERE context='' AND source='priceGuides'").fetchone()[0]
+    history = guide_history.build(db, directory, as_of, mirror)
     shards = [{} for _ in range(64)]
     for pid, payload in db.execute("SELECT product_id,prices FROM guide WHERE day=? ORDER BY product_id", (as_of[:10],)):
         shards[pid % 64][str(pid)] = json.loads(payload)
     for i, products in enumerate(shards):
         target = directory / ("%02x.json" % i)
         with NamedTemporaryFile(mode="w", dir=directory, delete=False) as staging:
-            staging.write(compact({"asOf": as_of, "currency": "EUR", "products": products}) + "\n")
+            payload = {"asOf": as_of, "currency": "EUR", "products": products}
+            if history[i]:
+                payload["trendHistory"] = history[i]
+            staging.write(compact(payload) + "\n")
         staged_file = Path(staging.name)
         staged_file.chmod(0o644)
         staged_file.replace(target)
@@ -790,10 +795,11 @@ def main():
     parser.add_argument("--db", type=Path, default=ROOT / "benchmarks/private/market-archive.sqlite3")
     inventory_source = parser.add_mutually_exclusive_group()
     inventory_source.add_argument("--public-sales", action="store_true",
-                                  help="Run the daily public-only guide and finalized marketplace sales import")
+                                  help="Import public guide, store references, Index observations and finalized sales")
     inventory_source.add_argument("--my-inventory", action="store_true", help="Read only signed-in account's public card identities")
     inventory_source.add_argument("--inventory", type=Path, help="Mica account backup or JSON public card identity array")
     parser.add_argument("--export-guide", type=Path, help="Export 64 sharded current raw EUR product-reference files")
+    parser.add_argument("--trend-archive", type=Path, help="Reviewed local Cardmarket mirror for a one-time backfill")
     parser.add_argument("--history-from", type=date.fromisoformat, help="Optional first day of TCGplayer USD raw price backfill (from 2024-02-08)")
     parser.add_argument("--history-through", type=date.fromisoformat, help="Last backfill day, inclusive; defaults to --history-from")
     parser.add_argument("--archive-passes", type=int, default=8, help="Maximum rounds per invocation of resumable sold-history backfill (1 to 50)")
@@ -803,6 +809,8 @@ def main():
     parser.add_argument("--resolve-products", action="store_true",
                         help="Look up missing Cardmarket IDs and, for historical imports, TCGplayer product IDs")
     args = parser.parse_args()
+    if args.trend_archive and not args.export_guide:
+        parser.error("--trend-archive requires --export-guide")
     if args.public_sales and sys.argv[1:] != ["--public-sales"]:
         parser.error("--public-sales runs alone, without inventory or provider lookups")
     if not 1 <= args.archive_passes <= 50:
@@ -822,7 +830,7 @@ def main():
         try:
             collect_bulk(db)
             if args.export_guide:
-                export_guide(db, args.export_guide)
+                export_guide(db, args.export_guide, args.trend_archive)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             counts["cardmarket_error_" + type(exc).__name__] += 1
             print("Cardmarket refresh failed; the previous publication is retained.", file=sys.stderr)
@@ -866,7 +874,9 @@ def main():
         print(json.dumps(counts, sort_keys=True), flush=True)
         status = int(any("error_" in key or "http_" in key or key.endswith("_rate_limited") for key in counts))
     if args.public_sales:
+        import market_references
         import public_sales
+        status |= market_references.run()
         status |= public_sales.run(public_sales.PUBLIC_DB, publish_sales=True)
     return status
 

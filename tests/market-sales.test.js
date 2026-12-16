@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import archive from "../api/market-sales.js";
 import { responseCache } from "../lib/response-cache.js";
-import { marketBucket, matchingMarketSales, combineSaleHistory, settlementUrl } from "../lib/market-sales.js";
+import { marketBucket, matchingMarketSales, combineSaleHistory, settlementUrl, matchingReferences, marketReferenceKey } from "../lib/market-sales.js";
 import { micaSlabPrice, safeMarketSourceUrl } from "../lib/pricing.js";
 
 const now = Date.parse("2026-12-12T21:00:00Z");
@@ -121,6 +121,60 @@ test("MICA Price requires three independent recent exact sales and never counts 
   assert.equal(micaSlabPrice([],exact,{now,marketSales:[third,second,{...trade,mint:second.mint}]}),null);
 });
 
+test("reference prices require an exact product and never become settlements", () => {
+  const card = { ...exact, canonicalId:"swsh7-215", name:"Umbreon VMAX", set:"Evolving Skies", number:"215/203",
+    language:"en", cardState:"raw", tcgplayerId:246723, condition:"Near Mint" };
+  const track = { name:card.name, set:card.set, number:card.number, language:"en", sku:"246723", finish:"holofoil",
+    source:"tcgplayer", path:"/card/pokemon/evolving-skies/215-umbreon-vmax-psa-10-c0663a17", grader:"RAW",
+    grade:"0", currency:"USD", condition:"Near Mint", points:[["2026-12-10",19000],["2026-12-10",19000],
+      ["2026-12-09",18000],["2027-01-01",4200],["2026-02-30",600],["bad",15],["2026-12-09",-100]] };
+  assert.equal(marketReferenceKey(card),"en.215.raw.0");
+  assert.deepEqual(matchingReferences(card,[track],now)[0].points.map(p=>p.amount),[180,190]);
+  assert.deepEqual(matchingMarketSales(card,[track],now),[]);
+  for (const change of [{grade:"9"},{name:"Umbreon"},{sku:"246722"},{condition:"Lightly Played"},{language:"ja"},
+      {number:"215/205"},{finish:"reverse_holofoil"},{source:"ebay"},{path:"//evil.example/"}])
+    assert.deepEqual(matchingReferences(card,[{...track,...change}],now),[]);
+  for (const change of [{edition:"first_edition"},{variant:"Promo"},{catalogMatchPending:true},{identityStatus:"partial"}])
+    assert.deepEqual(matchingReferences({...card,...change},[track],now),[]);
+  const sealed = {cardState:"sealed",tcgplayerId:644298, name:"Mega Evolution Booster Box",language:"en"};
+  const retail = {sku:"644298",name:sealed.name,market:"AU",currency:"AUD",language:"en",source:"tcgprices",
+    points:[["2026-12-09",35000,1]]};
+  assert.equal(marketReferenceKey(sealed),"sealed.644298");
+  assert.equal(matchingReferences(sealed,[retail],now)[0].points[0].amount,350);
+  for (const change of [{currency:"USD"},{market:"US"},{sku:"644291"},{points:[["2026-12-10",0,2]]},
+      {language:"ja"},{name:"Mega Evolution Booster Pack"}])
+    assert.deepEqual(matchingReferences(sealed,[{...retail,...change}],now),[]);
+});
+
+test("Japanese reference series require the actual label, grader and matching currency", () => {
+  const card = {...exact, canonicalId:"tcgdex:ja:S6a-095",name:"ブラッキーVMAX",set:"イーブイヒーローズ",number:"095/069",
+    grader:"BGS",grade:"10",qualifier:"Black Label"};
+  const row = { name:"Umbreon VMAX",set:"Eevee Heroes",number:"95/69",language:"ja",year:2021,special:"",
+    finish:"holofoil",edition:"unlimited",grader:"BGS",grade:"10",qualifier:"black label",source:"site_a",
+    path:"/card/pokemon/eevee-heroes/95-umbreon-vmax-psa-10-japanese-f6aea4cc",currency:"USD",points:[["2026-12-10",123400]] };
+  assert.equal(matchingReferences(card,[row],now)[0]?.points[0].amount,1234);
+  for (const change of [{grader:"PSA"},{qualifier:""},{grade:"9"},{qualifier:null},{language:"en"},{year:2024}])
+    assert.deepEqual(matchingReferences({...card,...change},[row],now),[]);
+  assert.deepEqual(matchingReferences(card,[{...row,currency:"JPY"}],now),[]);
+  assert.deepEqual(matchingReferences(card,[{...row,source:"site_s",currency:"JPY"}],now).map(s=>s.points[0].amount),[123400]);
+});
+
+test("market reads keep independent prices out of receipt buckets", async t=>{
+  const marker = {source:"tcgprices",sku:"644298"};
+  const read = t.mock.method(responseCache, "read", async keys => {
+    assert.deepEqual(keys,["public-sales:v1:en.215.raw.0","market-references:v1:sealed.644298","market-references:v1:en.215.raw.0"]);
+    return new Map([[keys[1],{body:{series:[marker]}}]]);
+  });
+  const res = {setHeader(){},status(n){this.code=n;return this;},json(data){this.body=data;}};
+  await archive({method:"GET",query:{keys:"sealed.644298,en.215.raw.0"},headers:{}},res);
+  assert.deepEqual(res.body,{buckets:{"sealed.644298":[],"en.215.raw.0":[]},references:{"sealed.644298":[marker]}});
+  for (const keys of ["sealed.0","sealed.002","sealed.644298?token=x","sealed.123456789012","sealed.1.psa.9"]) {
+    await archive({method:"GET",query:{keys},headers:{}},res);
+    assert.equal(res.code,400);
+  }
+  assert.equal(read.mock.callCount(),1);
+});
+
 test("public read is isolated from paid requests on hits, misses, malformed input and errors", async t=>{
   const read = t.mock.method(responseCache, "read", async keys => {
     assert.deepEqual(keys, ["public-sales:v1:ja.19.cgc.9"]);
@@ -135,11 +189,11 @@ test("public read is isolated from paid requests on hits, misses, malformed inpu
   const good = {keys:"ja.19.cgc.9"};
   assert.deepEqual((await invoke(good)).body,{sales:[trade]});
   read.mock.mockImplementationOnce(async keys => {
-    assert.deepEqual(keys,["public-sales:v1:ja.19.cgc.9","public-sales:v1:en.5.psa.10"]);
-    return new Map([[keys[0], {body:{[trade.id]:trade}}]]);
+    assert.deepEqual(keys,["public-sales:v1:ja.19.cgc.9","public-sales:v1:en.5.psa.10","market-references:v1:en.5.psa.10"]);
+    return new Map([[keys[0], {body:{[trade.id]:trade}}],[keys[2],{body:{series:[{source:"site_a"}]}}]]);
   });
   assert.deepEqual((await invoke({keys:"ja.19.cgc.9,en.5.psa.10"})).body,
-    {buckets:{"ja.19.cgc.9":[trade],"en.5.psa.10":[]}});
+    {buckets:{"ja.19.cgc.9":[trade],"en.5.psa.10":[]},references:{"en.5.psa.10":[{source:"site_a"}]}});
   for (const query of ["ja.19.cgc.9,ja.19.cgc.9","ja.19.cgc.9,en.5.cgc.11",Array.from({length:17},(_,i)=>"en."+i+".psa.9").join(",")])
     assert.equal((await invoke({keys:query})).code,400);
   assert.equal(read.mock.callCount(),2);

@@ -27,6 +27,7 @@ PUBLIC_DB = ROOT / "benchmarks/private/public-sales.sqlite3"
 RPC = "https://api.mainnet-beta.solana.com"
 METADATA = "https://nft.collectorcrypt.com/metadata/"
 RATE = "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@"
+BLENDED_RATES = "https://api.frankfurter.dev/v2/rates"
 PROGRAM = "CcmRKTuZCGJBWQwMHvDYApBRvSZNHqGJXkznqpDTSQUr"
 MARKET = "4cPGpxA6CQgMmvr5MAVA4ApyW7T8oT6nkFdw9J4MVV3k"
 USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
@@ -328,6 +329,27 @@ SINGLE_EDITION = {
     "expedition base set": ("2002", "Expedition Base Set", 165),
 }
 
+PRINTINGS = json.loads((ROOT / "scripts/card-finishes.json").read_bytes())["sets"]
+
+
+def verified_finish(series, name, number, year, edition):
+    """An unknown edition must never become a standard printing by default."""
+    title = re.sub(r"^pok[eé]mon | 1st edition$", "", series.casefold())
+    title = re.sub(r"^(?:sword (?:and|&) shield|xy) ", "", title)
+    title = {"game":"base set", "rocket":"team rocket", "go":"pokemon go",
+             "ex fire red & leaf green":"ex firered & leafgreen"}.get(title, title)
+    entry = PRINTINGS.get(title)
+    numerator, _, total = number.partition("/")
+    if (not entry or year != entry[0] or not numerator.isdecimal() or
+            (total and total != str(entry[1]))):
+        return None
+    printing = entry[3].get(f"{edition}.{int(numerator)}")
+    def key(value):
+        return re.sub(r"-ex$", " ex", value.casefold().replace("’", "'"))
+    if not printing or key(printing[0]) != key(name):
+        return None
+    return entry[2], printing[1]
+
 
 def card_identity(facts):
     """Map only explicit language/printing evidence. Keep unsupported lots in the archive."""
@@ -357,7 +379,7 @@ def card_identity(facts):
         language = "en"
     else:
         return None
-    detail = (" ".join((series, name, facts["Parallel"], facts["Subset"]))).casefold()
+    detail = (" | ".join((series, name, facts["Parallel"], facts["Subset"]))).casefold()
     if re.search(r"\b(?:stamp(?:ed)?|staff|promo[s]?|pok[eé]mon center|misprint|error|jumbo|deck|non tcg|signed|prerelease|metal|world championships?|sample|no rarity|4th print|cosmo[s]?|edition [a-z])\b", detail):
         return None
     edition = "first_edition" if re.search(r"\b(?:1st|first) ed(?:ition)?\b", detail) else "shadowless" if "shadowless" in detail else "unlimited"
@@ -379,6 +401,7 @@ def card_identity(facts):
         if parallel == "shadowless":
             parallel = "base"
     special = ""
+    evidence = {}
     if re.fullmatch(r"(?:master|pok[eé]) ?ball(?: reverse holo(?:foil)?)?", parallel):
         special = "master ball" if "master" in parallel else "poke ball"
         finish = "reverse_holofoil"
@@ -402,7 +425,12 @@ def card_identity(facts):
         elif facts["Subset"].lower() in ("common", "uncommon"):
             finish = "non_holo"
         else:
-            return None
+            match = verified_finish(series, name, number, facts["Year"], edition) if (
+                language == "en" and company == "PSA" and not facts["Subset"].strip()) else None
+            if not match:
+                return None
+            series, finish = match
+            evidence["printingSource"] = "cardcorpus"
     elif parallel in ("non holo", "non-holo", "non holofoil"):
         finish = "non_holo"
     else:
@@ -422,7 +450,7 @@ def card_identity(facts):
     local = str(int(local)) if local.isdecimal() else local
     key = ".".join((language, local, company.lower(), value))
     return key, dict(name=name, set=series, number=number, year=int(facts["Year"]), language=language,
-                     finish=finish, edition=edition, special=special, grader=company, grade=value, qualifier=qualifier)
+                     finish=finish, edition=edition, special=special, grader=company, grade=value, qualifier=qualifier, **evidence)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -471,9 +499,30 @@ class Network:
             raise ValueError("No reliable rate for this sale day")
         return rate
 
+    def missing_rate(self, day, currency):
+        """Only for a missing daily release. Reject stale or carried-forward base rates."""
+        if currency not in ("SOL", "USDC") or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+            raise ValueError("Invalid rate request")
+        datetime.strptime(day, "%Y-%m-%d")
+        rows = self.request(BLENDED_RATES, path=f"?date={day}&base={currency}&quotes=USD&expand=providers")
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+            raise ValueError("Expected a single rate")
+        row = rows[0]
+        rate, providers = row.get("rate"), row.get("providers")
+        low, high = (0.95, 1.05) if currency == "USDC" else (0.01, 10000)
+        if (row.get("date") != day or row.get("base") != currency or row.get("quote") != "USD" or
+                type(rate) not in (int, float) or not low <= rate <= high or
+                not isinstance(providers, list) or not providers or
+                any(not isinstance(p, dict) or p.get("date") != day or not p.get("key") for p in providers)):
+            raise ValueError("No same-day blended rate")
+        return rate, json.dumps(providers, allow_nan=False)
+
 
 SCHEMA = """
 create table if not exists daily_rates (day text, currency text, rate real not null, primary key(day,currency));
+create table if not exists blended_rate_audit (
+    day text, currency text, components text not null, primary key(day,currency)
+);
 create table if not exists cursors (name text primary key, signature text not null);
 create table if not exists signatures (
     signature text primary key, sold_at integer not null, status text not null default 'pending',
@@ -593,9 +642,17 @@ def collect_rates(db, net):
                          from sales except select day,currency from daily_rates order by 1 desc limit 16""").fetchall()
     for day, currency in days:
         try:
-            rate = net.rate(day, currency)
+            audit = None
+            try:
+                rate = net.rate(day, currency)
+            except HTTPError as error:
+                if error.code != 404:
+                    raise
+                rate, audit = net.missing_rate(day, currency)
             with db:
-                db.execute("insert or ignore into daily_rates values(?,?,?)", (day, currency, rate))
+                written = db.execute("insert or ignore into daily_rates values(?,?,?)", (day, currency, rate))
+                if written.rowcount and audit:
+                    db.execute("insert into blended_rate_audit values(?,?,?)", (day, currency, audit))
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             if getattr(error, "code", None) in (401, 403, 429):
                 break
@@ -618,13 +675,18 @@ def archived_sales(db):
 
 def projection(db):
     rates = {(day, currency): rate for day, currency, rate in db.execute("select * from daily_rates")}
+    blended = set(db.execute("select day,currency from blended_rate_audit")) if db.execute(
+        "select 1 from sqlite_master where type='table' and name='blended_rate_audit'").fetchone() else set()
     for event_id, sale, facts, published in archived_sales(db):
         identity = card_identity(json.loads(facts))
         if identity:
             key, card = identity
             record = dict(json.loads(sale), **card)
             record.setdefault("venue", "magiceden" if record["currency"] == "SOL" else "collectorcrypt")
-            record["usdRate"] = rates.get((record["soldAt"][:10], record["currency"]))
+            rate_key = (record["soldAt"][:10], record["currency"])
+            record["usdRate"] = rates.get(rate_key)
+            if rate_key in blended:
+                record["usdRateSource"] = "frankfurter"
             digest = key + "|" + hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
             yield key, record, digest, published
 
@@ -650,19 +712,23 @@ select count(*) as buckets from written;
 
 
 def publish_batch(batch):
+    send_cache_sql(publication_sql(batch), len(batch))
+
+
+def send_cache_sql(sql, expected):
     cli = shutil.which("supabase") or "/opt/homebrew/bin/supabase"
     target = (ROOT / "supabase/.temp/project-ref").read_text().strip()
     if target != "kdkzdflrxajfdcithrfj":
         raise ValueError("Unexpected Supabase project")
     with tempfile.NamedTemporaryFile(mode="w", suffix=".sql") as query:
-        query.write(publication_sql(batch))
+        query.write(sql)
         query.flush()
         process = subprocess.run([cli, "db", "query", "--linked", "--file", query.name, "-o", "json"],
                                  cwd=ROOT, capture_output=True, timeout=75, check=False)
     result = json.loads(process.stdout) if process.returncode == 0 else []
     rows = result.get("rows") if isinstance(result, dict) else result
-    if rows != [{"buckets": len(batch)}]:
-        raise ValueError("Public sales publication not acknowledged")
+    if rows != [{"buckets": expected}]:
+        raise ValueError("Market cache publication not acknowledged")
 
 
 def publish(db, send=publish_batch):
