@@ -3894,6 +3894,30 @@ function comparableSales(item) {
   });
 }
 
+// Search the selected card, never a seller's title, certification number or sale URL.
+function ebaySoldSearchLink(item, printing, context) {
+  const graded = context.cardState === "graded";
+  if (!String(item.name || "").trim() || item.catalogMatchPending || (graded && !detailContextReady(context))) return "";
+  const language = canonicalLanguage(item.language || printing.language);
+  // Keep modern searches short. Include Unlimited when other editions exist.
+  const hasOtherEdition = Array.isArray(item.variantOptions) && item.variantOptions.some(option => ["first_edition", "shadowless"].includes(option?.edition));
+  const edition = printing.edition === "unlimited" && !hasOtherEdition ? "" : identityFieldLabel(printing.edition, "");
+  const keywords = [
+    item.name, String(item.number || "").replace(/^#/, ""), item.set,
+    language && language !== "en" && languageName(language),
+    edition,
+    !["unknown", "holofoil"].includes(printing.finish) && identityFieldLabel(printing.finish, "").replace(/holofoil/i, "Holo"),
+    !["unknown", "none"].includes(printing.promoType) && identityFieldLabel(printing.promoType, ""),
+    graded && context.gradingCompany, graded && context.grade, graded && context.gradeQualifier,
+  ].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  // eBay CCG Individual Cards uses separate conditions for graded and raw singles.
+  const query = new URLSearchParams({
+    _nkw: keywords, _sacat: "183454", LH_ItemCondition: graded ? "2750" : "4000",
+    LH_Sold: "1", LH_Complete: "1", _sop: "13",
+  });
+  return `<a class="inline-source-link" href="https://www.ebay.com/sch/i.html?${esc(query.toString())}" target="_blank" rel="noopener noreferrer" aria-label="Sold on eBay · Search for ${esc(keywords)}">Sold on eBay</a>`;
+}
+
 function renderSales(item) {
   if (item.salesStatus === "loading")
     return '<div class="unavailable-panel" role="status">Checking recent sold listings…</div>';
@@ -3910,8 +3934,8 @@ function renderSales(item) {
             : "Open this section to check recent sold listings.";
     return `<div class="unavailable-panel">${copy}${item.salesStatus === "error" ? '<br><button class="inline-retry" id="retrySalesButton" type="button">Try sales again</button>' : ""}</div>`;
   }
-  const newest = [...sales].sort((left, right) => String(right.soldAt).localeCompare(String(left.soldAt)))[0];
-  return `<a class="inline-source-link" href="${esc(safeMarketSourceUrl(newest.sourceUrl, "ebay"))}" target="_blank" rel="noopener noreferrer">View last eBay sale · ${esc(newest.soldAt.slice(0, 10))} · ${money(newest.amount, newest.currency)} · individual listing</a><div class="sales-list">${sales
+  return `<div class="sales-list">${sales
+    .sort((left, right) => String(right.soldAt).localeCompare(String(left.soldAt)))
     .slice(0, 5)
     .map(
       (sale) =>
@@ -4093,12 +4117,7 @@ function renderExactSoldValue(item, context, sales, confirmSaved = false) {
       .filter((row) => row.currency && row.currency !== result.currency)
       .map((row) => row.currency),
   );
-  const latestEbay = [...result.evidence]
-    .filter((row) => row.sourceMarket === "ebay" && result.contributingEvidenceIds.includes(row.transactionKey) && safeMarketSourceUrl(row.sourceUrl, "ebay"))
-    .sort((left, right) => String(right.soldAt).localeCompare(String(left.soldAt)))[0];
-  const lastSoldLink = latestEbay
-    ? `<a class="inline-source-link" href="${esc(safeMarketSourceUrl(latestEbay.sourceUrl, "ebay"))}" target="_blank" rel="noopener noreferrer" aria-label="View on eBay · ${esc(latestEbay.soldAt.slice(0, 10))} · ${money(latestEbay.amount, latestEbay.currency)}${latestEbay.outlierReview?.flagged ? " · differs from older comps" : " · comparable"}">View on eBay</a>`
-    : "";
+  const soldSearch = printingKnown && !needsPrinting ? ebaySoldSearchLink(item, exactContext, context) : "";
   const upstream = Array.isArray(sales?.upstreamExclusions)
     ? sales.upstreamExclusions
     : [];
@@ -4174,7 +4193,7 @@ function renderExactSoldValue(item, context, sales, confirmSaved = false) {
     ? `1 matching ${sampleLabel}`
     : `Last ${recent.count} ${sampleLabel}s · median ${sampleMoney(recent.median)} · ${sampleMoney(recent.low)}–${sampleMoney(recent.high)}`;
   const summary = [saleDate, saleSummary].filter(Boolean).join(" · ");
-  return `<section class="exact-sold-value" data-price-state="${hasEstimate ? "ready" : "empty"}" role="status"><span>${result.amountVerified ? "Last eBay sold" : "eBay comp estimate"} · ${esc(headlineCurrency)}</span><strong>${value}</strong>${summary ? `<small class="sold-summary">${esc(summary)}</small>` : ""}${compSummary ? `<small class="recent-comp-summary">${esc(compSummary)}</small>` : ""}<div class="sold-actions">${lastSoldLink}${compList}${confirmation || (!hasEstimate ? checkSales : "")}<details class="sold-price-details" data-detail-tool="sold-price"><summary>Price details</summary><div>${result.estimate !== null && result.currency !== displayCurrency() ? `<small>${esc(displayPriceSource(result.estimate, result.currency))}</small>` : ""}<small>${esc(status)}</small>${hasEstimate && !result.amountVerified ? "<small>Reported amount; final paid price unverified.</small>" : ""}${!hasEstimate ? "" : `<small><meter min="0" max="3" value="${strength}" aria-label="Evidence strength"></meter> ${esc(result.confidence.level)} evidence · ${result.sourceMarketCount} marketplace${result.sourceMarketCount === 1 ? "" : "s"}</small>`}${fxLine}${hasEstimate || confirmSaved ? checkSales : ""}${details}${history}</div></details></div>${marketEstimate}</section>`;
+  return `<section class="exact-sold-value" data-price-state="${hasEstimate ? "ready" : "empty"}" role="status"><span>${result.amountVerified ? "Last eBay sold" : "eBay comp estimate"} · ${esc(headlineCurrency)}</span><strong>${value}</strong>${summary ? `<small class="sold-summary">${esc(summary)}</small>` : ""}${compSummary ? `<small class="recent-comp-summary">${esc(compSummary)}</small>` : ""}<div class="sold-actions">${soldSearch}${compList}${confirmation || (!hasEstimate ? checkSales : "")}<details class="sold-price-details" data-detail-tool="sold-price"><summary>Price details</summary><div>${result.estimate !== null && result.currency !== displayCurrency() ? `<small>${esc(displayPriceSource(result.estimate, result.currency))}</small>` : ""}<small>${esc(status)}</small>${hasEstimate && !result.amountVerified ? "<small>Reported amount; final paid price unverified.</small>" : ""}${!hasEstimate ? "" : `<small><meter min="0" max="3" value="${strength}" aria-label="Evidence strength"></meter> ${esc(result.confidence.level)} evidence · ${result.sourceMarketCount} marketplace${result.sourceMarketCount === 1 ? "" : "s"}</small>`}${fxLine}${hasEstimate || confirmSaved ? checkSales : ""}${details}${history}</div></details></div>${marketEstimate}</section>`;
 }
 
 let fxMidnightTimer = null;
@@ -10521,7 +10540,10 @@ function renderDetail() {
     .filter(parts => parts.length)
     .map(parts => `<span class="detail-title-context detail-title-attributes">${parts.map(esc).join(" · ")}</span>`).join(' <span class="sr-only">·</span> ');
   const titleMarkup = nameAt < 0 ? esc(listingTitle) : `<span class="detail-title-context detail-title-year">${esc(listingTitle.slice(0, nameAt))}</span><span class="detail-title-line"><span class="detail-title-name">${esc(item.name)}</span> ${badge}</span> ${lines}`;
-  const marketHero = `<section class="market-hero" data-price-state="${displayPrice == null ? "empty" : "ready"}" role="status"><span>${marketLabel}</span><strong>${displayPrice == null ? (pricingStatus === "loading" ? "Checking…" : "Price unavailable") : context.cardState === "graded" ? money(displayPrice, context.currency || valuationItem.currency || "USD") : individualPriceMoney(displayPrice, context.currency || valuationItem.currency || "USD")}</strong>${marketStatusCopy ? `<small>${marketStatusCopy}</small>` : ""}<div class="market-actions">${!sealed && context.cardState === "raw" ? '<button class="inline-retry" id="openRecentSalesButton" type="button" aria-label="View recent eBay sales">eBay sales</button>' : ""}${displayPrice != null ? `<details class="price-source-details"><summary>Source</summary><small class="price-provenance">${esc(provenance)}</small></details>` : ""}${["error", "rate_limited"].includes(pricingStatus) ? '<button class="inline-retry" id="retryPricingButton" type="button">Try pricing again</button>' : ""}</div></section>`;
+  const rawSalesActions = !sealed && context.cardState === "raw"
+    ? `${ebaySoldSearchLink(baseItem, printing, context)}<button class="inline-retry" id="openRecentSalesButton" type="button" aria-label="Comps from recent eBay sales">Comps</button>`
+    : "";
+  const marketHero = `<section class="market-hero" data-price-state="${displayPrice == null ? "empty" : "ready"}" role="status"><span>${marketLabel}</span><strong>${displayPrice == null ? (pricingStatus === "loading" ? "Checking…" : "Price unavailable") : context.cardState === "graded" ? money(displayPrice, context.currency || valuationItem.currency || "USD") : individualPriceMoney(displayPrice, context.currency || valuationItem.currency || "USD")}</strong>${marketStatusCopy ? `<small>${marketStatusCopy}</small>` : ""}<div class="market-actions sold-actions">${rawSalesActions}${displayPrice != null ? `<details class="price-source-details"><summary>Source</summary><small class="price-provenance">${esc(provenance)}</small></details>` : ""}${["error", "rate_limited"].includes(pricingStatus) ? '<button class="inline-retry" id="retryPricingButton" type="button">Try pricing again</button>' : ""}</div></section>`;
   $("#detailContent").innerHTML =
     `<div class="detail-navigation"><button class="detail-back" id="detailBack" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>${backLabel}</button>${photo || physicalCopy ? '<button type="button" class="detail-back" id="scanNextFromResult"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M3 12h18"/></svg>Scan next</button>' : ""}${primaryActions}</div>
     <div class="detail-identity"><div class="detail-image"><img${privatePhoto ? " data-private-photo" : ""} ${photo ? "" : `src="${esc(privatePhoto || cover.image)}"`} data-fallback="${esc(cover.thumb)}" alt="${esc(item.name)} from ${esc(item.set)}"><span aria-hidden="true">Image unavailable</span><button type="button" id="inspectArtwork" aria-label="Enlarge card image" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></button></div><div class="detail-identity-content"><p class="eyebrow">${esc(sealed ? "Unopened product" : item.rarity || "Pokémon card")}</p><div class="detail-title-block"><h1 id="detailTitle">${titleMarkup}</h1><button class="detail-copy-title" id="copyCardTitle" type="button" aria-label="Copy full card title"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span class="sr-only" aria-live="polite">Copy title</span></button></div>${sealed ? `<p class="detail-set">${esc(item.set || "Set unknown")}</p>` : ""}${context.cardState === "graded" ? (confirmWatch ? watchVersionPrompt(watched, proposedCopy) : renderExactSoldValue(baseItem, context, sales, confirmSaved)) : marketHero}</div></div>

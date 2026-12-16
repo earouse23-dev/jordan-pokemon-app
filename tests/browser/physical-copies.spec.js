@@ -11,7 +11,7 @@ import { portfolioPricingKey, compactPortfolioView } from "../../lib/portfolio-v
 import { collectibleIdentitySnapshot } from "../../lib/identity.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=127";
+const appUrl = "/app.js?v=128";
 const soldEvidenceRequest = url => url.pathname === "/api/sales" && url.searchParams.get("phase") !== "population";
 const ownerId = "11111111-1111-4111-8111-111111111111";
 const copyIds = {
@@ -183,7 +183,7 @@ test("CLIENT-05I form saves to disposable database and fresh browser login reope
     noncriticalErrors: 0,
   };
   const routePage = async (target) => {
-    await target.route("**/app.js?v=127", (route) =>
+    await target.route("**/app.js?v=128", (route) =>
       route.fulfill({
         contentType: "application/javascript",
         body: instrumentedApp,
@@ -503,7 +503,7 @@ function gradedCopy(key, { sold = false } = {}) {
 }
 
 async function setup(page, { soldB = false, onSale } = {}) {
-  await page.route("**/app.js?v=127", (route) =>
+  await page.route("**/app.js?v=128", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -2101,7 +2101,7 @@ test('latest slab comp and full-width recorded history stay legible in light and
   rows.forEach((row,index)=>{row.soldAt=dates[index];row.saleType='fixed_price';});
   return route.fulfill({contentType:'application/json',body:JSON.stringify({...soldPayload(lookup,rows),retrievedAt:new Date().toISOString()})});
  });
- await page.evaluate(({item})=>{const app=globalThis.fixtureCopyApp;app.state.session={user:{id:'11111111-1111-4111-8111-111111111111'},access_token:'fixture'};app.state.items=[item];document.body.classList.add('authenticated');document.querySelector('#authGate').hidden=true;document.querySelector('#appShell').removeAttribute('aria-hidden');app.openCardDetail(item,true);},{appUrl,item:gradedCopy('a')});
+ await page.evaluate(({item})=>{const app=globalThis.fixtureCopyApp;app.state.session={user:{id:'11111111-1111-4111-8111-111111111111'},access_token:'fixture'};app.state.items=[item];document.body.classList.add('authenticated');document.querySelector('#authGate').hidden=true;document.querySelector('#appShell').removeAttribute('aria-hidden');app.openCardDetail(item,true);},{item:{...gradedCopy('a'), id:'tcgdex:en:swsh7-215', name:'Umbreon VMAX', number:'215/203', set:'Evolving Skies'}});
  await expect(page.locator('.exact-sold-value > strong')).toHaveText('$5,000.00');
  await expect(page.locator('.recent-comp-summary')).toHaveText('Last 3 sales · median $1,020.00 · $1,000.00–$5,000.00');
  await expect(page.locator('#positionChart')).toBeVisible();
@@ -2111,7 +2111,7 @@ test('latest slab comp and full-width recorded history stay legible in light and
  await page.evaluate(()=>{const app=globalThis.fixtureCopyApp;app.state.detailSales.salesStatus='loading';app.renderDetail();},appUrl);
  await expect(page.locator('#positionChart')).toBeVisible();
  await page.evaluate(()=>{const app=globalThis.fixtureCopyApp;app.state.detailSales.salesStatus='live';app.renderDetail();},appUrl);
- await expect(page.locator('.exact-sold-value > .sold-actions > .inline-source-link')).toHaveAttribute('aria-label',/2026-08-31/);
+ await expect(page.locator('.exact-sold-value > .sold-actions > .inline-source-link')).toHaveAccessibleName('Sold on eBay · Search for Umbreon VMAX 215/203 Evolving Skies PSA 10');
  await expect(page.locator('.sold-price-details')).not.toHaveAttribute('open','');
  await expect(page.locator('.sold-summary')).toContainText('Older price');
  await expect(page.locator('.sold-price-details > summary')).toBeVisible();
@@ -2145,7 +2145,7 @@ test('latest slab comp and full-width recorded history stay legible in light and
  });
  expect(hover).toEqual({title:'$5,000.00',date:'Aug 31, 2026'});
  await expect(page.locator('.exact-sold-value > .sold-summary')).not.toContainText('Unverified');
- await expect(page.locator('.exact-sold-value > .sold-actions > .inline-source-link')).toHaveText('View on eBay');
+ await expect(page.locator('.exact-sold-value > .sold-actions > .inline-source-link')).toHaveText('Sold on eBay');
  await expect(page.locator('.sold-summary')).toContainText('Aug 31, 2026');
 
  await page.locator('.history-values > summary').click();
@@ -2165,23 +2165,28 @@ test('latest slab comp and full-width recorded history stay legible in light and
  expect(savedChart.version).toBe('daily-median-v1');expect(savedChart.points).toHaveLength(2);
  await expect(page.getByRole('heading', {name: 'Price history', exact: true})).toBeVisible();
  const originalSaleUrl='https://www.ebay.com/itm/11002?nordt=true&orig_cvip=true&rt=nc';
- const compLink=page.locator('.exact-sold-value > .sold-actions > .inline-source-link');
- await expect(compLink).toHaveAttribute('href',originalSaleUrl);
+ const soldLink=page.locator('.exact-sold-value > .sold-actions > .inline-source-link');
+ await expect(soldLink).toHaveAttribute('rel','noopener noreferrer');
+ await expect(page.locator('.sale-comps .comp-receipt').first()).toHaveAttribute('href',originalSaleUrl);
  await openSaleDetails(page);
  await page.locator('#exactSaleEvidence > summary').click();
  const evidenceLinks=await page.locator('#exactSaleEvidence a').evaluateAll(links=>links.map(link=>link.href));
  expect(evidenceLinks).toContain(originalSaleUrl);
  expect(evidenceLinks.every(href=>new URL(href).searchParams.get('orig_cvip')==='true')).toBe(true);
- await page.context().route('https://www.ebay.com/**',route=>{
-  const url=new URL(route.request().url());
-  return route.fulfill({contentType:'text/html; charset=utf-8',body:url.href===originalSaleUrl?'<h1>Original PSA 10 sale - $5,000.00</h1>':'<h1>Unrelated replacement listing</h1>'});
+ // Capture the real navigation while keeping CI offline and independent of eBay.
+ await page.context().route('https://www.ebay.com/**',route=>route.fulfill({contentType:'text/html',body:'<title>External destination</title>'}));
+ const popupPromise=page.waitForEvent('popup');
+ await soldLink.click();
+ const popup=await popupPromise;
+ const search=new URL(popup.url());
+ expect(search.origin+search.pathname).toBe('https://www.ebay.com/sch/i.html');
+ expect(Object.fromEntries(search.searchParams)).toEqual({
+   _nkw: 'Umbreon VMAX 215/203 Evolving Skies PSA 10', _sacat:'183454', LH_ItemCondition:'2750',
+   LH_Sold:'1', LH_Complete:'1', _sop:'13',
  });
- const compPopupPromise=page.waitForEvent('popup');
- await compLink.click();
- const compPopup=await compPopupPromise;
- await expect(compPopup).toHaveURL(originalSaleUrl);
- await expect(compPopup.getByRole('heading')).toHaveText('Original PSA 10 sale - $5,000.00');
- await compPopup.close();
+ expect(await popup.evaluate(()=>!window.opener && !document.referrer)).toBe(true);
+ await popup.close();
+ await expect(page.locator('#detailTitle')).toContainText('Umbreon VMAX');
  expect(reads).toBe(1);
  await page.screenshot({path:testInfo.outputPath('slab-history-light.png'),fullPage:true,animations:"disabled"});
  await page.evaluate(()=>document.body.dataset.appearance='dark');
@@ -2504,11 +2509,15 @@ test('saved slabs of one printing keep standard, Pristine and unknown labels sep
   }, index);
   await open(0);
   await expect(page.locator('.exact-sold-value > strong')).toHaveText('$400.00');
+  const soldSearch = page.locator('.exact-sold-value .inline-source-link');
+  await expect(soldSearch).toHaveAttribute('href', /CGC\+10\+Pristine&/);
   await open(1);
   await expect(page.locator('.exact-sold-value > strong')).toHaveText('$150.00');
   await expect(page.locator('#detailTitle')).not.toContainText('Pristine');
+  await expect(soldSearch).toHaveAttribute('href', /CGC\+10&/);
   expect(requests).toEqual([['CGC','10','Pristine'],['CGC','10','']]);
   await open(2);
+  await expect(soldSearch).toHaveCount(0);
   await expect(page.locator('.exact-sold-value')).toContainText(/Confirm|Label unknown/i);
   await expect(page.locator('.exact-sold-value')).not.toContainText(/\$(400|150)/);
   await expect(page.locator('#positionChart')).toHaveCount(0);

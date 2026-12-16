@@ -7198,7 +7198,7 @@ body[data-ui-theme="mica"] #appShell :is(.portfolio-value,.exact-sold-value>stro
 body[data-ui-theme="mica"] :is(#appShell,#authGate,#bottomSheet,.auth-dialog,#onboardingDialog) :is(button.primary,.primary-action,.quick-add,.scan-add-action #addLibraryButton) { background: #315c43; color: #fff; border: 1px solid transparent; box-shadow: none; }
 body[data-ui-theme="mica"][data-appearance="dark"] :is(#appShell,#authGate,#bottomSheet,.auth-dialog,#onboardingDialog) :is(button.primary,.primary-action,.quick-add,.scan-button,.scan-add-action #addLibraryButton) { background: var(--pine); color: var(--canvas); }
 body[data-ui-theme="mica"] :is(#appShell,#authGate,#bottomSheet,.auth-dialog,#onboardingDialog) :is(button.secondary,.secondary-action,.tool-button,.inline-retry,.position-new-state,.ledger-quick-add,.ledger-grade-action) { background: var(--paper); color: var(--ink); border: 1px solid var(--line-dark); box-shadow: none; }
-body[data-ui-theme="mica"] #appShell .exact-sold-value .inline-source-link { background: var(--mint); color: var(--pine-2); border-color: transparent; box-shadow: none; }
+body[data-ui-theme="mica"] #appShell .sold-actions .inline-source-link { background: var(--mint); color: var(--pine-2); border-color: transparent; box-shadow: none; }
 body[data-ui-theme="mica"] #appShell :is(.sidebar-item.active,.view-tab.active,.history-range-buttons button[aria-pressed="true"]) { background: var(--mint); color: var(--pine-2); box-shadow: none; }
 
 body[data-ui-theme="mica"] :is(.auth-dialog,.onboarding-card,#bottomSheet) { background: var(--paper); color: var(--ink); border-color: var(--line); box-shadow: var(--shadow); }
@@ -8883,7 +8883,7 @@ body[data-ui-theme="mica"] #appShell #detailContent .market-hero .market-actions
   margin-top: 12px;
 }
 body[data-ui-theme="mica"] #appShell #detailContent .market-hero .market-actions:empty { display: none; }
-body[data-ui-theme="mica"] #appShell #detailContent .market-actions :is(.price-source-details,.inline-retry) { margin: 0; }
+body[data-ui-theme="mica"] #appShell #detailContent .market-actions :is(.price-source-details,.inline-retry,.inline-source-link) { margin: 0; }
 body[data-ui-theme="mica"] #appShell #detailContent .market-actions .inline-retry {
   background: var(--mint);
   border: 0;

@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=127";
+const appUrl = "/app.js?v=128";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -34,7 +34,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=127", (route) =>
+  await page.route("**/app.js?v=128", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -181,7 +181,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=127");
+        const { chartInstance } = await import("/app.js?v=128");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -333,7 +333,7 @@ test("sold evidence loads on demand, retains printing context and retries withou
   await assertFits(page);
 });
 
-test("card detail links only validated marketplace sources and the latest matching eBay sale", async ({ page }, testInfo) => {
+test("raw card detail searches sold listings and keeps validated sources on individual sales", async ({ page }, testInfo) => {
   await page.route("**/api/sales?*", (route) => route.fulfill({
     contentType: "application/json",
     body: JSON.stringify({ sales: [
@@ -356,19 +356,56 @@ test("card detail links only validated marketplace sources and the latest matchi
   await expect(popup).toHaveURL("https://www.tcgplayer.com/product/12345/synthetic");
   await popup.close();
   await expect(page.locator("#detailTitle")).toContainText("Charizard");
-  await page.getByRole("button", { name: "View recent eBay sales" }).click();
+  const search = page.getByRole("link", { name: "Sold on eBay · Search for Charizard 4/102 Base Set" });
+  await expect(search).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(search).toHaveAttribute("target", "_blank");
+  const destination = new URL(await search.getAttribute("href"));
+  expect(destination.origin + destination.pathname).toBe("https://www.ebay.com/sch/i.html");
+  expect(Object.fromEntries(destination.searchParams)).toEqual({
+    _nkw: "Charizard 4/102 Base Set", _sacat: "183454", LH_ItemCondition: "4000",
+    LH_Sold: "1", LH_Complete: "1", _sop: "13",
+  });
+  await page.getByRole("button", { name: "Comps from recent eBay sales" }).click();
   await expect(page.locator('[data-detail-tool="prices"]')).toHaveAttribute("open", "");
   await expect(page.locator("#marketProofDetails")).toHaveAttribute("open", "");
   await expect(page.locator("#marketProofDetails > summary")).toBeFocused();
-  await expect(page.getByRole("link", { name: /View last eBay sale/ })).toHaveAttribute("href", "https://www.ebay.com/itm/123456789011?nordt=true&orig_cvip=true&rt=nc");
+  await expect(page.locator(".sale-row").first()).toHaveAttribute("href", "https://www.ebay.com/itm/123456789011?nordt=true&orig_cvip=true&rt=nc");
   await expect(page.locator(".sale-row")).toHaveCount(2);
   await expect(page.locator(".sales-list")).not.toContainText("Wrong language");
-  await expect(page.getByRole("link", { name: /View last eBay sale/ })).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(page.locator(".sale-row").first()).toHaveAttribute("rel", "noopener noreferrer");
   if (process.env.MICA_CLIENT_07D_CAPTURE) {
     const dir = fileURLToPath(new URL("../../docs/evidence/sol-client-07d/", import.meta.url));
     await mkdir(dir, { recursive: true });
     await page.screenshot({ path: `${dir}/market-links-${testInfo.project.name}.png`, fullPage: true });
   }
+});
+
+test("eBay search uses the selected printing without leaking notes or treating card text as parameters", async ({page}) => {
+  await openDetail(page, {
+    name: 'Pikachu & Zekrom GX', number: '#033/173', language: 'ja', set: 'Tag Team GX',
+    variant: "Reverse Holofoil", finish: "reverse_holofoil", edition: "first_edition",
+    notes: "private", certificationNumber: "123456789", gradingCompany: "PSA", grade: "10",
+  });
+  const link = page.locator(".market-actions .inline-source-link");
+  const url = new URL(await link.getAttribute("href"));
+  expect(url.searchParams.get("_nkw")).toBe("Pikachu & Zekrom GX 033/173 Tag Team GX Japanese 1st Edition Reverse Holo");
+  expect(url.searchParams.get("LH_ItemCondition")).toBe("4000");
+  expect(url.searchParams.get("LH_Sold")).toBe("1");
+  expect(url.href).not.toMatch(/private|123456789|PSA/);
+});
+
+test("a known slab can search eBay when there is no saved sale", async ({ page }) => {
+  await openDetail(page, {
+    cardState: "graded", condition: "Graded", gradingCompany: "BGS", grade: "9.5",
+    gradeQualifier: "", edition: "shadowless", variant: "Shadowless Holofoil",
+    pricingStatus: "missing", salesStatus: "unconfigured",
+  });
+  const link = page.locator(".exact-sold-value .inline-source-link");
+  await expect(link).toBeVisible();
+  const search = new URL(await link.getAttribute("href"));
+  expect(search.searchParams.get("_nkw")).toBe("Charizard 4/102 Base Set Shadowless BGS 9.5");
+  expect(search.searchParams.get("LH_Sold")).toBe("1");
+  await expect(page.locator(".sale-comps")).toHaveCount(0);
 });
 
 test("sold response survives a price refresh replacing the card object", async ({
