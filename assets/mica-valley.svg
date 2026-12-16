@@ -1,4 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 280" fill="none">
+<svg id="night" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 280" fill="none">
+  <style>
+    /* The #night fragment follows the app setting, including manual overrides. */
+    :target #dawn stop:first-child { stop-color: #fce4ac; }
+    :target #dawn stop[offset=".11"] { stop-color: #d4b78d; }
+    :target #dawn stop[offset=".27"] { stop-color: #867f7e; }
+    :target #dawn stop[offset=".54"] { stop-color: #3c5365; }
+    :target #dawn stop[offset=".82"] { stop-color: #283946; }
+    :target #dawn stop[offset="1"] { stop-color: #1e2c37; }
+    :target #lake stop:first-child { stop-color: #c0b198; }
+    :target #lake stop[offset=".58"] { stop-color: #657f8c; }
+    :target #lake stop[offset="1"] { stop-color: #354c60; }
+    :target .trees { fill: #22374b; }
+    :target .near-ridge { fill: #293e51; }
+    :target .foothills { fill: #3d576b; }
+    :target .range-shadow { fill: #2a4052; }
+    :target .far-ridge { fill: #768492; }
+    :target .sunlit { fill: #ecd5ac; }
+    :target .middle-ridge { fill: #576f82; }
+    :target .near-light { fill: #abaaa2; }
+    :target .shore { fill: #182936; }
+    :target .pine-shadow { fill: #13202c; }
+    :target #haze stop { stop-color: #1e2c37; }
+    :target #etch path { stroke: #e0d4c1; }
+  </style>
   <defs>
     <radialGradient id="dawn" cx="50%" cy="52%" r="55%" gradientTransform="translate(0 -0.45) scale(1 1.85)">
       <stop stop-color="#eff2c3"/>
@@ -66,18 +90,18 @@
     <circle cx="359" cy="45" r="1"/><circle cx="759" cy="63" r="1.1"/>
   </g>
   <circle cx="540" cy="134" r="61" fill="url(#moon)"/>
-  <path d="m444 51 7 3 5-6-5 9Zm15 13 6 1 4-3-4 5Zm8-19 5 2 4-4-4 6Z" fill="#13493a"/>
-  <path d="m300 151 87-42 30 15 37-18 33 6 27 20 34-14 13 7 45-30 57 17 84 20v49H300Z" fill="#91b692"/>
-  <path d="m456 108 30 4 28 20-35-12-10 6Zm105 17 44-29-18 17 3 2-17 10 12-1-28 19-22-4Z" fill="#dde3ac"/>
-  <path d="m345 143 68-31 21 8 34-6 45 20 24 12 46-16 14 1 27-15 55 3 44 39-113 20-182-2Z" fill="#63967c"/>
-  <use href="#range" fill="#337966"/>
+  <path d="m444 51 7 3 5-6-5 9Zm15 13 6 1 4-3-4 5Zm8-19 5 2 4-4-4 6Z" class="range-shadow" fill="#13493a"/>
+  <path d="m300 151 87-42 30 15 37-18 33 6 27 20 34-14 13 7 45-30 57 17 84 20v49H300Z" class="far-ridge" fill="#91b692"/>
+  <path d="m456 108 30 4 28 20-35-12-10 6Zm105 17 44-29-18 17 3 2-17 10 12-1-28 19-22-4Z" class="sunlit" fill="#dde3ac"/>
+  <path d="m345 143 68-31 21 8 34-6 45 20 24 12 46-16 14 1 27-15 55 3 44 39-113 20-182-2Z" class="middle-ridge" fill="#63967c"/>
+  <use href="#range" class="foothills" fill="#337966"/>
   <use href="#range" fill="url(#etch)" opacity=".4"/>
-  <path d="m359 68 52 29 28-3 56 41 32 6 13 13-56-14-50-35 5 12-24-10-20 1Zm314 1-104 79 37-17 15-3 20-19-5 14 25-15-9 2Zm38-7-23 13-17 30 25-24Z" fill="#8fb797"/>
-  <path d="m279 139 42-35 49 2 58 29 17-2 32 13 55 12 35 1 68-21 23-15 22 5 66-32 33-3 58 33v59H279Z" fill="#175647"/>
+  <path d="m359 68 52 29 28-3 56 41 32 6 13 13-56-14-50-35 5 12-24-10-20 1Zm314 1-104 79 37-17 15-3 20-19-5 14 25-15-9 2Zm38-7-23 13-17 30 25-24Z" class="near-light" fill="#8fb797"/>
+  <path d="m279 139 42-35 49 2 58 29 17-2 32 13 55 12 35 1 68-21 23-15 22 5 66-32 33-3 58 33v59H279Z" class="near-ridge" fill="#175647"/>
   <path d="M218 162h647v118H218z" fill="url(#lake)"/>
   <path d="M218 162h647v118H218z" fill="url(#water)" opacity=".24"/>
   <path d="M486 162h104m-91 3h71m-39 3h51m-73 3h45m-21 4h33m-62 3h26m-8 5h53m-77 5h46m-18 5h49m-60 6h26m-44 7h39m-26 7h48m-18 6h38m-68 6h44m-12 9h36m-85 6h50" stroke="#fff1b0" stroke-opacity=".81" stroke-linecap="round" stroke-width="1.5"/>
-  <g fill="#124237">
+  <g class="trees" fill="#124237">
     <use href="#copse" transform="translate(366 124)scale(.54 .47)"/>
     <use href="#copse" transform="translate(402 133)scale(.38)"/>
     <use href="#copse" transform="translate(432 141)scale(.31)"/>
@@ -89,7 +113,7 @@
     <use href="#copse" transform="translate(632 114)scale(.6)"/>
     <path d="M80 157 355 89l56 63 102 14-73 3 22 6-211 10Zm897-17-200-58-142 67-67 20 128 7 141 8Z"/>
   </g>
-  <g fill="#0b352c">
+  <g class="shore" fill="#0b352c">
     <path d="m263 128 107 41 57 9 45 14-71 8 93 22-152 58H95Zm691-61L745 156l-76 14-52 16 71 3-40 10-58 9 162 72h238Z"/>
     <use href="#copse" transform="translate(296 83)scale(1.11 1.25)"/>
     <use href="#copse" transform="translate(370 123)scale(.72 .8)"/>
@@ -99,7 +123,7 @@
     <use href="#copse" transform="translate(657 106)scale(.86)"/>
     <use href="#copse" transform="translate(706 42)scale(1.48 1.71)"/>
   </g>
-  <g fill="#072c25">
+  <g class="pine-shadow" fill="#072c25">
     <path d="M0 64 200 137l104 8 78 78 83 23 65 34H0Zm1080 99-132-21-151 22-83 46-104 35-51 35h521Z"/>
     <use href="#copse" transform="translate(436 192)scale(.78 1.08)"/>
     <use href="#copse" transform="translate(354 118)scale(.92 1.63)"/>

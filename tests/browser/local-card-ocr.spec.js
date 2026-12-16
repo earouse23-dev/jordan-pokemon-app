@@ -118,7 +118,7 @@ test("real local OCR reads pixels without photo upload or external requests", as
     contentType: "application/json",
   });
 });
-test("light and dark mode persist, retaining green primary actions", async ({
+test("light and dark mode persist with readable dark controls and matching browser chrome", async ({
   page,
 }, testInfo) => {
   await page.route("**/app.js*", (r) =>
@@ -173,9 +173,15 @@ test("light and dark mode persist, retaining green primary actions", async ({
     const fg = channels(getComputedStyle(el).color);
     const luminance = rgb => rgb.map(c => c / 255).map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4).reduce((sum, c, i) => sum + c * [.2126, .7152, .0722][i], 0);
     const [light, dark] = [luminance(bg), luminance(fg)].sort((a, b) => b - a);
-    return { green: bg[1] > bg[0] && bg[1] > bg[2], contrast: (light + .05) / (dark + .05) };
+    return {
+      bg,
+      canvas: getComputedStyle(document.body).getPropertyValue("--canvas").trim(),
+      contrast: (light + .05) / (dark + .05),
+    };
   });
-  expect(colors.green).toBe(true);
+  expect(colors.bg[0]).toBeGreaterThan(colors.bg[1]);
+  expect(colors.bg[1]).toBeGreaterThan(colors.bg[2]);
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", colors.canvas);
   expect(colors.contrast).toBeGreaterThanOrEqual(4.5);
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.screenshot({
@@ -197,6 +203,7 @@ test("light and dark mode persist, retaining green primary actions", async ({
     "data-appearance",
     "light",
   );
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#f6f7f4");
 });
 
  test("Japanese pixels select the Japanese catalog even with English as the menu default", async ({page})=>{

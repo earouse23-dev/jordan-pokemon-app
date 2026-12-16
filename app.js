@@ -1971,7 +1971,7 @@ function applyUiTheme(_theme, { announce = false } = {}) {
   const picker = $("#appearanceSelect");
   if (picker) picker.value = appearancePreference;
   const meta = $('meta[name="theme-color"]');
-  if (meta) meta.content = appearance === "dark" ? "#111814" : "#f6f7f4";
+  if (meta) meta.content = appearance === "dark" ? "#131416" : "#f6f7f4";
   if (state.portfolioView || state.portfolioHistory.length || $("#portfolioHistoryChart")) renderPortfolioHistory();
   if (state.route === "detail") {
     const current = historyChartContext.get($("#positionChart"));

@@ -1,11 +1,11 @@
-const SHELL_CACHE = "mica-shell-design-181";
+const SHELL_CACHE = "mica-shell-design-182";
 const RUNTIME_CACHE = "mica-runtime-v2";
 const RUNTIME_LIMIT = 80;
 const CORE_SHELL = [
   "./",
   "./index.html",
   "./styles.css?v=98",
-  "./themes.css?v=130",
+  "./themes.css?v=131",
   "./app-config.js?v=69",
   "./app.js?v=127",
   "./manifest.webmanifest",

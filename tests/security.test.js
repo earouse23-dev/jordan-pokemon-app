@@ -638,21 +638,21 @@ test("working interfaces keep readable text at a twelve-pixel minimum", () => {
   assert.doesNotMatch(combinedCss, /font:\s*[^;]*\b(?:7|8|9|10|11)px\b/);
 });
 
-test("Mica uses one green interface with synchronized light/dark shell assets", () => {
+test("Mica synchronizes light and dark shell assets", () => {
   assert.doesNotMatch(appShell, /data-ui-theme-option=/);
   assert.doesNotMatch(appShell, /data-workspace-mode=/);
   assert.match(appShell, /data-software-mode="collector"/);
   assert.match(appShell, /data-software-mode="investor"/);
   assert.match(appShell, /data-software-mode="seller"/);
-  assert.match(appShell, /themes\.css\?v=130/);
+  assert.match(appShell, /themes\.css\?v=131/);
   assert.match(appSource, /let uiTheme = "mica"/);
   assert.match(appSource, /let workspaceMode = "collector"/);
   assert.match(themes, /body\[data-ui-theme="mica"\]/);
   assert.match(themes, /--canvas:\s*#f6f7f4/i);
   assert.match(themes, /--pine:\s*#66785d/i);
   assert.match(vercelConfig, /img-src[^;]*https:\/\/images\.pkmnprices\.com(?: |;)/);
-  assert.match(serviceWorker, /mica-shell-design-181/);
-  assert.match(serviceWorker, /themes\.css\?v=130/);
+  assert.match(serviceWorker, /mica-shell-design-182/);
+  assert.match(serviceWorker, /themes\.css\?v=131/);
 });
 
 test("signup keeps account existence private and supports confirmation resend", () => {

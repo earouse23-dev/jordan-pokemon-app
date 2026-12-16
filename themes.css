@@ -6217,15 +6217,7 @@ body[data-ui-theme="mica"] .history-controls button { background: #e3eee3; borde
 body[data-ui-theme="mica"] .history-controls button[aria-pressed="true"],
 body[data-ui-theme="mica"] button.secondary:hover:not(:disabled) { background: #276443; border-color: #276443; color: #fff; }
 
-/* Light/dark changes surfaces and readable text, preserving Mica's green actions. */
-body[data-ui-theme="mica"][data-appearance="dark"] {
-  --canvas: #111814; --paper: #19231d; --paper-strong: #202c24;
-  --ink: #edf2eb; --muted: #b4bcb2; --faint: #a3aea3;
-  --line: #37463b; --line-dark: #4b5d4f; --mint: #24382b; --pine-2: #92b998;
-  --copper-soft: #412820; --danger: #ff9185;
-  --shadow: 0 12px 34px rgba(0,0,0,.28);
-  color-scheme: dark; background: var(--canvas);
-}
+/* Dark surfaces use the shared palette below. */
 body[data-appearance="dark"] .app-shell,
 body[data-appearance="dark"] .auth-gate,
 body[data-appearance="dark"] .view { background: var(--canvas); }
@@ -6247,17 +6239,16 @@ body[data-appearance="dark"] select,
 body[data-appearance="dark"] textarea { background-color: var(--paper); color: var(--ink); border-color: var(--line); }
 body[data-appearance="dark"] button.secondary,
 body[data-appearance="dark"] #detailMoreToolsButton,
-body[data-appearance="dark"] .history-range button { background: var(--mint); color: #c2d8c6; border-color: var(--line); }
+body[data-appearance="dark"] .history-range button { background: var(--mint); color: var(--ink); border-color: var(--line); }
 body[data-appearance="dark"] [data-pnl-sign="positive"],
-body[data-appearance="dark"] .detail-performance.positive,
-body[data-appearance="dark"] .sidebar-account strong { color: #91cba5; }
-body[data-appearance="dark"] [data-pnl-sign="negative"] { color: #ff9185; }
+body[data-appearance="dark"] .detail-performance.positive { color: var(--gain); }
+body[data-appearance="dark"] [data-pnl-sign="negative"] { color: var(--loss); }
 body[data-appearance="dark"] .eyebrow,
 body[data-appearance="dark"] .settings-group h2,
 body[data-appearance="dark"] .profile-card strong { color: var(--ink); }
 body[data-appearance="dark"] .bottom-nav { background: var(--paper); border-color: var(--line); }
 body[data-appearance="dark"] .bottom-nav .nav-item { color: var(--muted); }
-body[data-appearance="dark"] .bottom-nav .nav-item.active { color: #92b998; }
+body[data-appearance="dark"] .bottom-nav .nav-item.active { color: var(--pine); }
 body[data-appearance="dark"] .history-summary > div,
 body[data-ui-theme="mica"][data-appearance="dark"] .simple-note,
 body[data-appearance="dark"] .suffix-input { background: var(--paper-strong); color: var(--ink); border-color: var(--line); }
@@ -6461,8 +6452,8 @@ body[data-ui-theme="mica"] :is(#appShell,#authGate,#bottomSheet) input::placehol
 body[data-ui-theme="mica"][data-appearance="dark"] #appShell .micro-tag { background: var(--canvas); color: var(--muted); border-color: var(--line); }
 body[data-ui-theme="mica"][data-appearance="dark"] #appShell .micro-tag.graded { background: var(--mint); color: var(--pine-2); }
 body[data-ui-theme="mica"][data-appearance="dark"] #appShell .micro-tag.warn { background: #30251f; color: #e6b78f; border-color: #6b4b3f; }
-body[data-ui-theme="mica"][data-appearance="dark"] #appShell .row-move.up { color: #91cba5; }
-body[data-ui-theme="mica"][data-appearance="dark"] #appShell .row-move.down { color: var(--danger); }
+body[data-ui-theme="mica"][data-appearance="dark"] #appShell :is(.row-move.up,.history-period-change[data-direction="up"] strong) { color: var(--gain); }
+body[data-ui-theme="mica"][data-appearance="dark"] #appShell :is(.row-move.down,.history-period-change[data-direction="down"] strong) { color: var(--loss); }
 body[data-ui-theme="mica"] #appShell .ledger-favorite { background: var(--paper); color: var(--muted); border-color: var(--line); box-shadow: none; }
 body[data-ui-theme="mica"] #appShell .ledger-favorite.selected { color: var(--danger); }
 body[data-ui-theme="mica"] #appShell .find-search input:focus-visible { outline: none; }
@@ -7178,22 +7169,6 @@ body[data-ui-theme="mica"] {
   letter-spacing: 0;
   color-scheme: light;
 }
-body[data-ui-theme="mica"][data-appearance="dark"] {
-  --canvas: #141715;
-  --paper: #1b1e1c;
-  --paper-strong: #242825;
-  --ink: #eef1ee;
-  --muted: #b2bbb4;
-  --faint: #9aa59d;
-  --line: #303731;
-  --line-dark: #505d53;
-  --pine: #a8c8af;
-  --pine-2: #a8c8af;
-  --mint: #29372d;
-  --copper: var(--pine-2);
-  --shadow: none;
-  color-scheme: dark;
-}
 
 /* 1. Spacing: one rhythm for browsing, settings and editing. */
 body[data-ui-theme="mica"] :is(#appShell,#authGate,#bottomSheet,.auth-dialog,#onboardingDialog) :is(.form-grid,.auth-form) { gap: var(--space-group); }
@@ -7221,7 +7196,7 @@ body[data-ui-theme="mica"] :is(#authGate .auth-card,#bottomSheet .secondary-pane
 body[data-ui-theme="mica"] #appShell #accountSettings { background: var(--paper); border: 1px solid var(--line); }
 body[data-ui-theme="mica"] #appShell :is(.portfolio-value,.exact-sold-value>strong,.market-hero>strong,.position-price-grid.compact>span:first-child strong) { color: var(--ink); }
 body[data-ui-theme="mica"] :is(#appShell,#authGate,#bottomSheet,.auth-dialog,#onboardingDialog) :is(button.primary,.primary-action,.quick-add,.scan-add-action #addLibraryButton) { background: #315c43; color: #fff; border: 1px solid transparent; box-shadow: none; }
-body[data-ui-theme="mica"][data-appearance="dark"] :is(#appShell,#authGate,#bottomSheet,.auth-dialog,#onboardingDialog) :is(button.primary,.primary-action,.quick-add,.scan-add-action #addLibraryButton) { background: #e5ece6; color: #18241c; }
+body[data-ui-theme="mica"][data-appearance="dark"] :is(#appShell,#authGate,#bottomSheet,.auth-dialog,#onboardingDialog) :is(button.primary,.primary-action,.quick-add,.scan-button,.scan-add-action #addLibraryButton) { background: var(--pine); color: var(--canvas); }
 body[data-ui-theme="mica"] :is(#appShell,#authGate,#bottomSheet,.auth-dialog,#onboardingDialog) :is(button.secondary,.secondary-action,.tool-button,.inline-retry,.position-new-state,.ledger-quick-add,.ledger-grade-action) { background: var(--paper); color: var(--ink); border: 1px solid var(--line-dark); box-shadow: none; }
 body[data-ui-theme="mica"] #appShell .exact-sold-value .inline-source-link { background: var(--mint); color: var(--pine-2); border-color: transparent; box-shadow: none; }
 body[data-ui-theme="mica"] #appShell :is(.sidebar-item.active,.view-tab.active,.history-range-buttons button[aria-pressed="true"]) { background: var(--mint); color: var(--pine-2); box-shadow: none; }
@@ -7355,7 +7330,7 @@ body[data-ui-theme="mica"] :is(.grade-processing i::after,.camera-scan-line,.car
 body[data-ui-theme="mica"] #appShell #view-scan .add-capture-panel { align-self: start; margin-top: 0; transform: none; }
 body[data-ui-theme="mica"] #appShell #view-scan .find-action { min-height: 56px; border-radius: 10px; box-shadow: none; background: var(--paper); color: var(--ink); }
 body[data-ui-theme="mica"] #appShell #view-scan .find-action.primary-find { background: #315c43; color: #fff; border-color: transparent; box-shadow: none; }
-body[data-ui-theme="mica"][data-appearance="dark"] #appShell #view-scan .find-action.primary-find { background: #e5ece6; color: #18241c; }
+body[data-ui-theme="mica"][data-appearance="dark"] #appShell #view-scan .find-action.primary-find { background: var(--pine); color: var(--canvas); }
 body[data-ui-theme="mica"] #appShell #view-scan .find-action svg { width: 24px; height: 24px; stroke-width: 1.5; }
 body[data-ui-theme="mica"] #appShell .add-search-panel .search-examples { gap: 8px; }
 body[data-ui-theme="mica"] #appShell .add-search-panel .search-examples button { border-radius: 8px; background: var(--paper-strong); color: var(--muted); box-shadow: none; }
@@ -7392,23 +7367,79 @@ body[data-ui-theme="mica"] {
   --history-stroke: #087455;
   --gain: #06734b;
   --loss: #b03139;
+  --vista: url("./assets/mica-valley.svg");
+  --edition: url("./assets/mica-edition.svg");
+  --landscape: 12 54 45;
+  --landscape-edge: #0b302a;
+  --on-landscape: #f6fffa;
+  --landscape-label: #d4e9de;
+  --hero-gain: #9df3c6;
+  --hero-loss: #ffb5ac;
+  --capture-fill: #e7f6ee;
+  --capture-text: #103c30;
+  --capture-secondary: #144c3f;
+  --capture-border: #c4f7da61;
 }
+
+/* Night uses charcoal surfaces and the foil edge of the card for the accent.
+   Keep the line independent of gain and loss, so either trend is unambiguous. */
 body[data-ui-theme="mica"][data-appearance="dark"] {
-  --canvas: #0c1412;
-  --foil-light: #305347;
-  --surface-shadow: 0 2px 4px #040f0b17, 0 7px 20px -10px #010c0852;
-  --paper: #141f1b;
-  --paper-strong: #20312a;
-  --line: #293a32;
-  --ink: #f0f6f2;
-  --muted: #b3c3bb;
-  --faint: #94aa9f;
-  --pine: #9ee1bf;
-  --pine-2: #91d8b5;
-  --mint: #203e32;
-  --history-stroke: #73d8ac;
-  --gain: #79dfad;
-  --loss: #ff928a;
+  color-scheme: dark;
+  background: var(--canvas);
+  --canvas: #131416;
+  --paper: #1c1e21;
+  --paper-strong: #26282c;
+  --line: #35373b;
+  --line-dark: #6d7076;
+  --ink: #f5f3ee;
+  --muted: #bdbfc3;
+  --faint: #a2a6ad;
+  --pine: #e7d5b4;
+  --pine-2: #d9c6a4;
+  --mint: #34302b;
+  --copper: var(--pine-2);
+  --copper-soft: #3b2d25;
+  --foil-light: #373a40;
+  --shadow: none;
+  --surface-shadow: 0 1px 3px #0002, 0 7px 20px -12px #0006;
+  --range-fill: #404247;
+  --range-text: var(--ink);
+  --history-stroke: #dfc08e;
+  --gain: #91c9ae;
+  --loss: #e99e96;
+  --danger: #f19e98;
+
+  --vista: url("./assets/mica-valley.svg#night");
+  --edition: url("./assets/mica-edition.svg#night");
+  --landscape: 30 44 55;
+  --landscape-edge: #1b2833;
+  --on-landscape: #faf8f2;
+  --landscape-label: #d7dee4;
+  --hero-gain: #a4d7bb;
+  --hero-loss: #ffb4ab;
+  --avatar-fill: var(--pine);
+  --avatar-ink: #222937;
+  --avatar-rim: #dfcba690;
+  --scene-base: #202f3e;
+  --scene-ridge: #62788e;
+  --scene-text: #f5f5f3;
+  --scene-meta: #c5d0dc;
+  --badge-fill: #3a5064;
+  --art-shade: #14263822, #0c16266e;
+  --title-shade: #0d1a2817 1%, #1c2a39ee 39%, #1b2835 100%;
+  --exhibit: #405367, #273848 56%, #1c2a37;
+  --auth-light: #526376 0, #304457 36%, #1c2b39 70%, #14202d;
+  --foil-rim: #dacfb6;
+  --foil-edge: #718296;
+  --capture-fill: var(--pine);
+  --capture-text: var(--canvas);
+  --capture-secondary: #344656;
+  --capture-hover: #445767;
+  --capture-border: #adbacb88;
+  --loupe: #0f141edb;
+  --viewer-backdrop: #0c0f14f5;
+  --viewer-control: var(--paper-strong);
+  --viewer-focus: var(--pine);
 }
 body[data-ui-theme="mica"] #appShell :is(.collection-heading,.screen-heading,.add-cards-heading) { margin-bottom: 24px; }
 body[data-ui-theme="mica"] #appShell :is(.collection-heading,.screen-heading,.add-cards-heading) h1 { font-size: clamp(30px,3vw,40px); letter-spacing: -.035em; }
@@ -7421,7 +7452,6 @@ body[data-ui-theme="mica"] #appShell .app-header { background: color-mix(in srgb
 
 /* Portfolio: one financial header and a full-width chart, without empty bands. */
 body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero {
-  --vista: url("./assets/mica-valley.svg");
   display: grid;
   grid-template-columns: minmax(0,43fr) minmax(0,22fr) minmax(0,35fr);
   grid-auto-rows: max-content;
@@ -7433,16 +7463,16 @@ body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero {
   margin-bottom: 22px;
   container-type: inline-size;
   padding: 24px clamp(24px,2.6vw,44px);
-  background: linear-gradient(90deg,#0b302a 0%,#0c362dd9 32%,transparent 49% 55%,#0c362de0 71%,#0b302a 100%),
-              var(--vista) center / auto 114% no-repeat, #0c362d;
-  color: #f6fffa;
+  background: linear-gradient(90deg,var(--landscape-edge) 0%,rgb(var(--landscape) / .85) 32%,transparent 49% 55%,rgb(var(--landscape) / .88) 71%,var(--landscape-edge) 100%),
+              var(--vista) center / auto 114% no-repeat, rgb(var(--landscape));
+  color: var(--on-landscape);
   border-radius: 22px;
   box-shadow: inset 0 0 0 1px #b9efc926, 0 5px 13px -9px #091f15a3;
 }
 body[data-ui-theme="mica"] #appShell .portfolio-hero #portfolioToplineLabel {
   grid-column: 1;
   grid-row: 1;
-  color: #d4e9de;
+  color: var(--landscape-label);
   font-size: 14px;
   line-height: 1.45;
   font-weight: 480;
@@ -7505,7 +7535,7 @@ body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-pnl-picker::afte
 body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-pnl-picker #portfolioPnlRange {
   width: 94px;
   min-height: 44px;
-  color: #effff4;
+  color: var(--scene-text, #effff4);
   font-size: 16px;
   font-weight: 550;
   padding: 0 22px 0 8px;
@@ -7518,7 +7548,7 @@ body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-pnl-picker #port
   color-scheme: dark;
 }
 body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-pnl-picker #portfolioPnlRange:hover { background: #f3ffe91a; }
-body[data-ui-theme="mica"] #appShell #view-dashboard #portfolioPnlRange option { color: #f6fffa; background: #0c362d; }
+body[data-ui-theme="mica"] #appShell #view-dashboard #portfolioPnlRange option { color: var(--on-landscape); background: rgb(var(--landscape)); }
 body[data-ui-theme="mica"] #appShell #portfolioHistory .portfolio-history-head { justify-content: space-between; align-items: center; }
 @media (min-width:760px) {
   body[data-ui-theme="mica"] #appShell #portfolioHistory .portfolio-history-head>strong {
@@ -7535,7 +7565,7 @@ body[data-ui-theme="mica"] #appShell #portfolioHistory .portfolio-history-head {
 }
 body[data-ui-theme="mica"] #appShell .history-range-buttons { display: flex; width: fit-content; max-width: 100%; padding: 3px; margin-left: 0; gap: 2px; background: var(--paper-strong); border: 0; border-radius: 14px; }
 body[data-ui-theme="mica"] #appShell .history-range-buttons button { flex: 1 1 0; border: 0; background: transparent; color: var(--muted); min-width: 48px; padding-inline: 10px; border-radius: 11px; font-weight: 600; font-size: 13px; }
-body[data-ui-theme="mica"] #appShell .history-range-buttons button[aria-pressed="true"] { background: var(--pine); color: var(--paper); box-shadow: 0 1px 4px #0c261d1f; }
+body[data-ui-theme="mica"] #appShell .history-range-buttons button[aria-pressed="true"] { background: var(--range-fill, var(--pine)); color: var(--range-text, var(--paper)); box-shadow: 0 1px 4px #0c261d1f; }
 body[data-ui-theme="mica"] #appShell #portfolioHistory .portfolio-chart-shell { height: clamp(300px,34dvh,410px); margin-top: 8px; }
 body[data-ui-theme="mica"] #appShell #view-dashboard .dashboard-owned-tools { padding-top: 24px; margin-top: 24px; border-top: 1px solid var(--line); gap: 48px; }
 body[data-ui-theme="mica"] #appShell .dashboard-card-row img { width: 48px; height: 64px; }
@@ -7597,9 +7627,9 @@ body[data-ui-theme="mica"] #appShell #view-scan .add-capture-panel {
   margin: 0;
   border: 0;
   border-radius: 22px;
-  color: #f6fffa;
+  color: var(--on-landscape);
   background: url("./assets/mica-engraving.svg") 25% bottom / auto 68% no-repeat,
-              radial-gradient(ellipse at 55% 36%,#39745f,#124638 55%,#0c332b);
+              radial-gradient(ellipse at 55% 36%,var(--exhibit, #39745f,#124638 55%,#0c332b));
   box-shadow: inset 0 0 0 1px #b9efc926, 0 5px 13px -9px #091f15a3;
 }
 body[data-ui-theme="mica"] #appShell #view-scan .add-panel-heading { display: flex; align-items: center; flex-direction: column; gap: 26px; margin: 0 0 28px; }
@@ -7621,8 +7651,8 @@ body[data-ui-theme="mica"] #appShell #view-scan .find-action {
 }
 body[data-ui-theme="mica"] #appShell #view-scan .find-action svg { width: 23px; height: 23px; color: inherit; flex: none; }
 body[data-ui-theme="mica"] #appShell #view-scan .find-action strong { color: inherit; font-size: 15px; font-weight: 600; }
-body[data-ui-theme="mica"] #appShell #view-scan #autoCaptureButton { background: #e7f6ee; color: #103c30; }
-body[data-ui-theme="mica"] #appShell #view-scan #chooseCardPhoto { background: #144c3f; border-color: #c4f7da61; color: #effff8; }
+body[data-ui-theme="mica"] #appShell #view-scan #autoCaptureButton { background: var(--capture-fill); color: var(--capture-text); }
+body[data-ui-theme="mica"] #appShell #view-scan #chooseCardPhoto { background: var(--capture-secondary); border-color: var(--capture-border); color: var(--scene-text, #effff8); }
 body[data-ui-theme="mica"] #appShell #view-scan .find-action:focus-visible { outline-color: #fff0b6; }
 @media (min-width:760px) and (max-width:1199px), (max-width:389px) {
   body[data-ui-theme="mica"] #appShell #view-scan .find-action { flex-direction: column; min-height: 76px; padding: 10px 4px; }
@@ -7637,7 +7667,7 @@ body[data-ui-theme="mica"] #appShell #view-scan .find-action:focus-visible { out
   }
   body[data-ui-theme="mica"] #appShell #view-scan .add-capture-panel {
     background: url("./assets/mica-engraving.svg") 36% 96% / auto 65% no-repeat,
-      radial-gradient(ellipse at 52% 46%, #69977a, #204f41 54%, #0a322a);
+      radial-gradient(ellipse at 52% 46%,var(--exhibit, #69977a, #204f41 54%, #0a322a));
   }
   body[data-ui-theme="mica"] #appShell #view-scan .add-capture-panel .edition-fan {
     width: clamp(112px,10vw,178px);
@@ -7679,9 +7709,9 @@ body[data-ui-theme="mica"] #view-trade :is(.trade-side,.trade-verdict) {
 }
 body[data-ui-theme="mica"] #view-trade .trade-verdict {
   padding: clamp(18px,3vw,28px) 27% clamp(18px,3vw,28px) clamp(18px,3vw,28px);
-  background: linear-gradient(90deg,#0c362d 15%,#0c362dee 57%,transparent 88%),
-              url("./assets/mica-valley.svg") 92% center / auto 100% no-repeat,#0c362d;
-  color: #f6fffa;
+  background: linear-gradient(90deg,rgb(var(--landscape)) 15%,rgb(var(--landscape) / .9333) 57%,transparent 88%),
+              var(--vista) 92% center / auto 100% no-repeat,rgb(var(--landscape));
+  color: var(--on-landscape);
 }
 body[data-ui-theme="mica"] #view-trade .trade-verdict span { font-size: 14px; color: #b7e8cf; }
 body[data-ui-theme="mica"] #view-trade .trade-verdict.negative span { color: #ffb7a6; }
@@ -7720,9 +7750,9 @@ body[data-ui-theme="mica"] #appShell #view-profile #accountSettings {
   display: flex;
   align-items: center;
   min-height: 136px;
-  color: #f6fffa;
-  background: linear-gradient(90deg,#0c362d 27%,#0c362dd9 52%,transparent 77%),
-              url("./assets/mica-valley.svg") calc(50% + 196px) center / auto 100% no-repeat, #0c362d;
+  color: var(--on-landscape);
+  background: linear-gradient(90deg,rgb(var(--landscape)) 27%,rgb(var(--landscape) / .85) 52%,transparent 77%),
+              var(--vista) calc(50% + 196px) center / auto 100% no-repeat, rgb(var(--landscape));
   padding: 24px;
   border: 0;
   border-radius: 20px;
@@ -7731,8 +7761,8 @@ body[data-ui-theme="mica"] #appShell #view-profile #accountSettings {
 }
 body[data-ui-theme="mica"] #appShell #view-profile .settings-group>button span { font-size: 15px; font-weight: 400; }
 body[data-ui-theme="mica"] #appShell #view-profile .profile-card { border: 0; padding: 0; background: transparent; box-shadow: none; gap: 16px; min-width: 0; width: 65%; }
-body[data-ui-theme="mica"] #appShell #accountSettings .profile-card strong { color: #f6fffa; font-size: 21px; font-weight: 580; letter-spacing: -.025em; }
-body[data-ui-theme="mica"] #appShell #accountSettings .profile-card div span { color: #d4e9de; }
+body[data-ui-theme="mica"] #appShell #accountSettings .profile-card strong { color: var(--on-landscape); font-size: 21px; font-weight: 580; letter-spacing: -.025em; }
+body[data-ui-theme="mica"] #appShell #accountSettings .profile-card div span { color: var(--landscape-label); }
 body[data-ui-theme="mica"] #appShell #accountSettings .profile-card :is(strong,span) { white-space: normal; overflow-wrap: anywhere; }
 body[data-ui-theme="mica"] #appShell #view-profile .settings-group > h2 .line-symbol { display: inline-block; color: var(--pine); margin-right: 8px; vertical-align: -.23em; }
 body[data-ui-theme="mica"] #appShell #view-profile .settings-group select:not(:disabled) {
@@ -7745,11 +7775,11 @@ body[data-ui-theme="mica"] #appShell #view-profile .settings-group select:not(:d
 }
 body[data-ui-theme="mica"] #appShell #view-profile #accountSettings .profile-avatar {
   width: 58px; height: 58px; flex: none;
-  background: #e4f5dd;
-  color: #164d3c;
+  background: var(--avatar-fill, #e4f5dd);
+  color: var(--avatar-ink, #164d3c);
   border-radius: 50%;
   font-size: 20px; font-weight: 600;
-  box-shadow: 0 0 0 3px #0c362d, 0 0 0 4px #daedb7b5;
+  box-shadow: 0 0 0 3px rgb(var(--landscape)), 0 0 0 4px var(--avatar-rim, #daedb7b5);
 }
 body[data-ui-theme="mica"] #appShell #view-profile .plan-badge { color: var(--muted); background: transparent; border: 0; padding: 0; font-weight: 400; }
 body[data-ui-theme="mica"] #appShell #view-profile .settings-group>:is(label,button) { border-color: var(--line); }
@@ -7773,9 +7803,9 @@ body[data-ui-theme="mica"] #bottomSheet .sheet-heading h2 { font-size: 24px; let
   body[data-ui-theme="mica"] #appShell :is(.collection-heading,.screen-heading,.add-cards-heading) h1 { font-size: 30px; }
   body[data-ui-theme="mica"] #appShell #view-dashboard .collection-heading h1 { font-size: 28px; }
   body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero { display: flex; gap: 0; align-items: flex-start; margin-bottom: 14px; padding: 20px; border-radius: 19px;
-    background: linear-gradient(to top,#0c362d 9%,#0c362de0 38%,transparent 66%),
-                linear-gradient(90deg,#0c362d 15%,#0c362de8 47%,transparent 82%),
-                var(--vista) calc(50% + 31vw) -18px / auto 81% no-repeat, #0c362d;
+    background: linear-gradient(to top,rgb(var(--landscape)) 9%,rgb(var(--landscape) / .88) 38%,transparent 66%),
+                linear-gradient(90deg,rgb(var(--landscape)) 15%,rgb(var(--landscape) / .91) 47%,transparent 82%),
+                var(--vista) calc(50% + 31vw) -18px / auto 81% no-repeat, rgb(var(--landscape));
   }
   body[data-ui-theme="mica"] #appShell .portfolio-hero .portfolio-value { font-size: clamp(36px,10.8vw,50px); }
   body[data-ui-theme="mica"] #appShell .portfolio-hero .portfolio-return-summary { display: flex; width: 100%; gap: 0 10px; padding-top: 0; margin-top: 8px; text-align: left; border-top: 1px solid #d9f5df2b; }
@@ -7830,9 +7860,9 @@ body[data-ui-theme="mica"] #bottomSheet .sheet-heading h2 { font-size: 24px; let
   body[data-ui-theme="mica"] #appShell #view-profile #accountSettings {
     min-height: 110px;
     padding: 16px 18px;
-    background: linear-gradient(90deg,#0c362d 29%,#0c362de0 68%,transparent 85%),
-                linear-gradient(#0c362d 0%,transparent 13% 87%,#0c362d) center / 100% 120px no-repeat,
-                url("./assets/mica-valley.svg") calc(50% + 29vw) center / auto 118px no-repeat, #0c362d;
+    background: linear-gradient(90deg,rgb(var(--landscape)) 29%,rgb(var(--landscape) / .88) 68%,transparent 85%),
+                linear-gradient(rgb(var(--landscape)) 0%,transparent 13% 87%,rgb(var(--landscape))) center / 100% 120px no-repeat,
+                var(--vista) calc(50% + 29vw) center / auto 118px no-repeat, rgb(var(--landscape));
   }
   body[data-ui-theme="mica"] #appShell #view-profile #accountSettings .profile-avatar { width: 44px; height: 44px; font-size: 17px; }
   body[data-ui-theme="mica"] #appShell #view-profile #accountSettings .profile-card { width: min(100%,max(202px,72%)); gap: 14px; }
@@ -7859,8 +7889,8 @@ body[data-ui-theme="mica"] :is(#appShell,#bottomSheet) :is(.position-price-grid,
 body[data-ui-theme="mica"] :is(#appShell,#bottomSheet) .card-preview-trend :is(small,span) { padding: 0; margin: 0; border: 0; border-radius: 0; background: transparent; }
 body[data-ui-theme="mica"] :is(#appShell,#bottomSheet) .card-preview-trend.up { color: #28714c; }
 body[data-ui-theme="mica"] :is(#appShell,#bottomSheet) .card-preview-trend.down { color: #b23b38; }
-body[data-ui-theme="mica"][data-appearance="dark"] :is(#appShell,#bottomSheet) .card-preview-trend.up { color: #91cba5; }
-body[data-ui-theme="mica"][data-appearance="dark"] :is(#appShell,#bottomSheet) .card-preview-trend.down { color: #efa39c; }
+body[data-ui-theme="mica"][data-appearance="dark"] :is(#appShell,#bottomSheet) .card-preview-trend.up { color: var(--gain); }
+body[data-ui-theme="mica"][data-appearance="dark"] :is(#appShell,#bottomSheet) .card-preview-trend.down { color: var(--loss); }
 body[data-ui-theme="mica"] :is(#appShell,#bottomSheet) .card-preview-trend svg { display: block; width: 100%; height: 32px; overflow: visible; fill: none; stroke: currentColor; }
 body[data-ui-theme="mica"] :is(#appShell,#bottomSheet) .card-preview-trend .trend-line { fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 body[data-ui-theme="mica"] :is(#appShell,#bottomSheet) .card-preview-trend .trend-area { fill: currentColor; fill-opacity: .09; stroke: none; }
@@ -8017,7 +8047,7 @@ body[data-ui-theme="mica"] .first-card-art {
   overflow: hidden;
   border-radius: 22px;
   background: url("./assets/mica-engraving.svg") center bottom / auto 73% no-repeat,
-              radial-gradient(ellipse at 55% 35%,#51836a,#164939 57%,#0c362d);
+              radial-gradient(ellipse at 55% 35%,var(--exhibit, #51836a,#164939 57%,rgb(var(--landscape))));
   box-shadow: inset 0 0 0 1px #b9efc926, 0 5px 13px -9px #091f15a3;
 }
 body[data-ui-theme="mica"] .first-card-art .edition-fan { width: clamp(75px,14dvh,134px); }
@@ -8069,7 +8099,7 @@ body[data-ui-theme="mica"] #view-collection.empty-library .empty-mark {
   height: 81px;
   border-radius: 4px;
   border: 0;
-  background: url("./assets/mica-edition.svg") center / cover;
+  background: var(--edition) center / cover;
   box-shadow: 0 0 0 1px #d2dcb5, 0 8px 14px -6px #03151388;
   margin-bottom: 24px;
 }
@@ -8138,7 +8168,7 @@ body[data-ui-theme="mica"] #authGate:has(.auth-card:not([hidden])) {
   align-self: stretch;
   justify-self: stretch;
   pointer-events: none;
-  background: radial-gradient(ellipse at 60% 24%, #527b60 0, #235441 36%, #0c372e 70%, #062720);
+  background: radial-gradient(ellipse at 60% 24%, var(--auth-light, #527b60 0, #235441 36%, #0c372e 70%, #062720));
 }
 #authGate:has(.auth-card[hidden]) .auth-edition { display: none; }
 .edition-fan {
@@ -8152,9 +8182,9 @@ body[data-ui-theme="mica"] #authGate:has(.auth-card:not([hidden])) {
   position: absolute;
   inset: 0;
   transform-origin: 48% 88%;
-  background: #0f4035 url("./assets/mica-edition.svg") center / cover no-repeat;
+  background: var(--scene-base, #0f4035) var(--edition) center / cover no-repeat;
   border-radius: 6% / 4.5%;
-  box-shadow: 0 1px 0 1px #d2dcb5, 0 3px 0 1px #829584, 0 22px 44px -8px #03151388, 0 4px 10px #001d18a8;
+  box-shadow: 0 1px 0 1px var(--foil-rim, #d2dcb5), 0 3px 0 1px var(--foil-edge, #829584), 0 22px 44px -8px #03151388, 0 4px 10px #001d18a8;
 }
 .edition-fan::before { transform: rotate(-25deg); filter: saturate(.68) hue-rotate(-33deg); }
 .edition-fan::after { transform: rotate(-12deg); filter: saturate(.74) hue-rotate(16deg) brightness(.86); }
@@ -8212,22 +8242,22 @@ body[data-ui-theme="mica"] #authGate .auth-message:empty { display: none; }
 /* Value and performance stay legible on the engraved portfolio surface. */
 body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero #portfolioValue {
   margin: 0;
-  color: #f6fffa;
+  color: var(--on-landscape);
   font-size: clamp(26px,calc(65cqi / var(--value-length, 9)),72px);
   font-weight: 610;
   letter-spacing: -.05em;
   overflow-wrap: anywhere;
 }
 body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero :is(.portfolio-topline,.status-label,#portfolioRetryNote,.portfolio-pnl-picker,#portfolioPnlNote,.portfolio-change) {
-  color: #d4e9de;
+  color: var(--landscape-label);
   font-weight: 450;
   line-height: 1.4;
 }
 body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero .portfolio-change:empty { display: none; }
-body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero #portfolioReturn { margin-block: 0; font-variant-numeric: tabular-nums; line-height: 1.25; color: #f6fffa; }
-body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero #portfolioReturn[data-pnl-sign="positive"] { color: #9df3c6; }
-body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero #portfolioReturn[data-pnl-sign="negative"] { color: #ffb5ac; }
-body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero :is(#retryPortfolio,#retryDisplayFx) { color: #fff; background: #174537; border-color: #77ae95; }
+body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero #portfolioReturn { margin-block: 0; font-variant-numeric: tabular-nums; line-height: 1.25; color: var(--on-landscape); }
+body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero #portfolioReturn[data-pnl-sign="positive"] { color: var(--hero-gain); }
+body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero #portfolioReturn[data-pnl-sign="negative"] { color: var(--hero-loss); }
+body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero :is(#retryPortfolio,#retryDisplayFx) { color: #fff; background: var(--badge-fill, #174537); border-color: var(--scene-meta, #77ae95); }
 body[data-ui-theme="mica"] #appShell #view-dashboard .portfolio-hero :focus-visible { outline-color: #ffedbc; }
 body[data-ui-theme="mica"] #appShell :is(.portfolio-native-history,.portfolio-chart-coverage) { margin-top: 4px; padding-block: 0; }
 body[data-ui-theme="mica"] #appShell .portfolio-chart-coverage summary { display: flex; align-items: center; min-height: 44px; }
@@ -8938,7 +8968,6 @@ body[data-ui-theme="mica"] #appShell #detailContent .detail-navigation svg {
   stroke-linejoin: round;
 }
 body[data-ui-theme="mica"] #appShell #detailContent .detail-identity {
-  --scene: url("./assets/mica-edition.svg");
   position: relative;
   align-items: center;
   gap: clamp(24px, 4vw, 64px);
@@ -8953,14 +8982,14 @@ body[data-ui-theme="mica"] #appShell #detailContent .detail-identity .detail-ima
   padding: 36px 24px;
   min-height: clamp(316px, 27vw, 424px);
   max-height: 482px;
-  background: #103e35;
+  background: var(--scene-base, #103e35);
 }
 body[data-ui-theme="mica"] #appShell #detailContent .detail-image::before {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: linear-gradient(155deg,#04271c29, #061d196e), var(--scene) center 53% / max(117%, 355px) auto no-repeat;
+  background: linear-gradient(155deg,var(--art-shade, #04271c29, #061d196e)), var(--edition) center 53% / max(117%, 355px) auto no-repeat;
   opacity: .87;
 }
 body[data-ui-theme="mica"] #appShell #detailContent .detail-identity .detail-image img {
@@ -9043,7 +9072,7 @@ body[data-ui-theme="mica"] #appShell #detailContent .slab-market-estimate > summ
     inset: 0;
     z-index: -1;
     border-radius: 18px;
-    background: linear-gradient(100deg,#08241f17 1%,#0a2c25ea 39%,#092922 100%), #103e35 var(--scene) center 52% / 123% auto no-repeat;
+    background: linear-gradient(100deg,var(--title-shade, #08241f17 1%,#0a2c25ea 39%,#092922 100%)), var(--scene-base, #103e35) var(--edition) center 52% / 123% auto no-repeat;
   }
   body[data-ui-theme="mica"] #appShell #detailContent .detail-identity .detail-image {
     grid-area: 1 / 1;
@@ -9069,10 +9098,10 @@ body[data-ui-theme="mica"] #appShell #detailContent .slab-market-estimate > summ
     line-height: 1.1;
     font-size: clamp(21px,5.9vw,28px);
   }
-  body[data-ui-theme="mica"] #appShell #detailContent .detail-copy-title { color: #dcefe6; right: 0; top: 7px; }
+  body[data-ui-theme="mica"] #appShell #detailContent .detail-copy-title { color: var(--scene-text, #dcefe6); right: 0; top: 7px; }
   body[data-ui-theme="mica"] #appShell #detailContent .detail-title-line .detail-grade-badge {
-    color: #d7ffeb;
-    background: #315647;
+    color: var(--scene-text, #d7ffeb);
+    background: var(--badge-fill, #315647);
     font-size: 12px;
     line-height: 18px;
     padding: 2px 6px;
@@ -9080,10 +9109,10 @@ body[data-ui-theme="mica"] #appShell #detailContent .slab-market-estimate > summ
   body[data-ui-theme="mica"] #appShell #detailContent .detail-title-context {
     font-size: 12px;
     line-height: 1.45;
-    color: #bcd6ca;
+    color: var(--scene-meta, #bcd6ca);
   }
   body[data-ui-theme="mica"] #appShell #detailContent .detail-title-line + .detail-title-attributes {
-    color: #f0fbf6;
+    color: var(--scene-text, #f0fbf6);
     font-size: 14px;
   }
   body[data-ui-theme="mica"] #appShell #detailContent .detail-identity-content > :is(.market-hero,.exact-sold-value) {
@@ -9455,15 +9484,15 @@ body[data-ui-theme="mica"] #publicCatalog #publicCatalogTitle {
   min-height: 120px;
   padding: 20px 34% 20px clamp(18px,4vw,32px);
   margin: 12px 0 20px;
-  background: linear-gradient(90deg,#0c362d 22%,#0c362dcc 55%,transparent 77%),
-              url("./assets/mica-valley.svg") calc(50% + min(26vw,212px)) center / auto 100% no-repeat,#0c362d;
+  background: linear-gradient(90deg,rgb(var(--landscape)) 22%,rgb(var(--landscape) / .8) 55%,transparent 77%),
+              var(--vista) calc(50% + min(26vw,212px)) center / auto 100% no-repeat,rgb(var(--landscape));
   border-radius: 20px;
   font-size: clamp(26px,5.5vw,38px);
   letter-spacing: -.04em;
   line-height: 1.08;
   font-weight: 560;
   text-wrap: balance;
-  color: #f6fffa;
+  color: var(--on-landscape);
 }
 body[data-ui-theme="mica"] #publicCatalog #publicCatalogForm { gap: 16px; }
 body[data-ui-theme="mica"] #publicCatalog #publicCatalogForm :is(input,select) { min-height: 48px; background-color: var(--paper); }
@@ -9612,7 +9641,7 @@ body[data-ui-theme="mica"] .onboarding-card::before {
   height: 68px;
   margin: 0 0 18px;
   border-radius: 12px;
-  background: url("./assets/mica-valley.svg") center / auto 100% no-repeat, #0c362d;
+  background: var(--vista) center / auto 100% no-repeat, rgb(var(--landscape));
 }
 /* Results follow the input. Size actions to the column, including split view. */
 body[data-ui-theme="mica"] #appShell #view-scan .quick-results {
@@ -9670,8 +9699,8 @@ body[data-ui-theme="mica"] #view-scan .quick-card-actions button:last-child {
   border-color: var(--line-dark);
   color: var(--ink);
 }
-body[data-ui-theme="mica"] #view-scan .intake-queue-bar { border-radius: 16px; background: #103e33; border-color: #589a80; }
-body[data-ui-theme="mica"] #view-scan .intake-queue-bar button { color: #103e33; background: #effaf4; border-radius: 11px; font-size: 14px; }
+body[data-ui-theme="mica"] #view-scan .intake-queue-bar { border-radius: 16px; background: var(--scene-base, #103e33); border-color: var(--foil-edge, #589a80); }
+body[data-ui-theme="mica"] #view-scan .intake-queue-bar button { color: var(--scene-base, #103e33); background: var(--scene-text, #effaf4); border-radius: 11px; font-size: 14px; }
 body[data-ui-theme="mica"] #view-scan .result-filters button[aria-pressed="true"] { background: var(--mint); color: var(--pine); }
 @container (min-width: 430px) {
   body[data-ui-theme="mica"] #view-scan .quick-card-result-wrap { grid-template-columns: minmax(0,1fr) 110px; }
@@ -9954,7 +9983,7 @@ body[data-ui-theme="mica"] #appShell #detailContent #inspectArtwork svg {
   height: 36px;
   padding: 8px;
   color: #f0f9ed;
-  background: #09271ed6;
+  background: var(--loupe, #09271ed6);
   border: 1px solid #eaffdd35;
   border-radius: 50%;
 }
@@ -9978,7 +10007,7 @@ body[data-ui-theme="mica"] #appShell #cardViewer {
   background: transparent;
 }
 body[data-ui-theme="mica"] #appShell #cardViewer[open] { display: grid; grid-template-rows: auto minmax(0,1fr); gap: 12px; }
-body[data-ui-theme="mica"] #appShell #cardViewer::backdrop { background: #041410f2; }
+body[data-ui-theme="mica"] #appShell #cardViewer::backdrop { background: var(--viewer-backdrop, #041410f2); }
 body[data-ui-theme="mica"] #appShell #cardViewer .viewer-heading {
   display: flex;
   align-items: center;
@@ -10003,7 +10032,7 @@ body[data-ui-theme="mica"] #appShell #cardViewer button {
   justify-content: center;
   align-items: center;
   border: 1px solid #e7ffef42;
-  background: #213e35;
+  background: var(--viewer-control, #213e35);
   color: inherit;
   min-height: 44px;
   border-radius: 22px;
@@ -10012,7 +10041,7 @@ body[data-ui-theme="mica"] #appShell #cardViewer button {
   padding-inline: 16px;
 }
 body[data-ui-theme="mica"] #appShell #cardViewer #viewerClose { width: 44px; padding: 0; }
-body[data-ui-theme="mica"] #appShell #cardViewer :focus-visible { outline: 2px solid #a3f0cd; outline-offset: 2px; }
+body[data-ui-theme="mica"] #appShell #cardViewer :focus-visible { outline: 2px solid var(--viewer-focus, #a3f0cd); outline-offset: 2px; }
 body[data-ui-theme="mica"] #appShell #cardViewer .artwork-viewport {
   container-type: size;
   overflow: auto;
@@ -10230,7 +10259,7 @@ body[data-ui-theme="mica"] #appShell #view-profile #accountActions { padding-inl
     border-color: color-mix(in srgb,var(--pine) 48%,var(--line));
   }
   body[data-ui-theme="mica"] #appShell #view-scan #autoCaptureButton:hover { background: #fff; }
-  body[data-ui-theme="mica"] #appShell #view-scan #chooseCardPhoto:hover { background: #20614e; }
+  body[data-ui-theme="mica"] #appShell #view-scan #chooseCardPhoto:hover { background: var(--capture-hover, #20614e); }
   body[data-ui-theme="mica"] #appShell #view-scan .add-other-options button:hover { color: var(--pine); }
 }
 @media (forced-colors:active) {
