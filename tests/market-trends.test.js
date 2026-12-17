@@ -4,7 +4,7 @@ import archive from "../api/market-sales.js";
 import { cacheKey, responseCache } from "../lib/response-cache.js";
 import { chartHistory, combineTrends } from "../lib/trend-cache.js";
 import { identifyTrend, normalizeTrend, trendTarget, trendProjection } from "../lib/trend-source.js";
-import { matchedTrend, trendLabel, validTrendLabel, matchingMarketSales } from "../lib/market-sales.js";
+import { matchedRawStart, matchedTrend, trendLabel, validTrendLabel, matchingMarketSales } from "../lib/market-sales.js";
 
 const context = { name:"Umbreon VMAX", set:"Evolving Skies", number:"215/203", language:"en", grade:"10",
   gradingCompany:"PSA", gradeQualifier:"", variant:"Holofoil", finish:"holofoil", promoType:"none",
@@ -87,9 +87,19 @@ test("cache-only GET validates parameters, projects only the requested series an
   const answer = await invoke(query);
   assert.equal(answer.code,200);
   assert.equal(answer.result.track,query.track);
+  const raw = answer.result.raw;
+  assert.equal(matchedRawStart(context,raw),"2021-08-31");
+  assert.equal(matchedRawStart({...context,number:"215/204"},raw),null);
+  assert.equal(matchedRawStart({...context,edition:"first_edition"},raw),null);
+  for (const bad of [{variant:"reverse-holo"},{first:"2022-02-30"},{first:"2027-01-01"},
+    {product:{...raw.product,variant:"shadowless-holo"}}])
+    assert.equal(matchedRawStart(context,{...raw,...bad}),null);
   assert.deepEqual(answer.result.points,[body.series["PSA 10"][1]]);
   read.mock.mockImplementation(async()=>new Map());
-  assert.equal((await invoke(query)).code,404);
+  const miss = await invoke(query);
+  assert.equal(miss.code,404);
+  assert.deepEqual(miss.result.raw,raw);
+  assert.equal((await invoke({...query,print:"shadowless-holo"})).result.raw,undefined);
   assert.equal(network.mock.callCount(),0);
 });
 

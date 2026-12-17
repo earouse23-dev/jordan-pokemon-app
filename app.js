@@ -1,5 +1,5 @@
 import { SCAN_PERMISSION, cloudPermission, withoutPhotoMetadata } from "./lib/cloud-scan.js";
-import { marketBucket, matchingMarketSales, combineSaleHistory, marketName, marketReferenceKey, matchingReferences, guidePrintings, matchedGuideTracks, trendLabel, matchedTrend } from "./lib/market-sales.js";
+import { marketBucket, matchingMarketSales, combineSaleHistory, marketName, marketReferenceKey, matchingReferences, guidePrintings, matchedGuideTracks, matchedRawStart, trendLabel, matchedTrend } from "./lib/market-sales.js";
 import auctionReferences from "./lib/auction-references.json" with { type: "json" };
 import { readGuideHistory, guideTrend } from "./lib/guide-history.js";
 import { savedPsaCopy, legacyDeckPrinting, standardLegacyHolo } from "./lib/psa-label.js";
@@ -2286,13 +2286,22 @@ function loadMarketBuckets(keys) {
   const pending = [...new Set(keys)].filter(key => key && !(publicMarketBuckets.get(key)?.until > now)).sort();
   for (let i = 0; i < pending.length; i += 16) {
     const group = pending.slice(i, i + 16);
+    // A newly ingested receipt should surface on the next visit after the
+    // public response expires. Don't restart its full TTL on a CDN hit.
+    let freshUntil = now + 300_000;
     const request = fetch("/api/market-sales?keys=" + group.join(","), {
       credentials: "omit", redirect: "error", signal: AbortSignal.timeout(8000),
-    }).then(response => response.ok ? response.json() : null, () => null);
+    }).then(response => {
+      if (!response.ok) return null;
+      const age = Number(response.headers.get("Age"));
+      if (age > 0) freshUntil -= Math.min(285, age) * 1000;
+      return response.json();
+    }, () => null);
     for (const key of group) {
       const previous = publicMarketBuckets.get(key);
-      const entry = { until: now + 30 * 60_000 };
+      const entry = { until:freshUntil };
       entry.result = request.then(data => {
+        entry.until = freshUntil;
         const sales = group.length === 1 ? data?.sales : data?.buckets?.[key];
         if (!Array.isArray(sales)) throw new Error("Invalid sales archive");
         entry.references = data.references?.[key] || [];
@@ -2890,6 +2899,7 @@ function drawGuideTracks(body, tracks, view, trend = false) {
   const plot = body.querySelector(".market-guide-plot");
   function draw() {
     const { label, currency, points } = tracks[selected];
+    view.first = points[0]?.recordedAt;
     const moneyFormat = new Intl.NumberFormat("en-US", {style:"currency",currency}).format;
     const cutoff = historyCutoff(view.range);
     const since = Number.isFinite(cutoff) ? new Date(cutoff).toISOString().slice(0,10) : "";
@@ -2975,6 +2985,10 @@ async function readTrend(ref, track, preview = false) {
     if (response.status === 404 && !saved?.data) {
       if (preview || token && token === state.session?.access_token) entry.until = Date.now() + 3600_000;
       else if (trendCache.get(slot) === entry) trendCache.delete(slot);
+      if (preview) {
+        const raw = (await response.json().catch(() => null))?.raw;
+        if (raw) return { raw };
+      }
       return null;
     }
     if (!response.ok) throw new Error("History unavailable");
@@ -3008,6 +3022,7 @@ function bindMarketTrend(panel, ref, view) {
   let attempt = 0;
   async function draw(track) {
     view.track = track;
+    view.first = null;
     const flight = ++attempt;
     mode.hidden = true;
     credit.hidden = true;
@@ -3102,6 +3117,29 @@ function bindProductGuide(chart, ref, view, onReturn, currentHistory) {
     }
     drawGuideTracks(body, tracks, view);
   }
+  const date = new Intl.DateTimeFormat("en-US",{month:"short",year:"numeric",timeZone:"UTC"});
+  function dates() {
+    // A comparison can change the grade, guide currency or period. Don't
+    // keep suggesting an earlier date for a different selection on return.
+    const starts = {
+      raw:view.range === "all" && (view.first || view.rawStart),
+      trend:view.trend.range === "all" && (!view.trend.track || view.trend.track === ref.track) && view.trend.first,
+    };
+    if (starts.raw || starts.trend)
+      starts.selection = currentHistory().map(row => row.recordedAt).sort()[0];
+    for (const button of buttons) {
+      const first = starts[button.dataset.historySource];
+      button.querySelector("small")?.remove();
+      button.removeAttribute("aria-description");
+      if (view.source !== "selection" || !first || !Number.isFinite(Date.parse(first))) continue;
+      const stamp = document.createElement("small");
+      stamp.setAttribute("aria-hidden","true");
+      const [month, year] = date.format(Date.parse(first)).split(" ");
+      stamp.innerHTML = `From <span>${esc(month)} </span>${esc(year)}`;
+      button.setAttribute("aria-description", stamp.textContent);
+      button.append(stamp);
+    }
+  }
   function show(source) {
     if (source === "trend" && !trend) source = "selection";
     const returnToSales = source === "selection" && view.source !== source;
@@ -3114,6 +3152,7 @@ function bindProductGuide(chart, ref, view, onReturn, currentHistory) {
     else if (source === "trend" && !redrawTrend) {
       redrawTrend = bindMarketTrend(trend, ref, view.trend);
     } else if (returnToSales) onReturn();
+    dates();
   }
   for (const button of buttons) button.onclick = () => show(button.dataset.historySource);
   show(view.source);
@@ -3124,19 +3163,26 @@ function bindProductGuide(chart, ref, view, onReturn, currentHistory) {
   const reveal = async () => {
     if (!sales.isConnected || sales.hidden || state.chartRange !== "all" || sales.querySelector(".history-earlier")) return;
     const data = await readTrend(ref, ref.track, true);
-    if (!sales.isConnected || sales.querySelector(".history-earlier")) return;
-    const series = matchedTrend(ref.selection, data, ref.track);
-    if (!series) return;
-    const {points, daily} = series;
+    if (!sales.isConnected || sales.hidden || state.chartRange !== "all" || sales.querySelector(".history-earlier")) return;
     const existing = currentHistory();
     const first = existing.reduce((min, row) => Math.min(min, Date.parse(row.recordedAt) || Infinity), Infinity);
+    const rawStart = matchedRawStart(ref.selection, data?.raw);
+    const series = matchedTrend(ref.selection, data, ref.track);
+    view.rawStart = rawStart;
+    if (!series) return dates();
+    const {points, daily} = series;
     const moreDays = daily.length >= 2 && daily.length > new Set(existing.map(r => r.recordedAt.slice(0,10))).size;
     const preferDaily = daily.length >= 2 && (points.length < 2 || daily[0].recordedAt <= points[0].recordedAt ||
       (moreDays && Date.parse(points[0].recordedAt) >= first));
     const rows = preferDaily ? daily : points;
+    if (rows.length && !view.trend.track) {
+      view.trend.daily = preferDaily;
+      view.trend.first = rows[0].recordedAt;
+    }
+    dates();
     if (rows.length < 2 || Date.parse(rows[0].recordedAt) >= first && !moreDays) return;
     const label = ref.track === "RAW" ? "Ungraded" : ref.track;
-    const start = new Intl.DateTimeFormat("en-US",{month:"short",year:"numeric",timeZone:"UTC"}).format(Date.parse(rows[0].recordedAt));
+    const start = date.format(Date.parse(rows[0].recordedAt));
     const hint = preferDaily ? `${label} sales across ${daily.length} days · from ${start}` :
       `${label} estimates from ${start}` + (moreDays ? ` · ${daily.length} sale days` : "");
     sales.insertAdjacentHTML("beforeend", `<div class="history-earlier">

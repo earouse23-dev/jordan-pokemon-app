@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=132";
+const appUrl = "/app.js?v=133";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -16,7 +16,7 @@ test.beforeAll(async () => {
   // Exports exist only in this intercepted test bundle, never the shipped app.
   const result = await build({
     stdin: {
-      contents: `${source}\nexport { state, renderDetail, chartInstance, detailIdentityKey, previewPricingCache, previewPricingKey, loadCardPreviewPricing, openCardDetail, saveCardAddDraft, reloadPortfolio, supabase as testSupabase };`,
+      contents: `${source}\nexport { state, loadMarketBuckets, publicMarketBuckets, renderDetail, chartInstance, detailIdentityKey, previewPricingCache, previewPricingKey, loadCardPreviewPricing, openCardDetail, saveCardAddDraft, reloadPortfolio, supabase as testSupabase };`,
       resolveDir: root,
       sourcefile: "app.js",
     },
@@ -34,7 +34,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=132", (route) =>
+  await page.route("**/app.js?v=133", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -181,7 +181,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=132");
+        const { chartInstance } = await import("/app.js?v=133");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -1414,6 +1414,7 @@ test("All time surfaces longer cached grade history without authorizing a lookup
     return route.fulfill({json:{
       product:{language:"en",number:"215/203",names:["Umbreon VMAX"],sets:["Evolving Skies"]},
       currency:"USD",variant:"holo",track:"PSA 10",available:["PSA 10"],starts:["2022-07-03"],
+      raw:{product:{language:"en",number:"215/203",names:["Umbreon VMAX"],sets:["Evolving Skies"]},variant:"holo",first:"2021-08-31"},
       points:[["2022-07-03",40050,3,180,"median"],["2023-08-31",80350,4,90,"median"]],
     }});
   });
@@ -1422,11 +1423,61 @@ test("All time surfaces longer cached grade history without authorizing a lookup
   await page.locator('#cardHistoryRange [data-range="all"]').click();
   const earlier=page.locator("#selectedHistory .history-earlier");
   await expect(earlier).toContainText("PSA 10 estimates from Jul 2022");
+  const rawStamp = page.getByRole("button",{name:"Raw market",exact:true}).locator("small");
+  await expect(rawStamp).toHaveText("From Aug 2021");
+  await expect(page.getByRole("button",{name:"Market trend",exact:true}).locator("small")).toHaveText("From Jul 2022");
   await page.locator('#cardHistoryRange [data-range="1m"]').click();
   await expect(earlier).toBeHidden();
+  await expect(rawStamp).toBeHidden();
   await page.locator('#cardHistoryRange [data-range="all"]').click();
   await earlier.getByRole("button").click();
   await expect(page.locator("#trendHistory").getByRole("slider")).toBeVisible();
   await expect(page.locator("#trendHistory figcaption")).toContainText("Jul 3, 2022");
   expect(requests).toEqual([undefined]);
+});
+
+test("All time offers the dated raw archive even where a slab series is absent", async ({page})=>{
+  const hits=[];
+  await page.route("**/api/market-sales?guide=*", route=>{
+    hits.push(route.request().url());
+    return route.fulfill({status:404,json:{}});
+  });
+  await page.route("**/api/market-sales?trend=*", route=>route.fulfill({status:404,json:{
+    error:"No chart for this printing",
+    raw:{product:{language:"en",number:"215/203",names:["Umbreon VMAX"],sets:["Evolving Skies"]},
+      variant:"holo",first:"2021-08-31"}
+  }}));
+  await openDetail(page,{id:"swsh7-215",name:"Umbreon VMAX",set:"Evolving Skies",number:"215/203",
+    externalIds:{tcgplayer:246723},cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""});
+  await page.locator('#cardHistoryRange [data-range="all"]').click();
+  const raw=page.getByRole("button",{name:"Raw market",exact:true});
+  await expect(raw).toHaveAccessibleDescription("From Aug 2021");
+  await expect(page.locator('[data-history-source="trend"] small')).toHaveCount(0);
+  await expect(page.locator("#selectedHistory .history-earlier")).toHaveCount(0);
+  expect(hits).toHaveLength(0);
+});
+
+test("a nearly expired CDN hit never freezes newly ingested receipts for another half hour", async ({page})=>{
+  const key="en.215.psa.10";
+  let reads=0;
+  await page.route("**/api/market-sales?keys="+key,route=>{
+    reads++;
+    return route.fulfill({headers:{Age:reads===1?"285":"0"},json:{sales:reads===1?[]:[{id:"new"}]}});
+  });
+  await openDetail(page);
+  const proof=await page.evaluate(async k=>{
+    const {loadMarketBuckets,publicMarketBuckets}=globalThis.fixtureApp;
+    const previous=Date.now;
+    const start=Date.now();
+    try {
+      const read=async delta=>{
+        Date.now=()=>start+delta;
+        loadMarketBuckets([k,k]);
+        return (await publicMarketBuckets.get(k).result).map(row=>row.id);
+      };
+      return [await read(0),await read(14000),await read(16000),await read(300000)];
+    } finally { Date.now=previous; }
+  },key);
+  expect(proof).toEqual([[],[],["new"],["new"]]);
+  expect(reads).toBe(2);
 });

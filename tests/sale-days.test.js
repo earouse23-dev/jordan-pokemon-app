@@ -80,3 +80,27 @@ test("one local read returns only the requested daily track and does not affect 
     assert.equal(readback.points.length,1);
   }
 });
+
+test("catalog-backed archival descriptors never erase another printing, year or grade",()=>{
+  const samples = [
+    ["84199","Charizard EX #105","Fire Red & Leaf Green","Ultra Rare",
+     "2004 Pokemon Charizard EX 105/112 Fire Red & Leaf Green Holo PSA 9",
+     "Charizard EX 105/112 Fire Red Leaf Green World Championships PSA 9"],
+    ["138497","Charizard GX #150","Burning Shadows","Rainbow Rare",
+     "2017 Charizard GX (Secret) SM Burning Shadows 150/147 Full Art PSA 9",
+     "2017 Charizard GX (Secret) SM Burning Shadows 150/145 Full Art PSA 9"],
+    ["84193","Charizard #136","Plasma Storm","Ultra Rare",
+     "2013 Black & White Shiny Charizard Plasma Storm 136/135 Secret Rare PSA 9",
+     "2012 Black & White Shiny Charizard Plasma Storm 136/135 Secret Rare PSA 9"]
+  ];
+  for (const [tcgplayer_id,name,set,rarity,title,wrong] of samples) {
+    const base = {...source, tcgplayer_id, name, set_name:"Pokemon "+set};
+    const {key,product} = identifyTrend(base);
+    const metadata = {[product.set]:{rarities:{[product.card]:rarity}}};
+    const sales = [title,wrong,title+" CGC 8",title+" Reverse Holo",title+" Japanese",
+      title+" #789",title+" Shadowless",title.replace("PSA 9","PSA 9.5")].map((s,i)=>
+        receipt(i+1,{title:s,grade:"9"}));
+    const {output} = saleDays([{...base,sales,count:sales.length}], [{id:base.pokeinvest_id,key}], now, metadata);
+    assert.deepEqual(output[0]?.series,{"PSA 9":[["2026-12-01",10011,1]]},name);
+  }
+});

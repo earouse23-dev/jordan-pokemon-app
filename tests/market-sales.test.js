@@ -187,7 +187,10 @@ test("public read is isolated from paid requests on hits, misses, malformed inpu
     return res;
   };
   const good = {keys:"ja.19.cgc.9"};
-  assert.deepEqual((await invoke(good)).body,{sales:[trade]});
+  const single = await invoke(good);
+  assert.deepEqual(single.body,{sales:[trade]});
+  assert.equal(single.headers["CDN-Cache-Control"], "public, max-age=300");
+  assert.equal(single.headers["Cache-Control"], single.headers["CDN-Cache-Control"]);
   read.mock.mockImplementationOnce(async keys => {
     assert.deepEqual(keys,["public-sales:v1:ja.19.cgc.9","public-sales:v1:en.5.psa.10","market-references:v1:en.5.psa.10"]);
     return new Map([[keys[0], {body:{[trade.id]:trade}}],[keys[2],{body:{series:[{source:"site_a"}]}}]]);

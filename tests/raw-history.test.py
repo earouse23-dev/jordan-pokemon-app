@@ -1,0 +1,63 @@
+"""Exercise the offline archive filters without downloading provider data."""
+from collections import Counter
+from pathlib import Path
+import runpy
+import unittest
+from unittest.mock import patch
+
+archive = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/build-raw-history.py"))
+
+
+class RawArchive(unittest.TestCase):
+    def test_qualifiers_are_specific_and_numbers_must_still_match(self):
+        match = archive["title_matches"]
+        card = {"name": "Altaria ex δ", "number": {"short": "90"}, "set": "english/ex-dragon-frontiers"}
+        self.assertTrue(match("Altaria ex (Delta Species)", card))
+        self.assertFalse(match("Altaria ex", card))
+        for symbol, phrase in [("☆", "Star"), ("◇", "Prism Star")]:
+            row = {**card, "name": "Entei " + symbol}
+            self.assertTrue(match("Entei " + phrase, row))
+            self.assertFalse(match("Entei", row))
+        plasma = {**card, "name": "Deoxys-EX", "set": "english/plasma-freeze"}
+        self.assertTrue(match("Deoxys EX (Team Plasma)", plasma))
+        self.assertFalse(match("Deoxys EX (Team Plasma)", {**plasma, "set": "english/xy-base-set"}))
+        self.assertTrue(match("Deoxys EX (90) (Full Art)", plasma))
+        self.assertFalse(match("Deoxys EX (91) (Full Art)", plasma))
+
+    def test_single_finish_is_required_even_when_a_set_alias_matches(self):
+        match = archive["snapshot_target"]
+        key = ("english/generations", "rc1")
+        ids = {"999": {"$kind": "card", "set": key[0], "id": key[1]}}
+        item = {"PRODUCT": "Chikorita", "pack": "generations-radiant-collection",
+                "card_urls": "https://shop.tcgplayer.com/pokemon/generations-radiant-collection/chikorita",
+                "img_urls": "https://product-images.tcgplayer.com/999.jpg"}
+        finish = {"id": "non-holo", "role": "standard"}
+        card = {"set": key[0], "name": "Chikorita", "variants": [finish]}
+        self.assertEqual(match(item, ids, {key: (card, "2016-02-22")}), ("english/generations/rc1", "non-holo"))
+        self.assertIsNone(match(item, ids, {key: (card, "2023-01-01")}))
+        card["variants"].append({**finish, "id": "holo"})
+        self.assertIsNone(match(item, ids, {key: (card, "2016-02-22")}))
+
+    def test_special_finish_cannot_be_mistaken_for_the_only_standard_finish(self):
+        catalog = archive["catalog"]
+        aliases = {"en": {"pop1-1": {"set": "english/pop-series-1", "id": "1", "$kind": "card"}}}
+        regular = {"role": "standard", "finish": "non_holo", "id": "non-holo"}
+        card = {"number": {"short": "1"}, "variants": [regular]}
+        products = (aliases, {("english/pop-series-1", "1"): (card, "2004-09-01")})
+        with patch.dict(catalog.__globals__, products=lambda *_: products):
+            self.assertEqual(catalog(None)["pop1-1"][2], [regular])
+            card["variants"].append({**regular, "role": "special", "id": "stamped"})
+            self.assertEqual(catalog(None)["pop1-1"][2], [])
+
+    def test_weighted_conditions_only_count_once_and_never_fill_missing_days(self):
+        groups = {f"holo-{condition}": {"history": {"2022-11-14": {"avg": val, "count": n}}}
+                  for condition, val, n in [("nearmint", 3100, 2), ("played", 1000, 1)]}
+        variant = {"finish": "holo", "id": "holo"}
+        build = archive["daily"]
+        self.assertEqual(build(groups, [variant], "2020-01-01", Counter()), {"holo": [[2, 2400]]})
+        self.assertFalse(build(groups, [variant], "2023-01-01", Counter()))
+        self.assertFalse(build(groups, [variant, {**variant, "id": "first-edition-holo"}], "2020-01-01", Counter()))
+
+
+if __name__ == "__main__":
+    unittest.main()

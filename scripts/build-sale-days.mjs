@@ -83,6 +83,14 @@ function normalizeTitle(value, p, facts, rarity) {
   }
   if (facts.era === "Original Series" || facts.era === "Neo Series")
     text = text.replace(/\b(?:wotc|vintage)\b/gi," ");
+  if (p.set === "english/ex-firered-leafgreen")
+    text = text.replace(/\bfire\s*red\s*(?:&|and|\/)?\s*leaf\s*green\b/gi,"FireRed LeafGreen");
+  if (p.set === "english/burning-shadows" && p.number === "150/147" && rarity === "Rainbow Rare" &&
+      /\bburning\s+shadows\b/i.test(text))
+    text = text.replace(/\b(?:sm|secret|full\s+art)\b/gi," ");
+  if (p.set === "english/plasma-storm" && p.number === "136/135" && rarity === "Ultra Rare" &&
+      /\bplasma\s+storm\b/i.test(text))
+    text = text.replace(/\b(?:black\s*(?:&|and)\s*white|bw|secret|shiny)\b/gi," ");
   if (p.set === "english/skyridge" && p.card === "146")
     text = text.replace(/\bcrystal(?: type)?\b/gi," ");
   if (p.set === "japanese/movie-commemoration-vs-pack-sky-splitting-deoxys")

@@ -3,7 +3,7 @@ import { trendTarget } from "../lib/trend-source.js";
 import { validTrendLabel, SALES_BUCKET, SEALED_REFERENCE, TOKYO_REFERENCE } from "../lib/market-sales.js";
 import { withNativeCors } from "../lib/native-cors.js";
 import { responseCache } from "../lib/response-cache.js";
-import { GUIDE_PRODUCT, publicCardHistory } from "../lib/cardcorpus-guide.js";
+import { GUIDE_PRODUCT, publicCardHistory, rawHistoryStart } from "../lib/cardcorpus-guide.js";
 
 const PREFIX = "public-sales:v1:";
 const REFERENCE = "market-references:v1:";
@@ -20,7 +20,8 @@ async function archivedSales(request, response) {
         !GUIDE_PRODUCT.test(query.trend) || typeof query.print !== "string" || !validTrendLabel(query.track))
       return response.status(400).json({ error:"Invalid chart request" });
     const target = trendTarget(query.trend, query.print);
-    const missing = () => response.status(404).json({ error:"No chart for this printing" });
+    const raw = rawHistoryStart(query.trend, query.print);
+    const missing = () => response.status(404).json({ error:"No chart for this printing", raw });
     if (!target) return missing();
     try {
       const body = await chartHistory(target, query.track, request.headers?.authorization);
@@ -28,7 +29,7 @@ async function archivedSales(request, response) {
       if (body) {
         if (!request.headers?.authorization && !request.headers?.cookie)
           response.setHeader("Cache-Control","public, max-age=300");
-        return response.status(200).json(body);
+        return response.status(200).json({ ...body, raw });
       }
     } catch { /* Keep details of the archive and authentication private. */ }
     response.setHeader("Retry-After","300");
@@ -78,7 +79,7 @@ async function archivedSales(request, response) {
     }
     if (!request.headers?.authorization && !request.headers?.cookie) {
       response.setHeader("Cache-Control", "public, max-age=300");
-      response.setHeader("CDN-Cache-Control", "public, max-age=1800, stale-while-revalidate=300");
+      response.setHeader("CDN-Cache-Control", "public, max-age=300");
     }
     return response.status(200).json({ sales: receipts(keys[0]), ...extra });
   } catch {

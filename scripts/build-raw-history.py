@@ -59,6 +59,16 @@ def serial(value):
     return re.sub(r"^([a-z]*)0+(?=[0-9])", r"\1", value.casefold())
 
 
+# The English archive also tracks boxed, promotional and prize releases.
+# Only these reviewed numbered series have a stable product crosswalk. A
+# normal release ID must still match the individual finish and card number.
+ADDITIONAL_DAILY = re.compile(
+    r"english/(?:pop-series-[1-9]|southern-islands|kalos-starter-set|"
+    r"mcdonald-s-(?:black-white-2011|collection-201[25689]|xy-2014|sun-moon-2017)|"
+    r"(?:xy|sm|swsh)-black-star-promos)"
+)
+
+
 def products(snapshot, provider):
     with snapshot.open("rb") as handle:
         if hashlib.sha256(handle.read()).hexdigest() != SNAPSHOT:
@@ -69,7 +79,8 @@ def products(snapshot, provider):
         aliases = load("ids/" + provider)["cards"]
         cards = {}
         for item in load("sets/english")["sets"]:
-            if item["type"] not in ("expansion", "special_expansion"):
+            if (item["type"] not in ("expansion", "special_expansion") and
+                    not (provider == "tcgdex" and ADDITIONAL_DAILY.fullmatch(item["id"]))):
                 continue
             group = load("sets/" + item["id"])
             if group["id"] != item["id"] or group["language"] != "en":
@@ -88,7 +99,14 @@ def catalog(snapshot):
             continue
         card, released = cards[product]
         if serial(key.split("-")[-1]) == serial(card["number"]["short"]):
-            result[key] = (*product, card["variants"], released)
+            variants = card["variants"]
+            if ADDITIONAL_DAILY.fullmatch(product[0]):
+                # Count competing special printings before dropping them.
+                # An omitted promo or parallel must not disambiguate a finish.
+                unique = Counter(v.get("finish") for v in variants)
+                variants = [v for v in variants if v["role"] == "standard" and
+                            v.get("finish") in FINISH.values() and unique[v["finish"]] == 1]
+            result[key] = (*product, variants, released)
     return result
 
 
@@ -175,6 +193,9 @@ PACK_NAMES = {
     "champions-path": "champion-s-path", "swsh01-sword-and-shield-base-set": "sword-shield",
     "sm-base-set": "sun-moon", "expedition": "expedition-base-set",
     "firered-and-leafgreen": "ex-firered-leafgreen", "ruby-and-sapphire": "ex-ruby-sapphire",
+    "generations-radiant-collection": "generations",
+    "legendary-treasures-radiant-collection": "legendary-treasures",
+    "xy-base-set": "xy-base-set", "black-and-white": "black-white", "diamond-and-pearl": "diamond-pearl",
 }
 
 
@@ -190,7 +211,18 @@ def title_matches(text, card):
     # Prefer rejection over fuzzy matching. Only drop known art descriptors,
     # and corroborate any printed number, even when the SKU agrees.
     def letters(value):
-        return "".join(c for c in unicodedata.normalize("NFKD", value.casefold()) if c.isalnum())
+        return "".join(c for c in unicodedata.normalize("NFKD", value.casefold()) if c.isalnum() or c in "☆◇")
+    if card["name"].endswith(" ☆"):
+        text = re.sub(r" Star$", " ☆", text)
+    if card["name"].endswith(" ◇"):
+        text = re.sub(r" Prism Star$", " ◇", text)
+    if card["name"].endswith(" δ") and text.endswith(" (Delta Species)"):
+        text = text.removesuffix(" (Delta Species)") + " δ"
+    if card["set"] in ("english/plasma-blast", "english/plasma-freeze", "english/plasma-storm"):
+        text = text.removesuffix(" (Team Plasma)")
+    if card["set"] == "english/detective-pikachu":
+        text = text.removesuffix(" (Holo " + card["rarity"] + ")")
+    text = re.sub(r" (\(\d+\)) \(Full Art\)$", r" \1", text)
     match = re.fullmatch(
         r"(.+?)(?: \((?:([A-Z]*\d+[a-z]?) ?)?(?:Alternate Art Secret|Alternate Full Art|Full Art|"
         r"Secret(?: Rare)?|Shiny|Prime)?\)| - ([A-Z]*\d+[a-z]?)(?:/(\d+))?)?", text)
