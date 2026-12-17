@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=142";
+const appUrl = "/app.js?v=143";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -34,7 +34,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}, signedIn = false) {
-  await page.route("**/app.js?v=142", (route) =>
+  await page.route("**/app.js?v=143", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -182,7 +182,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=142");
+        const { chartInstance } = await import("/app.js?v=143");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -683,6 +683,59 @@ test("auction references open only for the matched Charizard printing and grade"
   await expect(refs.getByRole("link",{name:"CC BY 4.0"})).toBeVisible();
   await assertFits(page);
   await page.evaluate(() => { fixtureApp.state.detailValuationContext.grade = "9"; fixtureApp.renderDetail(); });
+  await expect(refs).toHaveCount(0);
+});
+
+test("reported CGC sales retain the original grade, edition and exact daily median", async ({page}) => {
+  await openDetail(page, {cardState:"graded", gradingCompany:"CGC", grade:"9", gradeQualifier:"",
+    variant:"1st Edition Holofoil", edition:"first_edition",
+    variantOptions:[{label:"1st Edition Holofoil",finish:"holofoil",edition:"first_edition",promoType:"none",language:"en",status:"exact"}]});
+  const refs = page.locator('[data-detail-tool="auction-references"]');
+  await refs.locator("summary").click();
+  await expect(refs).toContainText("Reported by CGC");
+  await expect(refs).not.toContainText("CardTrack");
+  const control = refs.getByRole("slider",{name:"CGC 9 auctions",exact:false});
+  await control.press("Home");
+  await expect(control).toHaveAttribute("aria-valuetext",/Nov 6, 2021.*19,200/);
+  await control.press("End");
+  await control.press("ArrowLeft");
+  await expect(control).toHaveAttribute("aria-valuetext",/Feb 6, 2023.*18,000/);
+  await expect(refs.getByRole("link",{name:/Feb 6, 2023/})).toHaveCount(2);
+  await expect(refs.getByRole("link",{name:/Heritage Auctions.*Nov 6, 2021/})).toHaveAttribute("href",/^https:\/\/www\.cgcgrading\.com\/news\/articles\//);
+  await expect(page.locator(".exact-sold-value")).not.toContainText("19,200");
+  await assertFits(page);
+  await page.evaluate(()=>{fixtureApp.state.detailCard.number="4/130";fixtureApp.renderDetail()});
+  await expect(refs).toHaveCount(0);
+});
+
+test("auction rows never transfer across CGC scales or to a BGS Black Label", async ({page}) => {
+  await openDetail(page, {cardState:"graded", gradingCompany:"CGC", grade:"10", gradeQualifier:"",
+    variant:"1st Edition Holofoil", edition:"first_edition",
+    variantOptions:[{label:"1st Edition Holofoil",finish:"holofoil",edition:"first_edition",promoType:"none",language:"en",status:"exact"}]});
+  const change = (gradingCompany,grade,gradeQualifier) => page.evaluate(fields => {
+    Object.assign(fixtureApp.state.detailValuationContext,fields);
+    fixtureApp.renderDetail();
+  }, {gradingCompany,grade,gradeQualifier});
+  const refs = page.locator('[data-detail-tool="auction-references"]');
+  await expect(refs.locator("summary")).toContainText("CGC 10 Gem Mint");
+  await refs.locator("summary").click();
+  await expect(refs).toContainText("Mar 2024");
+  await expect(refs).not.toContainText("87,500");
+  await expect(refs.getByRole("slider")).toHaveAttribute("aria-valuemax","3");
+  for (const unknown of [null, "Pristine", "Perfect"]) {
+    await change("CGC", "10", unknown);
+    await expect(refs).toHaveCount(0);
+  }
+  await change("CGC","9.5","");
+  await expect(refs).toHaveCount(0);
+  await change("CGC","9.5","Gem Mint");
+  await expect(refs).toContainText("87,500");
+  await expect(refs).not.toContainText("168,000");
+  await change("BGS","10","Pristine");
+  await expect(refs).toContainText("Aug 2017");
+  await expect(refs).toContainText("55,650");
+  await expect(refs.locator("[data-auction-plot]")).toHaveCount(0);
+  await change("BGS","10","Black Label");
   await expect(refs).toHaveCount(0);
 });
 

@@ -2582,7 +2582,14 @@ function auctionReference(item, context, printing) {
   const normalize = value => String(value).toLowerCase().normalize("NFKC").replace(/[’‘]/g, "'").trim();
   const name = value => normalize(value).replace(/gold star|★/g, "☆").replace(/ star(?= δ$|$)/, " ☆");
   const setName = value => normalize(value).replace(/^ex /, "");
-  const number = String(item.number).split("/")[0].toUpperCase().replace(/^0+(?=\d)/, "");
+  const [printed, total, ...extra] = String(item.number).split("/");
+  if (extra.length) return "";
+  const number = printed.toUpperCase().replace(/^0+(?=\d)/, "");
+  // Empty means Standard was confirmed. An unknown label is rejected above.
+  // Legacy CGC 9.5 Gem Mint stays at its original sale grade.
+  const label = gradeLabelKey(context.gradeQualifier);
+  const standard = {CGC:"gem mint", BGS:"pristine"}[context.gradingCompany];
+  const qualifier = !label && standard && Number(context.grade) === 10 ? standard : label;
   const catalogId = item.externalIds?.tcgdex || String(item.id).match(/^tcgdex:en:(.+)$/i)?.[1];
   const cardName = name(item.name);
   return auctionReferences.contexts.find(row =>
@@ -2590,8 +2597,14 @@ function auctionReference(item, context, printing) {
     setName(row.set) === setName(item.set) && (row.number.toUpperCase() === number || row.sourceNumber === number) &&
     (!row.catalogId || !catalogId || normalize(row.catalogId) === normalize(catalogId).replace(/^tcgdex:en:/, "")) &&
     (row.language || "en") === "en" && (row.grader || "PSA") === context.gradingCompany &&
-    (row.grade || "10") === String(context.grade) && (row.qualifier || "") === normalize(context.gradeQualifier) &&
+    (!row.printedTotal || total === undefined || row.printedTotal === total.replace(/^0+(?=\d)/, "")) &&
+    (row.grade || "10") === String(context.grade) && (row.qualifier || "") === qualifier &&
     row.finish === printing.finish && row.edition === printing.edition);
+}
+
+function auctionGrade(match, context) {
+  const label = {"gem mint":"Gem Mint", pristine:"Pristine"}[match.qualifier];
+  return [context.gradingCompany, context.grade, label].filter(Boolean).join(" ");
 }
 
 function auctionReferenceMarkup(match, context, days) {
@@ -2599,7 +2612,10 @@ function auctionReferenceMarkup(match, context, days) {
   const reportDate = date => date.length === 7
     ? new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(date + "-01T00:00:00Z"))
     : shortPortfolioDate(date, true);
-  const grade = [context.gradingCompany, context.grade, match.qualifier === "pristine" ? "Pristine" : ""].filter(Boolean).join(" ");
+  const grade = auctionGrade(match, context);
+  const cgcReport = match.results.every(r => r.url.startsWith("https://www.cgcgrading.com/news/articles/"));
+  const credit = cgcReport ? "Reported by CGC." :
+    match.results.every(r => r.url.startsWith("https://www.beckett.com/news/")) ? "Reported by Beckett." : "";
   const aggregate = match.sales && Number.isFinite(match.median)
     ? `<p>${money(match.median, "USD")} USD median · ${match.sales} sales · ${esc(reportDate(match.periodStart || auctionReferences.periodStart))}–${esc(reportDate(match.periodEnd || auctionReferences.periodEnd))}</p>` : "";
   const history = days.length >= 2;
@@ -2609,7 +2625,7 @@ function auctionReferenceMarkup(match, context, days) {
     ${history ? '<div class="market-references market-guide-plot" data-auction-plot></div><small>Selected auctions in USD. Prices may include buyer premiums. Only results with exact dates appear on the chart.</small>' : ""}
     ${aggregate}
     <ul>${match.results.map(row => `<li><a href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${esc(row.venue)} · ${esc(reportDate(row.date))} · ${money(row.amount, "USD")}</a></li>`).join("")}</ul>
-    <small>The auction archive includes CardTrack’s <a href="https://cardtrack.com/data/top-100" target="_blank" rel="noopener noreferrer">Top 100</a> and <a href="https://cardtrack.com/data/record-sales" target="_blank" rel="noopener noreferrer">record sales</a> under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>.</small></details>`;
+    <small>${credit ? esc(credit) : `The auction archive includes CardTrack’s <a href="https://cardtrack.com/data/top-100" target="_blank" rel="noopener noreferrer">Top 100</a> and <a href="https://cardtrack.com/data/record-sales" target="_blank" rel="noopener noreferrer">record sales</a> under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>.`}</small></details>`;
 }
 
 // Read only the public guide shard for the product the collector opens.
@@ -11323,8 +11339,8 @@ function renderDetail() {
       </div>` : ""}
       ${productReference ? '<div class="market-references product-guide" id="guideHistory" hidden><h2>Raw price history</h2><div data-product-guide></div></div>' : ""}
     </section>
-    ${showPopulation ? '<section class="detail-section slab-population" aria-label="Graded population">Checking population…</section>' : ""}
     ${auctionReferenceMarkup(auctions, context, auctionDays)}
+    ${showPopulation ? '<section class="detail-section slab-population" aria-label="Graded population">Checking population…</section>' : ""}
     <div class="market-reference-slot" hidden></div>
     ${performanceSummary}
     ${(item.currency || context.currency || "USD") !== displayCurrency() ? `<p class="detail-currency-note">Display preference ${esc(displayCurrency())}. ${esc(usableFxRate(lastValidatedFxRate) ? `ECB rate dated ${lastValidatedFxRate.effectiveDate} · indicative conversion.` : "Currency conversion unavailable; values retain their original currencies.")} Purchase and sale records retain their original currencies.</p>` : ""}
@@ -11437,7 +11453,7 @@ function renderDetail() {
     section.addEventListener("toggle", () => {
       if (!section.open || auctionPlot.firstChild) return;
       const date = new Intl.DateTimeFormat("en-US",{month:"short",day:"numeric",year:"numeric",timeZone:"UTC"});
-      drawGuideChart(auctionPlot, auctionDays, `${context.gradingCompany} ${context.grade} auctions`,
+      drawGuideChart(auctionPlot, auctionDays, `${auctionGrade(auctions, context)} auctions`,
         amount => money(amount, "USD"), date, true);
     });
   }

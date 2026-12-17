@@ -180,6 +180,26 @@ class Auctions(unittest.TestCase):
                 self.assertEqual(row["catalogId"], "base1-2")
                 self.assertNotIn("median", row)
 
+    def test_earlier_slab_reports_keep_original_labels_and_survive_a_ranking_refresh(self):
+        previous = json.loads((ROOT / "lib/auction-references.json").read_text())
+        archive = auctions.retain_results(dict(periodEnd=previous["periodEnd"], contexts=[]), deepcopy(previous))
+        cards = {auctions.printing_key(row): row for row in archive["contexts"]}
+        def find(grader, grade, qualifier="", edition="first_edition"):
+            return cards[("Base Set", "charizard", "4", edition, "holofoil", grader, grade, qualifier, "en")]
+
+        legacy = find("CGC", "9.5", "gem mint")
+        modern = find("CGC", "10", "gem mint")
+        for row in (legacy, modern, find("CGC","9"), find("CGC","9",edition="shadowless")):
+            self.assertEqual(row["printedTotal"], "102")
+            self.assertTrue(all(s["url"].startswith("https://www.cgcgrading.com/news/articles/") for s in row["results"]))
+            self.assertNotIn("median", row)
+        self.assertIn(("2023-07-07", 87500), [(s["date"], s["amount"]) for s in legacy["results"]])
+        self.assertNotIn(87500, [s["amount"] for s in modern["results"]])
+        self.assertIn(("2024-03", 33600), [(s["date"], s["amount"]) for s in modern["results"]])
+        self.assertEqual({s["amount"] for s in find("CGC", "9")["results"]
+                          if s["date"] == "2023-02-06"}, {19800, 16200})
+        self.assertIn(("2017-08", 55650), [(s["date"], s["amount"]) for s in find("BGS","10","pristine")["results"]])
+
     def test_bundled_archive_has_unique_contexts_and_linkable_independent_sales(self):
         rows = json.loads((ROOT / "lib/auction-references.json").read_text())["contexts"]
         self.assertEqual(len(rows), len({auctions.printing_key(r) for r in rows}))
