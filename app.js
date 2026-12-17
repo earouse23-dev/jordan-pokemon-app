@@ -2609,7 +2609,7 @@ function auctionReferenceMarkup(match, context, days) {
     ${history ? '<div class="market-references market-guide-plot" data-auction-plot></div><small>Selected auctions in USD. Prices may include buyer premiums. Only results with exact dates appear on the chart.</small>' : ""}
     ${aggregate}
     <ul>${match.results.map(row => `<li><a href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${esc(row.venue)} · ${esc(reportDate(row.date))} · ${money(row.amount, "USD")}</a></li>`).join("")}</ul>
-    <small>Sources include CardTrack’s <a href="https://cardtrack.com/data/top-100" target="_blank" rel="noopener noreferrer">Top 100</a> and <a href="https://cardtrack.com/data/record-sales" target="_blank" rel="noopener noreferrer">record sales</a> under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>.</small></details>`;
+    <small>The auction archive includes CardTrack’s <a href="https://cardtrack.com/data/top-100" target="_blank" rel="noopener noreferrer">Top 100</a> and <a href="https://cardtrack.com/data/record-sales" target="_blank" rel="noopener noreferrer">record sales</a> under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>.</small></details>`;
 }
 
 // Read only the public guide shard for the product the collector opens.

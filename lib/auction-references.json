@@ -112,6 +112,18 @@
           "url": "https://www.dexerto.com/pokemon/insanely-rare-charizard-pokemon-card-sells-for-record-breaking-350000-1479376/"
         },
         {
+          "date": "2020-11-26",
+          "amount": 295300,
+          "venue": "PWCC",
+          "url": "https://theloadout.com/pokemon-tcg/base-set-charizard-record-sale"
+        },
+        {
+          "date": "2020-10-10",
+          "amount": 220574,
+          "venue": "Iconic Auctions",
+          "url": "https://icv2.com/articles/news/view/46757/famed-rapper-logic-buys-gem-mint-10-charzard-pokemon-tcg-card-at-auction-for-220-574"
+        },
+        {
           "date": "2017-07-23",
           "amount": 18900,
           "venue": "PWCC",
@@ -200,6 +212,12 @@
           "amount": 451385.0,
           "venue": "Alt",
           "url": "https://cardtrack.com/pokemon/card/neo-genesis/lugia-9"
+        },
+        {
+          "date": "2020-11-26",
+          "amount": 129000,
+          "venue": "PWCC",
+          "url": "https://theloadout.com/pokemon-tcg/base-set-charizard-record-sale"
         }
       ]
     },
@@ -268,6 +286,18 @@
           "amount": 276001.0,
           "venue": "Alt",
           "url": "https://cardtrack.com/pokemon/card/base/chansey-3"
+        },
+        {
+          "date": "2020-12-13",
+          "amount": 32433,
+          "venue": "PWCC",
+          "url": "https://www.psacard.com/cardfacts/non-sports-cards/1999-nintendo-pokemon-game/chansey-holo-1st-edition-3/605249"
+        },
+        {
+          "date": "2020-11-26",
+          "amount": 36877,
+          "venue": "PWCC",
+          "url": "https://www.psacard.com/cardfacts/non-sports-cards/1999-nintendo-pokemon-game/chansey-holo-1st-edition-3/605249"
         }
       ]
     },
@@ -793,6 +823,12 @@
           "amount": 102000.0,
           "venue": "Fanatics Collect",
           "url": "https://cardtrack.com/pokemon/card/base/mewtwo-10"
+        },
+        {
+          "date": "2020-11-26",
+          "amount": 20100,
+          "venue": "PWCC",
+          "url": "https://www.psacard.com/cardfacts/non-sports-cards/1999-nintendo-pokemon-game/mewtwo-holo-1st-edition-10/605269"
         }
       ]
     },
@@ -1334,6 +1370,32 @@
           "amount": 138725.0,
           "venue": "Alt",
           "url": "https://cardtrack.com/pokemon/card/great-encounters/dialga-lv-x-105"
+        }
+      ]
+    },
+    {
+      "name": "Blastoise",
+      "set": "Base Set",
+      "number": "2",
+      "edition": "first_edition",
+      "finish": "holofoil",
+      "catalogId": "base1-2",
+      "grader": "PSA",
+      "grade": "10",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2026-11-02",
+          "amount": 108000,
+          "venue": "Fanatics Collect",
+          "url": "https://rarityhunters.com/cards/base-set-blastoise"
+        },
+        {
+          "date": "2020-11-26",
+          "amount": 45100,
+          "venue": "PWCC",
+          "url": "https://www.psacard.com/cardfacts/non-sports-cards/1999-nintendo-pokemon-game/blastoise-holo-1st-edition-2/605247"
         }
       ]
     }

@@ -8,6 +8,7 @@ import {pathToFileURL} from "node:url";
 import {storedKey,trendTarget} from "../lib/trend-source.js";
 import {saleMatchesLookup} from "../lib/providers/pkmnprices.js";
 import {confirmedGrade,matches} from "./build-sale-days.mjs";
+import {readSavedSales,savedProduct} from "./read-saved-sales.mjs";
 
 // Only complete, independently reviewed provider product mappings. The SKU
 // supplies the card identity. Seller and provider must still agree on all
@@ -55,8 +56,9 @@ function cardTarget(id, s, title) {
   return {target,edition,variant};
 }
 
-export function classify(id,s, facts) {
-  if (!products.has(id) || s?.provider !== "pkmnprices" || s.source !== "ebay" ||
+export function classify(id,s,facts,context) {
+  const saved = context && savedProduct(context,s);
+  if ((context ? !saved : !products.has(id)) || s?.provider !== "pkmnprices" || s.source !== "ebay" ||
       s.attribution !== "exact" || !listing(s.sourceUrl) || !/^[1-9]\d{0,14}$/.test(s.providerSaleId) ||
       s.currency !== "USD" || !day(s.soldAt) || s.soldAt > through || s.soldAt < "2021-01-01" ||
       ![null,"auction","fixed_price","best_offer_accepted"].includes(s.saleType) ||
@@ -75,7 +77,9 @@ export function classify(id,s, facts) {
   const row = {title,grader,grade:s.gradeQualifier ? s.gradeQualifier+" "+s.grade : s.grade,url:s.sourceUrl};
   const label = confirmedGrade(row);
   if (!label) return;
-  const pick = cardTarget(id,s,title);
+  if (saved && (/\b(?:(?:1st|first)[ -]*ed(?:it|ition)?|shadowless|reverse|non[- ]?holo|metal)\b/i.test(title) ||
+      grader && /\b(?:nm|near mint)\b/i.test(title))) return;
+  const pick = saved ? {target:saved,edition:context.edition,variant:context.variant} : cardTarget(id,s,title);
   if (!pick) return;
   const {target,edition,variant} = pick, p=target.product;
   const lookup = {name:p.names.at(-1),number:p.number,set:p.sets.at(-1),edition,variant,
@@ -106,7 +110,7 @@ function extreme(row,rows) {
   return row.cents > central * 2.5 || row.cents * 2.5 < central;
 }
 
-export function projectStored({broad,tier,pages,facts}) {
+export function projectStored({broad,tier,pages,facts,archive=[]}) {
   const labels = new Map(), blocked = new Set(), listings = new Set(), ids = new Set();
   const counts = {};
   function count(reason) {counts[reason]=(counts[reason]||0)+1;}
@@ -141,6 +145,15 @@ export function projectStored({broad,tier,pages,facts}) {
       ids.add(id);
     }
   }
+  function keep(row) {
+    if (!row) {count("insufficient");return;}
+    const key=storedKey(row);
+    if (!key) throw new Error("Printing outside the reviewed stored calendar");
+    if (!labels.has(key)) labels.set(key,new Map());
+    const tracks=labels.get(key);
+    if (!tracks.has(row.label)) tracks.set(row.label,[]);
+    tracks.get(row.label).push(row);
+  }
   for (const {snapshot} of broad) {
     const id=snapshot.cardId;
     if (!products.has(id)) {count("unsupported");continue;}
@@ -153,15 +166,30 @@ export function projectStored({broad,tier,pages,facts}) {
       if (blocked.has("item:"+listing(s.sourceUrl)) || blocked.has("id:"+s.providerSaleId)) {
         count("heldOrSeen"); continue;
       }
-      const row=classify(id,s,facts);
-      if (!row) {count("insufficient");continue;}
-      const key=storedKey(row);
-      if (!key) throw new Error("Printing outside the reviewed stored calendar");
-      if (!labels.has(key)) labels.set(key,new Map());
-      const tracks=labels.get(key);
-      if (!tracks.has(row.label)) tracks.set(row.label,[]);
-      tracks.get(row.label).push(row);
+      keep(classify(id,s,facts));
     }
+  }
+  // Prefer the earlier full comparison. Even rejected rows and withdrawals
+  // must block the same listing in the local ledger. Do not count a repeated
+  // slab serial as a new sale without independent evidence of a transfer.
+  const seen = new Set();
+  const entries = archive.map(({context,sale}) => {
+    const keys=["item:"+listing(sale.sourceUrl),"id:"+sale.providerSaleId];
+    if (sale.gradingCompany) {
+      const serials = String(sale.title).match(/\b[1-9]\d{6,9}\b/g) || [];
+      for (const serial of new Set(serials)) keys.push("serial:"+sale.gradingCompany+":"+serial);
+    }
+    for (const key of keys) {
+      if (seen.has(key)) blocked.add(key);
+      seen.add(key);
+    }
+    return {context,sale,keys};
+  });
+  for (const {context,sale,keys} of entries) {
+    if (!context || keys.some(k=>blocked.has(k) || listings.has(k) || ids.has(k))) {
+      count("localHeldOrSeen");continue;
+    }
+    keep(classify(null,sale,facts,context));
   }
   const output = [];
   for (const [key,tracks] of [...labels].sort()) {
@@ -182,8 +210,8 @@ export function projectStored({broad,tier,pages,facts}) {
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const [b,t,p,f,out]=process.argv.slice(2);
-  if (!out || [b,t,p,f,out].some(path=>resolve(path).startsWith(process.cwd()+sep)))
+  const [b,t,p,f,out,ledger]=process.argv.slice(2);
+  if (!out || process.argv.length>8 || process.argv.slice(2).some(path=>resolve(path).startsWith(process.cwd()+sep)))
     throw new Error("Keep input and output in private storage");
   const read=async path=>JSON.parse(await readFile(path,"utf8"));
   const metadata=await readFile(f);
@@ -194,7 +222,8 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
       broad.reduce((n,r)=>n+r.snapshot.sales.length,0)!==4884 ||
       tier.reduce((n,r)=>n+(r.brief.sales?.length||0),0)!==1280)
     throw new Error("Review source coverage");
-  const {output,counts}=projectStored({broad,tier,pages,facts:JSON.parse(metadata)});
+  const archive=ledger ? await readSavedSales(ledger) : [];
+  const {output,counts}=projectStored({broad,tier,pages,facts:JSON.parse(metadata),archive});
   await writeFile(out,JSON.stringify(output),{mode:0o600,flag:"wx"});
   console.log(counts,output.length);
 }

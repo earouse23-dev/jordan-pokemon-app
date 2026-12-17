@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=139";
+const appUrl = "/app.js?v=140";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -34,7 +34,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}, signedIn = false) {
-  await page.route("**/app.js?v=139", (route) =>
+  await page.route("**/app.js?v=140", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -182,7 +182,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=139");
+        const { chartInstance } = await import("/app.js?v=140");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -659,7 +659,7 @@ test("auction references open only for the matched Charizard printing and grade"
   await expect(refs).toContainText("Dec 12, 2020");
   await expect(refs.locator("summary")).toContainText("From Jul 2017");
   const history = refs.getByRole("slider",{name:/PSA 10 auctions/});
-  await expect(history).toHaveAttribute("aria-valuemax","13");
+  await expect(history).toHaveAttribute("aria-valuemax","15");
   await history.focus();
   await history.press("Home");
   expect(await history.evaluate(node => {
@@ -668,6 +668,10 @@ test("auction references open only for the matched Charizard printing and grade"
   })).toBe(true);
   await expect(history).toHaveAttribute("aria-valuetext", /Jul 23, 2017.*18,900.*PWCC/);
   await expect(refs.getByRole("link",{name:/PWCC.*Jul 23, 2017/})).toHaveAttribute("href",/^https:\/\/www\.beckett\.com\/news\//);
+  await history.press("ArrowRight");
+  await expect(history).toHaveAttribute("aria-valuetext", /Oct 10, 2020.*220,574.*Iconic Auctions/);
+  await history.press("ArrowRight");
+  await expect(history).toHaveAttribute("aria-valuetext", /Nov 26, 2020.*295,300.*PWCC/);
   await history.press("ArrowRight");
   await expect(history).toHaveAttribute("aria-valuetext", /Dec 12, 2020.*350,100.*PWCC/);
   await history.press("ArrowRight");

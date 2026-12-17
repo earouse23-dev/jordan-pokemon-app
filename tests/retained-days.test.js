@@ -131,3 +131,55 @@ test("saved history is private, requires a verified account, and has no provider
   assert.equal(preview.data.days,undefined);
   assert.equal(network.mock.callCount(),4);
 });
+
+test("saved tier checks never invent completeness or price an unverified printing",()=>{
+  const context = {name:"Charizard ex",set:"151",number:"199/165",variant:"Holofoil",finish:"holofoil",
+    currency:"USD",grade:"10",grader:"PSA",pending:false,gradeQualifier:"",promoType:"none",
+    edition:"unlimited",cardState:"graded",language:"en"};
+  const sale={...example,soldAt:"2026-07-15",printing:"Holofoil",title:"Charizard ex 199/165 Scarlet & Violet 151 PSA 10"};
+  const project=(archive,tier=[],pages=[])=>projectStored({broad:[],facts:{},archive,tier,pages}).output;
+  const saved={context,sale};
+  const [result]=project([saved]);
+  const ref=trendTarget("t517045","unlimited-holo");
+  assert.equal(result.key,storedKey(ref));
+  assert.deepEqual(result.series,{"PSA 10":[["2026-07-15",158399,1]]});
+  assert.deepEqual(project([saved,saved]),[]);
+  for (const change of [{pending:true},{grade:"9"},{gradeQualifier:"pristine"},{grader:"CGC"},{number:"199"},
+      {name:"Charizard"},{set:"Base Set"},{edition:"first_edition"},{variant:"Reverse Holofoil"},
+      {finish:"non_holo"},{promoType:"promo"},{tcgplayerId:"123"},{language:"ja"},{cardState:"raw"}]) {
+    assert.deepEqual(project([{sale,context:{...context,...change}}]),[],JSON.stringify(change));
+  }
+  for (const change of [{grade:"9"},{gradingCompany:"BGS"},{language:"ja"},{printing:"Reverse Holofoil"},
+      {title:sale.title+" Metal"},{title:sale.title+" 1st Edition"},{title:sale.title+" NM"},
+      {title:"Venusaur ex 198/165 Scarlet & Violet 151 PSA 10"}]) {
+    assert.deepEqual(project([{context,sale:{...sale,...change}}]),[],JSON.stringify(change));
+  }
+  assert.deepEqual(project([saved],[{brief:{correctedListingIds:["123456789123"]}}]),[]);
+  assert.deepEqual(project([saved],[{brief:{correctedSaleIds:["123"]}}]),[]);
+  assert.deepEqual(project([saved],[],[{count:1,sales:[{platform:"eBay",url:sale.sourceUrl}]}]),[]);
+  const a={...sale,title:"123456789 "+sale.title};
+  const b={...a,sourceUrl:"https://www.ebay.com/itm/123456789124",providerSaleId:"234"};
+  assert.equal(project([{context,sale:a}]).length,1);
+  assert.deepEqual(project([{context,sale:a},{context,sale:b}]),[]);
+});
+
+test("saved raw and PSA histories stay separate and work without a public estimate",()=>{
+  const context={name:"Charizard ex",set:"Obsidian Flames",number:"223/197",variant:"Holofoil",finish:"holofoil",
+    currency:"USD",grade:"",grader:"",pending:false,gradeQualifier:"",promoType:"none",
+    edition:"unlimited",cardState:"raw",language:"en"};
+  const sale={...example,grade:null,gradingCompany:null,amount:70,printing:"Holofoil",
+    soldAt:"2026-07-29",title:"2023 Pokemon Charizard ex 223/197 Obsidian Flames"};
+  const slab={context:{...context,cardState:"graded",grader:"PSA",grade:"9"},
+    sale:{...sale,providerSaleId:"345",amount:91,grade:"9",gradingCompany:"PSA",
+      sourceUrl:"https://www.ebay.com/itm/123456789124",title:sale.title+" PSA 9"}};
+  const {output:[row]}=projectStored({broad:[],tier:[],pages:[],facts:{},archive:[{context,sale},slab]});
+  const ref=trendTarget("t509980","unlimited-holo");
+  assert.deepEqual(row.series,{"PSA 9":[[sale.soldAt,9100,1]],RAW:[[sale.soldAt,7000,1]]});
+  for(const [track,value] of [["RAW",70],["PSA 9",91]]) {
+    const view=storedProjection(ref,row,track,now);
+    const calendar=matchingCalendar({...context,identityStatus:"exact"},view,track,null,now);
+    assert.deepEqual(calendar.points,[]);
+    assert.deepEqual(calendar.daily.map(p=>p.amount),[value]);
+    assert.deepEqual(matchingMarketSales(context,[row,view,...calendar.daily]),[]);
+  }
+});

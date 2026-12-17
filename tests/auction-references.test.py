@@ -160,6 +160,26 @@ class Auctions(unittest.TestCase):
         with self.assertRaises(ValueError):
             auctions.retain_results(old, current)
 
+    def test_early_results_are_bound_to_the_correct_psa_10_first_editions(self):
+        archive = json.loads((ROOT / "lib/auction-references.json").read_text())
+        rows = {auctions.printing_key(r): r for r in archive["contexts"]}
+        for name, number, records in [
+            ("blastoise", "2", [("2020-11-26", 45100), ("2026-11-02", 108000)]),
+            ("chansey", "3", [("2020-11-26", 36877), ("2020-12-13", 32433)]),
+            ("charizard", "4", [("2020-10-10", 220574), ("2020-11-26", 295300)]),
+            ("mewtwo", "10", [("2020-11-26", 20100)]),
+            ("lugia", "9", [("2020-11-26", 129000)]),
+        ]:
+            card_set = "Neo Genesis" if name == "lugia" else "Base Set"
+            row = rows[(card_set, name, number, "first_edition", "holofoil", "PSA", "10", "", "en")]
+            results = [(r["date"], r["amount"]) for r in row["results"]]
+            self.assertEqual(results, sorted(set(results), reverse=True))
+            for record in records:
+                self.assertIn(record, results)
+            if name == "blastoise":
+                self.assertEqual(row["catalogId"], "base1-2")
+                self.assertNotIn("median", row)
+
     def test_bundled_archive_has_unique_contexts_and_linkable_independent_sales(self):
         rows = json.loads((ROOT / "lib/auction-references.json").read_text())["contexts"]
         self.assertEqual(len(rows), len({auctions.printing_key(r) for r in rows}))
