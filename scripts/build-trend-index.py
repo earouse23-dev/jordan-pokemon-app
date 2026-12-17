@@ -20,7 +20,7 @@ PREFIX = 'cardcorpus-dataset-2026-12-16/v1/'
 PRINT = re.compile(r'(?:(?:unlimited|first-edition|shadowless)-)?(?:non-holo|holo|reverse-holo)')
 
 
-def build(path):
+def build(path, *, sale_facts=False):
     with path.open('rb') as handle:
         if hashlib.file_digest(handle, "sha256").hexdigest() != SHA256:
             raise ValueError("Unreviewed catalog")
@@ -28,6 +28,12 @@ def build(path):
         def read(key):
             return json.loads(z.read(PREFIX + key + '.json'))
 
+        names = defaultdict(set)
+        if sale_facts:
+            for key, card in read("ids/tcgdex")["cards"]["en"].items():
+                prefix = key.split("-")[0]
+                if re.fullmatch(r"(?:swsh|sv)[0-9]+", prefix):
+                    names[card["set"]].add(prefix)
         skus = defaultdict(list)
         for key, link in read('ids/tcgplayer')['cards'].items():
             if link['$kind'] == 'variant':
@@ -69,7 +75,12 @@ def build(path):
                             default = label
                     if variants:
                         rows[card['id']] = [default, variants]
-                if rows:
+                if rows and sale_facts:
+                    blocks[group["id"]] = {
+                        "era": group.get("era", {}).get("name"), "codes": sorted(names[group["id"]]),
+                        "rarities": {c["id"]: c.get("rarity") for c in group["cards"] if c["id"] in rows},
+                    }
+                elif rows:
                     block = json.dumps([released, rows], sort_keys=True, separators=(',', ':')).encode()
                     blocks[group['id']] = base64.b64encode(gzip.compress(block, mtime=0)).decode()
     return blocks
@@ -78,6 +89,10 @@ def build(path):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument("snapshot", type=Path)
-    blocks = build(parser.parse_args().snapshot)
-    (ROOT / 'lib/trend-index.json').write_text(json.dumps(blocks, sort_keys=True, separators=(',', ':')) + '\n')
+    parser.add_argument("--sale-facts", type=Path, help="Write private matching metadata instead of the runtime index")
+    args = parser.parse_args()
+    blocks = build(args.snapshot, sale_facts=bool(args.sale_facts))
+    target = args.sale_facts or ROOT / 'lib/trend-index.json'
+    with target.open("x" if args.sale_facts else "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(blocks, sort_keys=True, separators=(',', ':')) + '\n')
     print(len(blocks), "sets")

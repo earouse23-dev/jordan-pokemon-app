@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=131";
+const appUrl = "/app.js?v=132";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -34,7 +34,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=131", (route) =>
+  await page.route("**/app.js?v=132", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -181,7 +181,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=131");
+        const { chartInstance } = await import("/app.js?v=132");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -1105,7 +1105,7 @@ test("multi-year guides are on demand, isolate currencies and keep timeframe cha
   await expect(guide.locator("figcaption")).not.toContainText("2024");
   await month.press("End");
   await expect(guide.locator("figcaption")).toContainText("2024");
-  await guide.locator("select").selectOption("1");
+  await guide.getByLabel("Guide market").selectOption("1");
   await expect(guide.locator(".market-guide-value b")).toHaveText("€1,804.20");
   await expect(guide.getByRole("link",{name:"CardCorpus"})).toHaveAttribute("href","https://www.cardcorpus.com/docs/prices");
   await expect(guide).not.toContainText("9,999");
@@ -1222,7 +1222,7 @@ test("a raw archive is a different chart, survives a refresh and keeps multi-yea
   await expect(raw).toHaveAttribute("aria-pressed","true");
   await guide.locator('[data-range="all"]').click();
   await expect(guide.locator("figcaption")).toContainText("Nov 12, 2022");
-  await guide.locator("select").selectOption("1");
+  await guide.getByLabel("Guide market").selectOption("1");
   await expect(guide.locator("figcaption")).not.toContainText("2022");
   await expect(three).toHaveCount(0);
   await page.getByRole("button",{name:"PSA 10 sales",exact:true}).click();
@@ -1319,6 +1319,7 @@ test("on-demand grade trends keep the selected slab, separate labels and never r
     return route.fulfill({json:{
       product:{language:"en",number:"215/203",names:["Umbreon VMAX"],sets:["Evolving Skies"]},
       currency:"USD", variant:"holo", track, available:Object.keys(matrix), points:matrix[track] || [],
+      ...(track === "PSA 10" ? {daily:[["2024-10-01",52300,1],["2026-12-14",71225,2]]} : {}),
     }});
   });
   await page.route(/\/api\/(?:pricing|sales|price-history|prices)(?:[/?]|$)/,route=>{
@@ -1342,12 +1343,23 @@ test("on-demand grade trends keep the selected slab, separate labels and never r
   await slider.press("ArrowRight");
   await expect(slider).toHaveAttribute("aria-valuetext",/Jul 9, 2023.*Last sale/);
   await expect(chart.locator("summary")).toHaveText("3 estimates");
+  await chart.getByRole("button",{name:"Daily sales"}).click();
+  await expect(slider).toHaveAttribute("aria-valuetext",/Dec 14, 2026.*712.25.*Median.*2 sales/);
+  await expect(chart.locator("summary")).toHaveText("3 sales · 2 days");
+  await expect(chart.locator(".guide-sources")).toContainText("May overlap your comps");
+  await chart.locator("summary").click();
+  await chart.getByLabel("Year of dated prices").selectOption("2024");
+  await expect(chart.locator("dd")).toHaveCount(1);
+  await expect(chart.locator("dd")).toContainText("$523.00");
+  await chart.getByRole("button",{name:"Estimates", exact:true}).click();
+  await expect(chart.locator("summary")).toHaveText("3 estimates");
   await expect(chart.locator("svg > g")).toHaveCount(0);
   await chart.locator('[data-range="3y"]').click();
   await expect(chart.locator("summary")).toHaveText("1 estimate");
   await chart.locator('[data-range="all"]').click();
   await selector.selectOption("CGC 10");
   await expect(chart.locator("b")).toHaveText("$91.81");
+  await expect(chart.getByRole("button",{name:"Daily sales"})).toBeHidden();
   await selector.selectOption("CGC Pristine 10");
   await expect(chart.locator("b")).toHaveText("$370.00");
   await page.evaluate(()=>globalThis.fixtureApp.renderDetail());

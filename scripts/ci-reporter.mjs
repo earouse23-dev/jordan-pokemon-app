@@ -16,12 +16,16 @@ export default class Summary {
     if (result.status === test.expectedStatus || result.status === "skipped")
       return;
     const file = basename(test.location.file);
+    const at = result.errors?.find(e => e.location?.file === test.location.file)?.location;
+    const project = test.parent.project()?.name;
     console.log(
       /^[\w.-]+\.spec\.js$/.test(file) ? file : "browser check",
       test.location.line,
       result.status,
       "attempt",
       result.retry + 1,
+      ["desktop-chromium", "mobile-chromium", "mobile-webkit"].includes(project) ? project : "",
+      Number.isSafeInteger(at?.line) ? at.line : "",
     );
   }
   onEnd(result) {

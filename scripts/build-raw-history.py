@@ -1,13 +1,16 @@
 """Build a server-only archive of dated, ungraded TCGplayer daily averages.
 
-Source: TCGdex/price-history (MIT), English TCGplayer files only. Use the same
+Source: TCGdex/price-history or wjsutton/pokemon_tcg_stockmarket (MIT), English TCGplayer files only. Use the same
 reviewed CardCorpus (CC BY 4.0) identities as build-market-index.py. No requests
 or extraction to disk. Licenses and rebuild notes in docs/MICA_HISTORY_DEPTH.md.
 """
 import argparse
 import base64
 from collections import Counter, defaultdict
+import csv
 from datetime import date
+from decimal import Decimal
+import unicodedata
 import hashlib
 import json
 from pathlib import Path
@@ -56,14 +59,14 @@ def serial(value):
     return re.sub(r"^([a-z]*)0+(?=[0-9])", r"\1", value.casefold())
 
 
-def catalog(snapshot):
+def products(snapshot, provider):
     with snapshot.open("rb") as handle:
         if hashlib.sha256(handle.read()).hexdigest() != SNAPSHOT:
             raise ValueError("Unreviewed CardCorpus snapshot")
     with ZipFile(snapshot) as z:
         def load(path):
             return json.loads(z.read(PREFIX + path + ".json"))
-        aliases = load("ids/tcgdex")["cards"]["en"]
+        aliases = load("ids/" + provider)["cards"]
         cards = {}
         for item in load("sets/english")["sets"]:
             if item["type"] not in ("expansion", "special_expansion"):
@@ -73,8 +76,13 @@ def catalog(snapshot):
                 raise ValueError("Conflicting sets")
             for card in group["cards"]:
                 cards[item["id"], card["id"]] = (card, group["released"]["date"])
+    return aliases, cards
+
+
+def catalog(snapshot):
+    aliases, cards = products(snapshot, "tcgdex")
     result = {}
-    for key, ref in aliases.items():
+    for key, ref in aliases["en"].items():
         product = ref["set"], ref["id"]
         if ref["$kind"] != "card" or product not in cards:
             continue
@@ -155,11 +163,122 @@ def build(archive, snapshot):
                        for key, value in blocks.items()}}
 
 
+# https://github.com/wjsutton/pokemon_tcg_stockmarket (MIT). This archive
+# contains only eleven dates. Do not carry prices into the following year.
+REV21 = "2a0c5fa997ee04c7c61380c3e64498fc3da0ea81"
+SNAP_FILES = {
+    "metadata": "8b61fea1f9b15cd5c898769f2148ed3b4d123bb9dbef9e5fabaecb5a1f125062",
+    "prices": "254809135399bb6eda107175946eaa38dd94ad6d8658713656c61bd21fb59c30",
+}
+PACK_NAMES = {
+    "shining-fates-shiny-vault": "shining-fates", "hidden-fates-shiny-vault": "hidden-fates",
+    "champions-path": "champion-s-path", "swsh01-sword-and-shield-base-set": "sword-shield",
+    "sm-base-set": "sun-moon", "expedition": "expedition-base-set",
+    "firered-and-leafgreen": "ex-firered-leafgreen", "ruby-and-sapphire": "ex-ruby-sapphire",
+}
+
+
+def records(path, kind):
+    with path.open("rb") as handle:
+        if hashlib.sha256(handle.read()).hexdigest() != SNAP_FILES[kind]:
+            raise ValueError("Unreviewed 2021 " + kind)
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        yield from csv.DictReader(handle)
+
+
+def title_matches(text, card):
+    # Prefer rejection over fuzzy matching. Only drop known art descriptors,
+    # and corroborate any printed number, even when the SKU agrees.
+    def letters(value):
+        return "".join(c for c in unicodedata.normalize("NFKD", value.casefold()) if c.isalnum())
+    match = re.fullmatch(
+        r"(.+?)(?: \((?:([A-Z]*\d+[a-z]?) ?)?(?:Alternate Art Secret|Alternate Full Art|Full Art|"
+        r"Secret(?: Rare)?|Shiny|Prime)?\)| - ([A-Z]*\d+[a-z]?)(?:/(\d+))?)?", text)
+    if not match or letters(match[1]) != letters(card["name"]):
+        return False
+    number = match[2] or match[3]
+    if number and serial(number) != serial(card["number"]["short"]):
+        return False
+    return not match[4] or card["number"].get("printed", "").endswith("/" + match[4])
+
+
+def snapshot_target(row, ids, cards):
+    pack = row["pack"]
+    if not row["card_urls"].startswith(f"https://shop.tcgplayer.com/pokemon/{pack}/"):
+        return None
+    image = re.fullmatch(r"https://product-images\.tcgplayer\.com/([1-9]\d*)\.jpg", row["img_urls"])
+    ref = ids.get(image[1]) if image else None
+    if not ref or ref["$kind"] not in ("card", "variant"):
+        return None
+    key = ref["set"], ref["id"] if ref["$kind"] == "card" else ref["card"]
+    actual = key[0].removeprefix("english/")
+    pack = PACK_NAMES.get(pack, re.sub(r"^(?:swsh0[1-7]|sm|xy)-", "", pack))
+    if key not in cards or actual not in {pack, "ex-" + pack}:
+        return None
+    card, released = cards[key]
+    if released > "2021-08-31" or not title_matches(row["PRODUCT"], card):
+        return None
+    # The aggregate itself doesn't specify a finish. Never choose the
+    # default of several variants unless the SKU itself pins the printing.
+    variants = card["variants"]
+    if ref["$kind"] == "variant":
+        variants = [v for v in variants if v["id"] == ref["id"]]
+    if len(variants) != 1 or variants[0]["role"] != "standard":
+        return None
+    variant = variants[0]["id"]
+    if variant not in ("holo", "non-holo", "unlimited-holo", "unlimited-non-holo"):
+        return None
+    return "/".join(key), variant
+
+
+def snapshots(meta, prices, snapshot):
+    ids, cards = products(snapshot, "tcgplayer")
+    matches, seen = {}, set()
+    for row in records(meta, "metadata"):
+        dest = snapshot_target(row, ids, cards)
+        if row["card_urls"] in matches or dest in seen:
+            raise ValueError("Ambiguous 2021 product")
+        matches[row["card_urls"]] = dest
+        if dest:
+            seen.add(dest)
+    blocks = defaultdict(dict)
+    counts = Counter()
+    for row in records(prices, "prices"):
+        target = matches.get(row["card_urls"])
+        val = row["market_price_in_dollars"]
+        if not val:
+            counts["blank"] += 1
+            continue
+        if not target:
+            counts["unmatched"] += 1
+            continue
+        day, month, year = map(int, row["date"].split("/"))
+        stamp = date(year, month, day).isoformat()
+        if not "2021-08-31" <= stamp <= "2021-09-11" or not re.fullmatch(r"\d+(?:\.\d{1,2})?", val):
+            raise ValueError("Invalid 2021 price")
+        cents = int(Decimal(val) * 100)
+        key, variant = target
+        rows = blocks[key].setdefault(variant, {})
+        if not 0 < cents <= 10**10 or stamp in rows:
+            raise ValueError("Invalid or duplicate quote")
+        rows[stamp] = cents
+        counts["points"] += 1
+    return {"revision": REV21, "cards": len(blocks), "counts": dict(counts),
+            "credit": "Will Sutton (MIT). Product mapping adapted from CardCorpus (CC BY 4.0).",
+            "blocks": {k: {v: sorted(x.items()) for v, x in tracks.items()} for k, tracks in blocks.items()}}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("tcgdex_archive", type=Path)
+    parser.add_argument("source", type=Path, help="TCGdex archive, or the 2021 metadata CSV")
     parser.add_argument("cardcorpus_zip", type=Path)
+    parser.add_argument("--prices-2021", type=Path, help="Associated 2021 prices CSV for the snapshot build")
     args = parser.parse_args()
-    output = build(args.tcgdex_archive, args.cardcorpus_zip)
+    if args.prices_2021:
+        output = snapshots(args.source, args.prices_2021, args.cardcorpus_zip)
+        target = "raw-2021.json"
+    else:
+        output = build(args.source, args.cardcorpus_zip)
+        target = "raw-history.json"
     print(output["cards"], output["counts"])
-    (ROOT / "lib/raw-history.json").write_bytes(encode(output) + b"\n")
+    (ROOT / "lib" / target).write_bytes(encode(output) + b"\n")

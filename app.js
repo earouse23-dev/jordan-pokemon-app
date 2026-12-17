@@ -2797,25 +2797,28 @@ function readProductGuide(key) {
 }
 
 function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend) {
-  const { paths, positions, high, low, gapDays } = guideChart(shown, trend);
+  const daily = shown[0].basis === "daily";
+  const { paths, positions, high, low, gapDays } = guideChart(shown, trend && !daily);
   const fill = trend ? "trendFill" : "guideFill";
   const first = shown[0], last = shown.at(-1);
-  const archive = !!first.archive;
-  const mixed = archive && !last.archive;
+  const archive = shown.findLast(p => p.archive);
+  const snapshot = !!first.snapshot;
+  const mixed = archive && (!last.archive || snapshot);
   const date = p => formatDay.format(Date.parse(p.recordedAt));
   const price = p => moneyFormat(p.amount);
-  const kind = p => trend ? (p.basis === "last" ? "Last sale" : "Median") +
+  const kind = p => daily ? (p.count === 1 ? "1 sale" : "Median · " + p.count + " sales")
+    : trend ? (p.basis === "last" ? "Last sale" : "Median") +
     " · " + p.count + (p.count === 1 ? " sale" : " sales") + " in " + p.windowDays.toLocaleString("en-US") + " days"
-    : p.archive ? "Historical average" : label + " market";
+    : p.snapshot ? "2021 market price" : p.archive ? "Historical average" : label + " market";
   const lines = paths.map(p => p.stroke
     ? `<g class="${p.archive ? "early-guide" : ""}"><path d="${p.area}" fill="url(#${fill})"/>
         <path d="${p.stroke}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></g>`
     : `<line x1="${p.x}" y1="${p.y}" x2="${p.x}" y2="${p.y+.02}" stroke="currentColor" stroke-width="5" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`).join("");
-  const caption = !mixed && shown.length > 1 ?
+  const caption = !mixed && gapDays < 365 && shown.length > 1 ?
     new Intl.NumberFormat("en-US", {style:"percent",signDisplay:"exceptZero",maximumFractionDigits:1}).format(last.amount / first.amount - 1) : "";
   plot.insertAdjacentHTML("afterbegin", `<div class="market-guide-value"><b></b><span></span></div>
     <figure class="reference-chart">
-      <div class="guide-scale" role="slider" tabindex="0" aria-label="${esc(label)} ${trend ? "market estimates" : "daily raw prices"}" aria-valuemin="0" aria-valuemax="${shown.length-1}">
+      <div class="guide-scale" role="slider" tabindex="0" aria-label="${esc(label)} ${daily ? "daily sale medians" : trend ? "market estimates" : "daily raw prices"}" aria-valuemin="0" aria-valuemax="${shown.length-1}">
         <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
           <defs><linearGradient id="${fill}" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".16"/><stop offset="1" stop-color="currentColor" stop-opacity=".02"/></linearGradient></defs>
           <path d="M0,3H100M0,20H100M0,37H100" stroke="var(--line)" vector-effect="non-scaling-stroke" fill="none"/>
@@ -2831,9 +2834,10 @@ function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend) {
     </figure>
     ${gapDays ? `<small>Longest gap · ${gapDays.toLocaleString("en-US")} days without a published price.</small>` : ""}
     ${trend ? "" : `<p class="guide-sources">Ungraded prices across conditions.
-    ${archive ? `Historical averages through ${esc(date(shown.findLast(p => p.archive)))} from
+    ${snapshot ? `2021 market prices from <a href="https://github.com/wjsutton/pokemon_tcg_stockmarket" target="_blank" rel="noopener noreferrer">Will Sutton</a>.` : ""}
+    ${archive ? `Historical averages through ${esc(date(archive))} from
       <a href="https://github.com/tcgdex/price-history" target="_blank" rel="noopener noreferrer">TCGdex</a>.` : ""}
-    ${last.archive ? "" : 'Market prices adapted from <a href="https://www.cardcorpus.com/docs/prices" target="_blank" rel="noopener noreferrer">CardCorpus</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).'}
+    ${last.archive || last.snapshot ? "" : 'Market prices adapted from <a href="https://www.cardcorpus.com/docs/prices" target="_blank" rel="noopener noreferrer">CardCorpus</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).'}
     </p>`}`);
   const slider = plot.querySelector(".guide-scale");
   const cursor = slider.querySelector("i");
@@ -2889,29 +2893,45 @@ function drawGuideTracks(body, tracks, view, trend = false) {
     const moneyFormat = new Intl.NumberFormat("en-US", {style:"currency",currency}).format;
     const cutoff = historyCutoff(view.range);
     const since = Number.isFinite(cutoff) ? new Date(cutoff).toISOString().slice(0,10) : "";
+    const daily = points[0]?.basis === "daily";
     const shown = points.filter(p => p.recordedAt >= since);
     const rows = shown.slice().reverse();
     if (!shown.length) {
-      plot.innerHTML = `<p role="status">No ${trend ? "estimates" : "guide prices"} in this period. Last reported ${esc(shortPortfolioDate(points.at(-1).recordedAt,true))}.</p>`;
+      plot.innerHTML = `<p role="status">No ${daily ? "sales" : trend ? "estimates" : "guide prices"} in this period. Last reported ${esc(shortPortfolioDate(points.at(-1).recordedAt,true))}.</p>`;
       return;
     }
-    plot.innerHTML = `<details class="reference-dates"><summary>${shown.length.toLocaleString("en-US")} ${trend ? (shown.length === 1 ? "estimate" : "estimates") : (shown.length === 1 ? "daily price" : "daily prices")}</summary>
-      <dl tabindex="0" aria-label="${trend ? "Dated market estimates" : "Dated guide prices"}"></dl>
+    const years = [...new Set(rows.map(p => p.recordedAt.slice(0,4)))];
+    const observations = daily ? shown.reduce((n,p) => n+p.count,0) : shown.length;
+    const noun = daily ? (observations === 1 ? "sale" : "sales") :
+      trend ? (shown.length === 1 ? "estimate" : "estimates") : (shown.length === 1 ? "daily price" : "daily prices");
+    const dates = daily ? " · " + shown.length.toLocaleString("en-US") + (shown.length === 1 ? " day" : " days") : "";
+    plot.innerHTML = `<details class="reference-dates"><summary>${observations.toLocaleString("en-US")} ${noun}${dates}</summary>
+      ${years.length > 1 ? `<select aria-label="Year of dated prices">
+        <option value="">All years</option>${years.map(y => `<option>${esc(y)}</option>`).join("")}</select>` : ""}
+      <dl tabindex="0" aria-label="${daily ? "Medians by sale date" : trend ? "Dated market estimates" : "Dated guide prices"}"></dl>
       <button type="button" class="secondary" hidden>Show earlier prices</button></details>`;
     drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend);
     const list = plot.querySelector("dl");
     const more = plot.querySelector("button");
-    let offset = 0;
+    let dated = rows, offset = 0;
+    plot.querySelector("select")?.addEventListener("change", e => {
+      dated = rows.filter(p => p.recordedAt.startsWith(e.target.value));
+      offset = 0;
+      list.replaceChildren();
+      list.scrollTop = 0;
+      nextPage();
+    });
     function nextPage() {
-      const chunk = rows.slice(offset,offset+40);
+      const chunk = dated.slice(offset,offset+40);
       list.insertAdjacentHTML("beforeend",chunk.map(p =>
-        `<dt>${esc(formatDay.format(Date.parse(p.recordedAt)))}</dt><dd>${trend ? `<small>${p.basis === "last" ? "Last sale" : "Median"} · ${p.windowDays}d</small> ` : ""}${esc(moneyFormat(p.amount))}</dd>`).join(""));
+        `<dt>${esc(formatDay.format(Date.parse(p.recordedAt)))}</dt><dd>${daily ? `<small>${p.count} ${p.count === 1 ? "sale" : "sales"}</small> ` :
+          trend ? `<small>${p.basis === "last" ? "Last sale" : "Median"} · ${p.windowDays}d</small> ` : ""}${esc(moneyFormat(p.amount))}</dd>`).join(""));
       if (offset) {
         list.scrollTop = list.children[offset*2].offsetTop - list.firstElementChild.offsetTop;
         list.focus({preventScroll:true});
       }
       offset += chunk.length;
-      more.hidden = offset >= rows.length;
+      more.hidden = offset >= dated.length;
     }
     nextPage();
     more.onclick = nextPage;
@@ -2926,7 +2946,7 @@ function drawGuideTracks(body, tracks, view, trend = false) {
       draw();
     });
   }
-  body.querySelector("select")?.addEventListener("change", e => {
+  body.querySelector(".market-guide-toolbar select")?.addEventListener("change", e => {
     selected = e.target.selectedIndex;
     view.currency = tracks[selected].currency;
     body.querySelector("#" + id).outerHTML = controls();
@@ -2982,11 +3002,15 @@ function bindMarketTrend(panel, ref, view) {
   const plot = panel.querySelector("[data-trend-plot]");
   const select = panel.querySelector("select");
   const credit = panel.querySelector(".guide-sources");
+  const caption = credit.querySelector("span");
+  const mode = panel.querySelector(".trend-kind");
   const name = label => label === "RAW" ? "Ungraded" : label;
   let attempt = 0;
   async function draw(track) {
     view.track = track;
     const flight = ++attempt;
+    mode.hidden = true;
+    credit.hidden = true;
     plot.textContent = "Loading " + name(track) + " history…";
     const data = await readTrend(ref, track);
     if (flight !== attempt || !panel.isConnected) return;
@@ -3010,12 +3034,29 @@ function bindMarketTrend(panel, ref, view) {
       return `<option value="${esc(label)}"${track === label ? " selected" : ""}>${esc(name(label))} · USD${year}</option>`;
     }).join("");
     select.parentElement.hidden = false;
-    credit.hidden = false;
     if (!result.points.length) {
       plot.textContent = "No " + name(track) + " trend for this printing. Choose another grade to compare.";
       return;
     }
-    drawGuideTracks(plot, [{ label:name(track), currency:"USD", points:result.points }], view, true);
+    const hasDays = result.daily.length > 0;
+    mode.hidden = !hasDays;
+    credit.hidden = false;
+    function render(daily) {
+      const points = daily ? result.daily : result.points;
+      for (const b of mode.querySelectorAll("button"))
+        b.setAttribute("aria-pressed",String((b.dataset.kind === "daily") === daily));
+      caption.textContent = daily ? "Mica daily median of matching sales. May overlap your comps." +
+        (track === "RAW" ? " Ungraded, across conditions." : "") :
+        "Rolling median or last sale when data is sparse. Dates show estimate updates. Sales windows overlap.";
+      drawGuideTracks(plot, [{ label:name(track), currency:"USD", points }], view, true);
+    }
+    mode.onclick = event => {
+      const button = event.target.closest("button");
+      if (!hasDays || !button || button.getAttribute("aria-pressed") === "true") return;
+      view.daily = button.dataset.kind === "daily";
+      render(view.daily);
+    };
+    render(hasDays && !!view.daily);
   }
   select.onchange = () => draw(select.value);
   void draw(view.track || ref.track);
@@ -3084,18 +3125,27 @@ function bindProductGuide(chart, ref, view, onReturn, currentHistory) {
     if (!sales.isConnected || sales.hidden || state.chartRange !== "all" || sales.querySelector(".history-earlier")) return;
     const data = await readTrend(ref, ref.track, true);
     if (!sales.isConnected || sales.querySelector(".history-earlier")) return;
-    const rows = matchedTrend(ref.selection, data, ref.track)?.points;
-    if (!rows || rows.length < 2) return;
-    const first = currentHistory().reduce((min, row) => Math.min(min, Date.parse(row.recordedAt) || Infinity), Infinity);
-    if (Date.parse(rows[0].recordedAt) >= first) return;
+    const series = matchedTrend(ref.selection, data, ref.track);
+    if (!series) return;
+    const {points, daily} = series;
+    const existing = currentHistory();
+    const first = existing.reduce((min, row) => Math.min(min, Date.parse(row.recordedAt) || Infinity), Infinity);
+    const moreDays = daily.length >= 2 && daily.length > new Set(existing.map(r => r.recordedAt.slice(0,10))).size;
+    const preferDaily = daily.length >= 2 && (points.length < 2 || daily[0].recordedAt <= points[0].recordedAt ||
+      (moreDays && Date.parse(points[0].recordedAt) >= first));
+    const rows = preferDaily ? daily : points;
+    if (rows.length < 2 || Date.parse(rows[0].recordedAt) >= first && !moreDays) return;
     const label = ref.track === "RAW" ? "Ungraded" : ref.track;
     const start = new Intl.DateTimeFormat("en-US",{month:"short",year:"numeric",timeZone:"UTC"}).format(Date.parse(rows[0].recordedAt));
+    const hint = preferDaily ? `${label} sales across ${daily.length} days · from ${start}` :
+      `${label} estimates from ${start}` + (moreDays ? ` · ${daily.length} sale days` : "");
     sales.insertAdjacentHTML("beforeend", `<div class="history-earlier">
-      <button type="button"><span>${esc(label)} estimates from ${esc(start)}</span>
+      <button type="button"><span>${esc(hint)}</span>
       <span>View market trend <span aria-hidden="true">→</span></span></button>
       <a href="https://www.pokeinvest.io" target="_blank" rel="noopener noreferrer">Prices by PokeInvest</a></div>`);
     sales.querySelector(".history-earlier button").onclick = () => {
       view.trend.track = ref.track;
+      view.trend.daily = preferDaily;
       view.trend.range = "all";
       if (redrawTrend) void redrawTrend(ref.track);
       show("trend");
@@ -11084,8 +11134,12 @@ function renderDetail() {
       ${productReference?.track ? `<div class="market-references trend-history" id="trendHistory" hidden>
         <h2 class="sr-only">Market trend</h2>
         <div class="market-guide-toolbar"><label hidden><select aria-label="Compare market grades"></select></label></div>
+        <div class="trend-kind" role="group" aria-label="Price measure" hidden>
+          <button type="button" data-kind="estimates">Estimates</button>
+          <button type="button" data-kind="daily">Daily sales</button>
+        </div>
         <div data-trend-plot></div>
-        <p class="guide-sources" hidden><a href="https://www.pokeinvest.io" target="_blank" rel="noopener noreferrer">Prices by PokeInvest</a> · Rolling median or last sale when data is sparse. Dates show estimate updates. Sales windows overlap.</p>
+        <p class="guide-sources" hidden><a href="https://www.pokeinvest.io" target="_blank" rel="noopener noreferrer">Prices by PokeInvest</a> · <span></span></p>
       </div>` : ""}
       ${productReference ? '<div class="market-references product-guide" id="guideHistory" hidden><h2>Raw price history</h2><div data-product-guide></div></div>' : ""}
     </section>

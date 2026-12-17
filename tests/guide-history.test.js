@@ -85,8 +85,17 @@ test("public history coalesces reads, ignores caller credentials, and preserves 
     assert.equal((await invoke(query)).code,400);
   assert.equal((await invoke({guide:"t9999999999"})).code,404);
   assert.equal(fetch.mock.callCount(),2);
-  assert.equal((await invoke({guide:"t106997"})).code,503);
+  const partial = await invoke({guide:"t106997"});
+  assert.equal(partial.code,200);
+  assert.equal(partial.body.archive.only,true);
+  const [early] = matchedGuideTracks(blastoise,partial.body,time);
+  assert.equal(early.points.length,11);
+  assert.equal(early.points[0].amount,137.63);
+  for (const edition of ["first_edition","shadowless","unconfirmed"])
+    assert.deepEqual(matchedGuideTracks({...blastoise,edition},partial.body,time),[]);
   assert.equal(fetch.mock.callCount(),3);
+  assert.equal((await invoke({guide:"d.en.neo2-1"})).code,503);
+  assert.equal(fetch.mock.callCount(),4);
 });
 
 test("a product with multiple copies can never price a different printing or incompatible language",()=>{
@@ -125,10 +134,14 @@ test("the reviewed Umbreon archive works offline and does not duplicate, backdat
   assert.equal(offline.body.archive.only,true);
   assert.ok(offline.stale);
   const [earlier] = matchedGuideTracks(selection,offline.body,time);
-  assert.equal(earlier.points[0].recordedAt,"2022-11-12");
-  assert.equal(earlier.archiveCount,earlier.points.length);
+  assert.equal(earlier.points[0].recordedAt,"2021-08-31");
+  assert.equal(earlier.snapshotCount,11);
+  assert.equal(earlier.points[0].amount,195.57);
+  assert.equal(earlier.points[10].recordedAt,"2021-09-11");
+  assert.equal(earlier.points[11].recordedAt,"2022-11-12");
+  assert.equal(earlier.archiveCount+earlier.snapshotCount,earlier.points.length);
   assert.equal(earlier.currency,"USD");
-  assert.ok(earlier.points.every(p=> p.archive && p.amount>0 && p.recordedAt<="2024-09-24"));
+  assert.ok(earlier.points.every(p=> (p.snapshot || p.archive) && p.amount>0 && p.recordedAt<="2024-09-24"));
   assert.ok(earlier.points.some(p=>p.recordedAt>"2024-02-08"));
   assert.equal((await publicCardHistory("t246723")),offline);
   time+=301_000;
@@ -141,11 +154,11 @@ test("the reviewed Umbreon archive works offline and does not duplicate, backdat
   assert.equal(body.archive.only,false);
   const [usd,eur]=matchedGuideTracks(selection,body,time);
   assert.equal(usd.archiveCount,130);
-  assert.equal(usd.points.length,132);
+  assert.equal(usd.points.length,143);
   assert.equal(usd.points.at(-2).amount,700);
-  assert.deepEqual(usd.points.slice(130).map(p=>p.recordedAt),["2024-02-08","2026-12-15"]);
+  assert.deepEqual(usd.points.slice(141).map(p=>p.recordedAt),["2024-02-08","2026-12-15"]);
   assert.equal(usd.points.at(-1).amount,1400);
-  assert.equal(earlier.points[0].amount,body.copies.holo.averages[0][1]/100);
+  assert.equal(earlier.points[11].amount,body.copies.holo.averages[0][1]/100);
   assert.equal(earlier.points[0].recordedAt,usd.points[0].recordedAt);
   assert.equal(earlier.points.length,new Set(earlier.points.map(p=>p.recordedAt)).size);
   assert.equal(eur.points.length,2);
@@ -158,7 +171,11 @@ test("the reviewed Umbreon archive works offline and does not duplicate, backdat
     const copy = structuredClone(body);
     copy.copies.holo.averages=[bad];
     const tracks=matchedGuideTracks(selection,copy,time);
-    assert.deepEqual(tracks[0].points.map(p=>p.amount),[700,1400]);
+    assert.equal(tracks[0].snapshotCount,11);
+    assert.deepEqual(tracks[0].points.slice(11).map(p=>p.amount),[700,1400]);
+    copy.copies.holo.snapshots=[bad];
+    const [safe]=matchedGuideTracks(selection,copy,time);
+    assert.deepEqual(safe.points.map(p=>p.amount),[700,1400]);
     assert.deepEqual(tracks[1],eur);
   }
   time+=86_401_000;
