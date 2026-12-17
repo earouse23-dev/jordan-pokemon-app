@@ -4,7 +4,7 @@ import { gzipSync } from "node:zlib";
 import archive from "../api/market-sales.js";
 import { readGuideHistory, guideTrend } from "../lib/guide-history.js";
 import { matchedGuideTracks, marketReferenceKey, matchingReferences } from "../lib/market-sales.js";
-import { cardProduct, publicCardHistory } from "../lib/cardcorpus-guide.js";
+import { cardProduct, publicCardHistory, rawHistoryStart } from "../lib/cardcorpus-guide.js";
 
 const guide = (days, series, currency = "EUR") => ({asOf:"2026-12-16T01:02:00Z",currency,
   trendHistory:gzipSync(JSON.stringify([days,series])).toString("base64")});
@@ -201,4 +201,31 @@ test("the reviewed Umbreon archive works offline and does not duplicate, backdat
   const kept=await publicCardHistory("t246723");
   assert.deepEqual(kept.body,body);
   assert.ok(kept.stale);
+});
+
+test("numbered 25th anniversary raw charts separate confetti, plain, metal and classic reprints", async t => {
+  t.mock.method(globalThis, "fetch", async () => new Response(null,{status:404}));
+  const card = {...blastoise,name:"Pikachu",number:"25/25",set:"McDonald's Collection 2021",year:2021};
+  const item = "d.en.2021swsh-25";
+  const {body} = await publicCardHistory(item);
+  const selection = {...card,finish:"non_holo",variant:"Normal"};
+  for (const [context,variant,day] of [[card,"confetti-holo","2022-12-10"],[selection,"non-holo","2022-12-07"]]) {
+    const stamp = variant + "-25th-anniversary-stamp";
+    const start = rawHistoryStart(item,stamp);
+    assert.equal(start.first,day);
+    assert.equal(start.variant,stamp);
+    const [track] = matchedGuideTracks(context,body,now);
+    assert.equal(track.points[0].recordedAt, day);
+    assert.equal(track.points[0].amount,body.copies[stamp].averages[0][1]/100);
+  }
+  assert.equal(rawHistoryStart(item,"holo"),undefined);
+  for (const n of [4,5,15,16])
+    assert.equal(rawHistoryStart("d.en.2021swsh-"+n,"non-holo-25th-anniversary-stamp"),undefined);
+  const {body:cel} = await publicCardHistory("d.en.cel25-25");
+  const mew = {...card,set:"Celebrations",name:"Mew",number:"025/025"};
+  assert.equal(matchedGuideTracks(mew,cel,now)[0].points[0].recordedAt,"2022-11-12");
+  for (const context of [card,{...mew,number:"25/102"},{...mew,variant:"Metal Holofoil"},{...mew,year:2022},
+    {...mew,set:"Celebrations Classic Collection"},{...mew,edition:"first_edition"},{...mew,language:"ja"},
+    {...mew,variant:"Reverse Holofoil"},{...mew,variant:"Holofoil · Staff"}])
+    assert.deepEqual(matchedGuideTracks(context,cel,now),[]);
 });

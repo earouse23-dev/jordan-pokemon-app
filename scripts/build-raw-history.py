@@ -64,7 +64,7 @@ def serial(value):
 # normal release ID must still match the individual finish and card number.
 ADDITIONAL_DAILY = re.compile(
     r"english/(?:pop-series-[1-9]|southern-islands|kalos-starter-set|"
-    r"mcdonald-s-(?:black-white-2011|collection-201[25689]|xy-2014|sun-moon-2017)|"
+    r"mcdonald-s-(?:25th-anniversary-2021|black-white-2011|collection-201[25689]|xy-2014|sun-moon-2017)|"
     r"(?:xy|sm|swsh)-black-star-promos)"
 )
 
@@ -100,7 +100,9 @@ def catalog(snapshot):
         card, released = cards[product]
         if serial(key.split("-")[-1]) == serial(card["number"]["short"]):
             variants = card["variants"]
-            if ADDITIONAL_DAILY.fullmatch(product[0]):
+            # McDonald's 2021 needs both surfaces, including the parallel,
+            # checked together in anniversary().
+            if ADDITIONAL_DAILY.fullmatch(product[0]) and product[0] != "english/mcdonald-s-25th-anniversary-2021":
                 # Count competing special printings before dropping them.
                 # An omitted promo or parallel must not disambiguate a finish.
                 unique = Counter(v.get("finish") for v in variants)
@@ -110,10 +112,30 @@ def catalog(snapshot):
     return result
 
 
-def daily(groups, variants, released, counts):
+def anniversary(alias, series, card, variants):
+    """Only the two numbered English 2021 sets have this standard stamp."""
+    prefix, _, local = alias.partition("-")
+    if not re.fullmatch(r"[1-9]|1[0-9]|2[0-5]", local):
+        return {}
+    if (prefix, series, card) == ("cel25", "english/celebrations", local.zfill(3)):
+        expected = {"holo": ("holo", "standard")}
+    elif ((prefix, series, card) == ("2021swsh", "english/mcdonald-s-25th-anniversary-2021", local)
+          and local not in {"4", "5", "15", "16"}):
+        # In the independent TCGdex card file each of these two pairs
+        # shares a TCGplayer ID. Neither side of a conflict is eligible.
+        expected = {"normal": ("non_holo", "standard"), "holo": ("confetti_holo", "parallel")}
+    else:
+        return {}
+    ids = {k: finish.replace("_", "-") + "-25th-anniversary-stamp" for k, (finish, _) in expected.items()}
+    actual = {v["id"]: (v.get("finish"), v["role"]) for v in variants
+              if v.get("stamp") == "25th_anniversary_stamp" and not v.get("edition")}
+    return ids if len(ids) == len(variants) and actual == {ids[k]: v for k, v in expected.items()} else {}
+
+
+def daily(groups, variants, released, counts, *, surfaces=None):
     # Keys supply only the finish. Two same-finish editions must not share
     # this history, even if one is the set's default or is more valuable.
-    accepted = {}
+    accepted = dict(surfaces or {})
     for finish, target in FINISH.items():
         choices = [v for v in variants if v.get("finish") == target]
         if len(choices) == 1 and choices[0]["id"] == target.replace("_", "-"):
@@ -155,7 +177,8 @@ def build(archive, snapshot):
             counts["unsupported"] += sum(len(group["history"]) for group in data.values())
             continue
         series, card, variants, released = known[alias]
-        histories = daily(data, variants, released, counts)
+        surfaces = anniversary(alias, series, card, variants)
+        histories = daily(data, variants, released, counts, surfaces=surfaces)
         if not histories:
             continue
         key = series + "/" + card

@@ -109,6 +109,17 @@ test("a refresh cannot shorten the previous date range or cross identifiers", ()
   assert.equal(combined.series["PSA 10"][0][0],"2022-05-22");
   assert.equal(combined.series["PSA 10"][1][1],7000);
   assert.deepEqual(combined.series.RAW,body.series.RAW);
+  const revised = normalizeTrend({...data,grades:{"PSA 10":[{...row,price_usd:87},
+    {...row,date:"2022-08-17"},{...latest,date:"2023-03-01"}]}}).body;
+  const sparse = combineTrends(combined,revised);
+  assert.deepEqual(sparse.series["PSA 10"].map(p=>p.slice(0,2)),[
+    ["2022-05-22",8700],["2022-08-17",10000],["2023-01-01",7000],["2023-03-01",6900],
+  ]);
+  assert.deepEqual(combineTrends(sparse,revised),sparse);
+  assert.deepEqual(sparse.series["CGC 10"],body.series["CGC 10"]);
+  assert.equal(combined.series["PSA 10"].length,2);
+  const overLimit = Array.from({length:4001},(_,i)=>[String(i),1]);
+  assert.equal(combineTrends(combined,{...revised,series:{"PSA 10":overLimit}}),null);
   assert.equal(combineTrends(body,{...update,id:"pi_9"}),null);
   assert.equal(combineTrends(body,{...update,key:"another"}),null);
 });

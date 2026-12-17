@@ -65,6 +65,21 @@ class RawArchive(unittest.TestCase):
             card["variants"].append({**regular, "role": "special", "id": "stamped"})
             self.assertEqual(catalog(None)["pop1-1"][2], [])
 
+    def test_anniversary_requires_the_exact_set_and_print_list(self):
+        surfaces = archive["anniversary"]
+        group = "english/mcdonald-s-25th-anniversary-2021"
+        pair = [{"finish": f, "id": f.replace("_", "-") + "-25th-anniversary-stamp",
+                 "stamp": "25th_anniversary_stamp", "role": r}
+                for f, r in (("non_holo", "standard"), ("confetti_holo", "parallel"))]
+        self.assertEqual(surfaces("2021swsh-25", group, "25", pair),
+                         {"normal": pair[0]["id"], "holo": pair[1]["id"]})
+        for bad in (pair[:1], pair * 2, pair + [{"id": "metal"}], [pair[0], {**pair[1], "stamp": "winner"}]):
+            self.assertFalse(surfaces("2021swsh-25", group, "25", bad))
+        for n in ("4", "5", "15", "16", "26"):
+            self.assertFalse(surfaces("2021swsh-" + n, group, n, pair))
+        self.assertFalse(surfaces("cel25-25", group, "25", pair))
+        self.assertFalse(surfaces("2021swsh-25", group, "24", pair))
+
     def test_weighted_conditions_only_count_once_and_never_fill_missing_days(self):
         groups = {f"holo-{condition}": {"history": {"2022-11-14": {"avg": val, "count": n}}}
                   for condition, val, n in [("nearmint", 3100, 2), ("played", 1000, 1)]}
