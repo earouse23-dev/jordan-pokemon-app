@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=136";
+const appUrl = "/app.js?v=137";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -33,8 +33,8 @@ async function openSecondaryTools(page) {
   if (await page.locator("#detailMoreTools").isHidden()) await page.locator("#detailMoreToolsButton").click();
 }
 
-async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=136", (route) =>
+async function openDetail(page, overrides = {}, signedIn = false) {
+  await page.route("**/app.js?v=137", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -57,8 +57,9 @@ async function openDetail(page, overrides = {}) {
     return globalThis.fixtureAppImport.then((module) => { globalThis.fixtureApp = module; });
   }, appUrl);
   await page.evaluate(
-    ({ overrides }) => {
+    ({ overrides, signedIn }) => {
       const { state, renderDetail } = globalThis.fixtureApp;
+      if (signedIn) state.session = {user:{id:"fixture"},access_token:"fixture"};
       const item = {
         uid: "11111111-1111-4111-8111-111111111111",
         id: "base1-4",
@@ -113,7 +114,7 @@ async function openDetail(page, overrides = {}) {
       });
       renderDetail();
     },
-    { appUrl, overrides },
+    { appUrl, overrides, signedIn },
   );
   await expect(page.locator("#detailTitle")).toContainText(overrides.name || "Charizard");
 }
@@ -181,7 +182,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=136");
+        const { chartInstance } = await import("/app.js?v=137");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -1633,4 +1634,74 @@ test("dense graded history can switch to each daily median without changing the 
   await expect(button).toHaveText("Show daily prices");
   await expect(price).toHaveText(before);
   await assertFits(page);
+});
+
+for (const signedIn of [true,false]) {
+  test("historical sale calendar respects sign-in and printing · " + (signedIn ? "member" : "guest"), async ({page}) => {
+    await page.clock.setFixedTime(new Date("2026-12-16T12:00:00Z"));
+    const calls=[];
+    await page.route("**/api/market-sales?keys=*",route=>route.fulfill({json:{sales:[]}}));
+    await page.route("**/api/market-sales?trend=*",route=>route.fulfill({status:404,json:{stored:true}}));
+    await page.route("**/api/market-sales?calendar=*", route=>{
+      const req=route.request(), query=new URL(req.url()).searchParams;
+      const track = query.get("track");
+      calls.push([query.get("calendar"),query.get("print"),track,req.headers().authorization]);
+      return route.fulfill({json:{
+        product:{set:"english/neo-discovery",card:"1",language:"en",number:"1/75",names:["Espeon"],sets:["Neo Discovery"]},
+        variant:"first-edition-holo",currency:"USD",track,through:"2026-11-30",
+        starts:{"PSA 10":"2021-01-28","PSA 9":"2024-10-15"},
+        days:track==="PSA 10" ? [["2021-01-28",150000,1],["2024-10-01",255000,2],["2026-08-05",570000,1]] :
+          [["2024-10-15",35000,1],["2025-12-01",58000,1]],
+      }});
+    });
+    await openDetail(page,{id:"neo2-1",name:"Espeon",set:"Neo Discovery",number:"1/75",release:"2001-06-01",
+      variant:"1st Edition Holofoil",edition:"first_edition",externalIds:{tcgplayer:85316},
+      cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""}, signedIn);
+    const source = page.locator("#selectedHistory"), trend = page.locator("#trendHistory");
+    if (signedIn) {
+      await expect(source).toContainText("3 sale dates");
+      await expect(source).toContainText("eBay via PkmnPrices");
+    }
+    await page.locator('[data-history-source="trend"]').click();
+    if (!signedIn) {
+      await expect(trend).toContainText("No market trend matches");
+      expect(calls).toEqual([]);
+      return;
+    }
+    await expect(trend.locator("summary")).toHaveText("4 sales · 3 days");
+    await expect(trend).toContainText("from 2021");
+    await expect(trend).not.toContainText("Prices by PokeInvest");
+    expect(calls).toEqual([["t85316","first-edition-holo","PSA 10","Bearer fixture"]]);
+    const track=trend.locator("select").first();
+    await track.selectOption("PSA 9");
+    await expect(trend.locator("summary")).toHaveText("2 sales · 2 days");
+    await track.selectOption("PSA 10");
+    await expect(trend.locator("summary")).toHaveText("4 sales · 3 days");
+    expect(calls.length).toBe(2);
+    await assertFits(page);
+  });
+}
+
+test("an earlier raw guide can be opened directly from All when there is no grade index", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-16T12:00:00Z"));
+  const product={language:"en",number:"215/203",names:["Umbreon VMAX"],sets:["Evolving Skies"],variant:null};
+  const raw={product,variant:"holo",first:"2021-08-31"};
+  let requests=0;
+  await page.route("**/api/market-sales?trend=*",route=>route.fulfill({status:404,json:{raw}}));
+  await page.route("**/api/market-sales?guide=*",route=>{
+    requests++;
+    return route.fulfill({status:404,json:{}});
+  });
+  await openDetail(page,{id:"swsh7-215",name:"Umbreon VMAX",set:"Evolving Skies",number:"215/203",
+    externalIds:{tcgplayer:246723},cardState:"raw"});
+  await page.locator('#cardHistoryRange [data-range="all"]').click();
+  const earlier=page.locator("#selectedHistory .history-earlier button");
+  await expect(earlier).toContainText("Ungraded prices from Aug 2021");
+  expect(requests).toBe(0);
+  await earlier.click();
+  await expect(page.locator(".product-guide")).toContainText("No raw market history");
+  await expect(page.locator('[data-history-source="raw"]')).toBeFocused();
+  await page.locator('[data-history-source="selection"]').click();
+  await expect(earlier).toHaveCount(0);
+  expect(requests).toBe(1);
 });

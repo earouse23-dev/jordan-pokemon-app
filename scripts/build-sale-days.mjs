@@ -43,7 +43,7 @@ function listingId(row) {
 
 // A provider's resolved ID is necessary, but check the seller's own title
 // too. Multi-card lots, mixed graders and uncertain labels aren't a comp.
-function confirmedGrade(row) {
+export function confirmedGrade(row) {
   const {grader,grade,title} = row;
   if (grader === null && grade === null) {
     return /\b(?:graded|slabs?|slabbed|gem[ -]?(?:mint|mt)|pristine|beckett|authentic(?:ated)?|cert)\b/i.test(title)
@@ -135,7 +135,7 @@ function normalizeTitle(value, p, facts, rarity, v, label) {
   return text;
 }
 
-function matches(target, row, label, facts) {
+export function matches(target, row, label, facts) {
   const {product:p, variant:v} = target;
   const text = row.title.normalize("NFKC");
   if (/\b(?:lot|pair|box|packs?|bundle|playset|assorted|case|collection|signed|autograph|custom|replica|reprint|promos?|proxy|prerelease|staff|stamp(?:ed)?|league|error|jumbo|misprint|altered|damaged|dmg|pieces|cards?\s+only|reverse|rev\.?\s*holo|perfect|wrong|qualifier|OC|MC|ST|MK|PD)\b|\b(?:\d+\s*x|x\s*\d+)\b|\d\s*[\+&]\s*\d|[<>]/i.test(text))
