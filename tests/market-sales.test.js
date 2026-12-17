@@ -339,7 +339,7 @@ test("abbreviated titles are pinned to an exact slot, year and catalog release",
   const check = (row, card, conflicts) => {
     const matches = (sale, item) => matchingMarketSales(item,[sale],now).length;
     assert.equal(matches(row,card),1,row.dexId);
-    for (const bad of [{grade:"7"}, {finish:"non_holo"}, {edition:"shadowless"},
+    for (const bad of [{grade:"7"}, {finish:row.finish === "non_holo" ? "holofoil" : "non_holo"}, {edition:"shadowless"},
       {dexId:row.dexId+"a"}, {printingSource:""}, ...conflicts]) {
       assert.equal(matches({...row,...bad},card),0,row.dexId+" "+JSON.stringify(bad));
     }
@@ -358,6 +358,15 @@ test("abbreviated titles are pinned to an exact slot, year and catalog release",
       check({...trade,...shared,dexId,printingSource:"cardcorpus",name:name+" LV.X"},
         {...exact,...shared,name,canonicalId:"tcgdex:en:"+dexId},[{name:name+" ex"}, {name:"Machoke LV.X"}]);
     }
+  }
+  for (const [dexId,name,display,nativeName,set,nativeSet,catalogSet,year,number] of [
+    ["E1-086","Mewtwo","mewtwo","ミュウツー","Expedition Expansion","第1弾 基本拡張パック","基本拡張パック",2001,"086/128"],
+    ["E5-067","Ursaring","ウルサリング","リングマ","Mysterious Mountains","神秘なる山","神秘なる山",2002,"067/088"]
+  ]) {
+    const info = {edition:"first_edition",finish:"non_holo",year,number};
+    check({...trade,...info,name,set,dexId,nativeName,nativeSet,printingSource:"cardcorpus"},
+      {...exact,...info,name:display,set:catalogSet,variant:"Normal",canonicalId:"tcgdex:ja:"+dexId},
+      [{nativeName:"ピカチュウ"}, {nativeSet:"別のセット"}, {set:"Other"}, {name:"Wrong"}]);
   }
   const row = {...trade,name:"Togetic",set:"The Town on No Map",year:2002,number:"062/092",edition:"first_edition",
     dexId:"E2-062",nativeName:"トゲチック",nativeSet:"地図にない町",printingSource:"cardcorpus"};

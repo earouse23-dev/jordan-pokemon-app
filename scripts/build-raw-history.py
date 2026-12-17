@@ -184,7 +184,9 @@ def build(archive, snapshot):
 # https://github.com/wjsutton/pokemon_tcg_stockmarket (MIT). This archive
 # contains only eleven dates. Do not carry prices into the following year.
 REV21 = "2a0c5fa997ee04c7c61380c3e64498fc3da0ea81"
+MAY_REV = "e6b654eb32f439a4d44f64d20be66253648e6e4a"
 SNAP_FILES = {
+    "may": "54806b09e167e3b949ff60d53f18009a5bd047b16d2b73faf93e685856ff8f83",
     "metadata": "8b61fea1f9b15cd5c898769f2148ed3b4d123bb9dbef9e5fabaecb5a1f125062",
     "prices": "254809135399bb6eda107175946eaa38dd94ad6d8658713656c61bd21fb59c30",
 }
@@ -263,13 +265,29 @@ def snapshot_target(row, ids, cards):
     return "/".join(key), variant
 
 
-def snapshots(meta, prices, snapshot):
+def matches_may(row, metadata, card, released):
+    # The May export has a different layout. Check both images, product URL,
+    # printed number and set against the already reviewed single-finish SKU.
+    sku = metadata["img_urls"].rsplit("/", 1)[1].split(".")[0]
+    cdn = f"https://tcgplayer-cdn.tcgplayer.com/product/{sku}"
+    number, slash, total = row["Number"].partition("/")
+    return (row["last_updated"] == "2021-05-21" and released <= row["last_updated"]
+            and row["card_url"] == metadata["card_urls"]
+            and row["page_url"] == "https://shop.tcgplayer.com/price-guide/pokemon/" + metadata["pack"]
+            and row["fullsize_img_url"] == cdn + ".jpg" and row["img_url"] == cdn + "_25w.jpg"
+            and title_matches(row["PRODUCT"], card)
+            and serial(number) == serial(card["number"]["short"])
+            and (not slash or serial(total) == serial(card["number"]["printed"].split("/")[-1])))
+
+
+def snapshots(meta, prices, snapshot, may):
     ids, cards = products(snapshot, "tcgplayer")
-    matches, seen = {}, set()
+    metadata, matches, seen = {}, {}, set()
     for row in records(meta, "metadata"):
         dest = snapshot_target(row, ids, cards)
         if row["card_urls"] in matches or dest in seen:
             raise ValueError("Ambiguous 2021 product")
+        metadata[row["card_urls"]] = row
         matches[row["card_urls"]] = dest
         if dest:
             seen.add(dest)
@@ -295,7 +313,26 @@ def snapshots(meta, prices, snapshot):
             raise ValueError("Invalid or duplicate quote")
         rows[stamp] = cents
         counts["points"] += 1
-    return {"revision": REV21, "cards": len(blocks), "counts": dict(counts),
+    for row in records(may, "may"):
+        url = row["card_url"]
+        target = matches.get(url)
+        val = row["market_price_in_dollars"]
+        if not target or not re.fullmatch(r"\d+(?:\.\d{1,2})?", val) or Decimal(val) <= 0:
+            counts["maySkipped"] += 1
+            continue
+        key, variant = target
+        if not matches_may(row, metadata[url], *cards[tuple(key.rsplit("/", 1))]):
+            counts["maySkipped"] += 1
+            continue
+        stamp = row["last_updated"]
+        cents = int(Decimal(val) * 100)
+        rows = blocks[key].setdefault(variant, {})
+        if not 0 < cents <= 10**10 or stamp in rows:
+            raise ValueError("Invalid or duplicate May quote")
+        rows[stamp] = cents
+        counts["mayPoints"] += 1
+        counts["points"] += 1
+    return {"revision": REV21, "mayRevision": MAY_REV, "cards": len(blocks), "counts": dict(counts),
             "credit": "Will Sutton (MIT). Product mapping adapted from CardCorpus (CC BY 4.0).",
             "blocks": {k: {v: sorted(x.items()) for v, x in tracks.items()} for k, tracks in blocks.items()}}
 
@@ -305,9 +342,12 @@ if __name__ == "__main__":
     parser.add_argument("source", type=Path, help="TCGdex archive, or the 2021 metadata CSV")
     parser.add_argument("cardcorpus_zip", type=Path)
     parser.add_argument("--prices-2021", type=Path, help="Associated 2021 prices CSV for the snapshot build")
+    parser.add_argument("--may-2021", type=Path, help="Top Pokémon TCG May 21 market snapshot")
     args = parser.parse_args()
+    if bool(args.prices_2021) != bool(args.may_2021):
+        parser.error("Provide both 2021 price files")
     if args.prices_2021:
-        output = snapshots(args.source, args.prices_2021, args.cardcorpus_zip)
+        output = snapshots(args.source, args.prices_2021, args.cardcorpus_zip, args.may_2021)
         target = "raw-2021.json"
     else:
         output = build(args.source, args.cardcorpus_zip)

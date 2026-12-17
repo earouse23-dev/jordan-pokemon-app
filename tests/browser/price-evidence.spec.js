@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=134";
+const appUrl = "/app.js?v=135";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -34,7 +34,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=134", (route) =>
+  await page.route("**/app.js?v=135", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -181,7 +181,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=134");
+        const { chartInstance } = await import("/app.js?v=135");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -653,6 +653,20 @@ test("auction references open only for the matched Charizard printing and grade"
   await refs.locator("summary").click();
   await expect(refs).toContainText("Fanatics Collect");
   await expect(refs).toContainText("Mar 2022");
+  await expect(refs.locator("summary")).toContainText("From Jan 2021");
+  const history = refs.getByRole("slider",{name:/PSA 10 auctions/});
+  await expect(history).toHaveAttribute("aria-valuemax","9");
+  await history.focus();
+  await history.press("Home");
+  expect(await history.evaluate(node => {
+    const edge = node.closest("figure").getBoundingClientRect().right;
+    return [...node.querySelectorAll(":scope > span")].every(tick => tick.getBoundingClientRect().right <= edge + 1);
+  })).toBe(true);
+  await expect(history).toHaveAttribute("aria-valuetext", /Jan 14, 2021.*300,000.*Heritage Auctions/);
+  await expect(refs.getByRole("link",{name:/Heritage Auctions.*Jan 14, 2021/})).toHaveAttribute("href",/7239-92131\.s$/);
+  await history.press("End");
+  await expect(history).toHaveAttribute("aria-valuetext",/Nov 20, 2026.*990,000/);
+  await expect(page.locator(".exact-sold-value")).not.toContainText("990,000");
   await expect(refs.getByRole("link",{name:"CC BY 4.0"})).toBeVisible();
   await assertFits(page);
   await page.evaluate(() => { fixtureApp.state.detailValuationContext.grade = "9"; fixtureApp.renderDetail(); });

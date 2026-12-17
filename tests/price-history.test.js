@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath, guideChart, closestGuideDay, historyPeriods, historyCutoff } from "../lib/price-history.js";
+import { auctionHistoryDays, cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath, guideChart, closestGuideDay, historyPeriods, historyCutoff } from "../lib/price-history.js";
+
+test("auction days use dated lots, exclude uncertain dates and roll one median per day", () => {
+  const lot = {venue:"North",date:"2021-01-14",amount:300000};
+  const rows = [lot,{...lot,amount:500000,venue:"West"},{...lot,date:"2021-03"},{...lot,date:"2022-02-29"},
+    {...lot,date:"2021-04-02"},{...lot,date:"2021-02-01",amount:0},{...lot,amount:NaN},
+    {...lot,date:"2030-09-10"},{...lot}];
+  assert.deepEqual(auctionHistoryDays(rows,Date.parse("2025-12-01")),[
+    {recordedAt:"2021-01-14",amount:400000,count:2,venue:"North + West",basis:"daily"},
+    {recordedAt:"2021-04-02",amount:300000,count:1,venue:"North",basis:"daily"},
+  ]);
+});
 
 test("preview curves hit every retained date without creating new extremes or joining separate runs", () => {
   const points = [[0, 29], [1.12, 10], [23, 5], [30, 15], [35, 15], [97, 36], [100, 4]];

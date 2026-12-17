@@ -22,7 +22,7 @@ import {
   replaceRequiredCapture,
 } from "./lib/grading-capture.js";
 import { normalizeCardImageSource } from "./lib/image-source.js";
-import { cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath, MAX_SALE_CHART_GAP, guideChart, closestGuideDay, historyPeriods, historyCutoff } from "./lib/price-history.js";
+import { auctionHistoryDays, cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath, MAX_SALE_CHART_GAP, guideChart, closestGuideDay, historyPeriods, historyCutoff } from "./lib/price-history.js";
 import {
   money,
   calculateTotals,
@@ -2574,7 +2574,7 @@ function marketEstimateMarkup(exactContext, sales, marketSales) {
     }).join("")}</ul></details>` : "";
 }
 
-function auctionReferenceMarkup(item, context, printing) {
+function auctionReference(item, context, printing) {
   if (context.cardState !== "graded" || typeof context.gradeQualifier !== "string" ||
       printing.status !== "exact" || printing.promoType !== "none" ||
       !["en", "english"].includes(String(item.language).toLowerCase()) || item.catalogMatchPending) return "";
@@ -2584,13 +2584,16 @@ function auctionReferenceMarkup(item, context, printing) {
   const number = String(item.number).split("/")[0].toUpperCase().replace(/^0+(?=\d)/, "");
   const catalogId = item.externalIds?.tcgdex || String(item.id).match(/^tcgdex:en:(.+)$/i)?.[1];
   const cardName = name(item.name);
-  const match = auctionReferences.contexts.find(row =>
+  return auctionReferences.contexts.find(row =>
     (name(row.name) === cardName || (row.sourceName && name(row.sourceName) === cardName)) &&
     setName(row.set) === setName(item.set) && (row.number.toUpperCase() === number || row.sourceNumber === number) &&
     (!row.catalogId || !catalogId || normalize(row.catalogId) === normalize(catalogId).replace(/^tcgdex:en:/, "")) &&
     (row.language || "en") === "en" && (row.grader || "PSA") === context.gradingCompany &&
     (row.grade || "10") === String(context.grade) && (row.qualifier || "") === normalize(context.gradeQualifier) &&
     row.finish === printing.finish && row.edition === printing.edition);
+}
+
+function auctionReferenceMarkup(match, context, days) {
   if (!match) return "";
   const reportDate = date => date.length === 7
     ? new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(date + "-01T00:00:00Z"))
@@ -2598,10 +2601,14 @@ function auctionReferenceMarkup(item, context, printing) {
   const grade = [context.gradingCompany, context.grade, match.qualifier === "pristine" ? "Pristine" : ""].filter(Boolean).join(" ");
   const aggregate = match.sales && Number.isFinite(match.median)
     ? `<p>${money(match.median, "USD")} USD median · ${match.sales} sales · ${esc(reportDate(match.periodStart || auctionReferences.periodStart))}–${esc(reportDate(match.periodEnd || auctionReferences.periodEnd))}</p>` : "";
-  return `<details class="detail-section" data-detail-tool="auction-references"><summary>Auction references · ${esc(grade)}</summary>
+  const history = days.length >= 2;
+  const title = history ? `Auction history · ${grade} · From ${reportDate(days[0].recordedAt.slice(0,7))}`
+    : `Auction references · ${grade}`;
+  return `<details class="detail-section" data-detail-tool="auction-references"><summary>${esc(title)}</summary>
+    ${history ? '<div class="market-references market-guide-plot" data-auction-plot></div><small>Selected auctions in USD. Prices may include buyer premiums. Only results with exact dates appear on the chart.</small>' : ""}
     ${aggregate}
     <ul>${match.results.map(row => `<li><a href="${esc(row.url)}" target="_blank" rel="noopener noreferrer">${esc(row.venue)} · ${esc(reportDate(row.date))} · ${money(row.amount, "USD")}</a></li>`).join("")}</ul>
-    <small>Adapted from CardTrack’s <a href="https://cardtrack.com/data/top-100" target="_blank" rel="noopener noreferrer">Top 100</a> and <a href="https://cardtrack.com/data/record-sales" target="_blank" rel="noopener noreferrer">record sales</a> under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>.</small></details>`;
+    <small>Sources include CardTrack’s <a href="https://cardtrack.com/data/top-100" target="_blank" rel="noopener noreferrer">Top 100</a> and <a href="https://cardtrack.com/data/record-sales" target="_blank" rel="noopener noreferrer">record sales</a> under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>.</small></details>`;
 }
 
 // Read only the public guide shard for the product the collector opens.
@@ -2809,7 +2816,8 @@ function readProductGuide(key) {
 function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend) {
   const daily = shown[0].basis === "daily";
   const { paths, positions, high, low, gapDays } = guideChart(shown, trend && !daily);
-  const fill = trend ? "trendFill" : "guideFill";
+  const auction = plot.hasAttribute("data-auction-plot");
+  const fill = auction ? "auctionFill" : trend ? "trendFill" : "guideFill";
   const first = shown[0], last = shown.at(-1);
   const archive = shown.findLast(p => p.archive);
   const snapshot = !!first.snapshot;
@@ -2820,11 +2828,16 @@ function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend) {
     : trend ? (p.basis === "last" ? "Last sale" : "Median") +
     " · " + p.count + (p.count === 1 ? " sale" : " sales") + " in " + p.windowDays.toLocaleString("en-US") + " days"
     : p.snapshot ? "2021 market price" : p.archive ? "Historical average" : label + " market";
-  const lines = paths.map(p => p.stroke
+  // Isolated auctions are discrete events. Use the original calendar
+  // scale and a short tick at each result, even when gaps span years.
+  const lines = auction ? positions.map(({x,y}) =>
+    `<path d="M${x},${y}V40" stroke="currentColor" stroke-opacity=".28" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+     <path d="M${x},${y}v.02" stroke="currentColor" stroke-width="6" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`).join("") :
+    paths.map(p => p.stroke
     ? `<g class="${p.archive ? "early-guide" : ""}"><path d="${p.area}" fill="url(#${fill})"/>
         <path d="${p.stroke}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></g>`
     : `<line x1="${p.x}" y1="${p.y}" x2="${p.x}" y2="${p.y+.02}" stroke="currentColor" stroke-width="5" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`).join("");
-  const caption = !mixed && gapDays < 365 && shown.length > 1 ?
+  const caption = auction ? shown.length + " sale dates" : !mixed && gapDays < 365 && shown.length > 1 ?
     new Intl.NumberFormat("en-US", {style:"percent",signDisplay:"exceptZero",maximumFractionDigits:1}).format(last.amount / first.amount - 1) : "";
   plot.insertAdjacentHTML("afterbegin", `<div class="market-guide-value"><b></b><span></span></div>
     <figure class="reference-chart">
@@ -2842,14 +2855,17 @@ function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend) {
         ${mixed ? '<span class="guide-key"><span>Historical average</span><span>Market price</span></span>' : `<strong>${esc(caption)}</strong>`}
         <span>${first === last ? "" : esc(date(last))}</span></figcaption>
     </figure>
-    ${gapDays ? `<small>Longest gap · ${gapDays.toLocaleString("en-US")} days without a published price.</small>` : ""}
+    ${gapDays ? `<small>Longest gap · ${gapDays.toLocaleString("en-US")} days without a ${auction ? "recorded auction" : "published price"}.</small>` : ""}
     ${trend ? "" : `<p class="guide-sources">Ungraded prices across conditions.
-    ${snapshot ? `2021 market prices from <a href="https://github.com/wjsutton/pokemon_tcg_stockmarket" target="_blank" rel="noopener noreferrer">Will Sutton</a>.` : ""}
+    ${snapshot ? `2021 market prices from <a href="https://github.com/wjsutton/pokemon_tcg_stockmarket" target="_blank" rel="noopener noreferrer">Will Sutton</a>${first.recordedAt === "2021-05-21" ? ' · <a href="https://github.com/wjsutton/top_pkmn_tcg" target="_blank" rel="noopener noreferrer">May snapshot</a>' : ""}.` : ""}
     ${archive ? `Historical averages through ${esc(date(archive))} from
       <a href="https://github.com/tcgdex/price-history" target="_blank" rel="noopener noreferrer">TCGdex</a>.` : ""}
     ${last.archive || last.snapshot ? "" : 'Market prices adapted from <a href="https://www.cardcorpus.com/docs/prices" target="_blank" rel="noopener noreferrer">CardCorpus</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).'}
     </p>`}`);
   const slider = plot.querySelector(".guide-scale");
+  // Reserve enough space for six-figure amounts without shortening the price.
+  const digits = Math.max(moneyFormat(high).length, moneyFormat(low).length);
+  if (digits > 8) slider.style.marginRight = (digits * .51 + .75) + "rem";
   const cursor = slider.querySelector("i");
   const value = plot.querySelector(".market-guide-value");
   let index;
@@ -11170,6 +11186,8 @@ function renderDetail() {
   const historyView = activeHistory?.key === chartKey ? activeHistory :
     { key:chartKey, source:"selection", range:"all", trend:{range:"all"} };
   const guide = guideAvailable ? `<details class="cardmarket-guide" data-detail-tool="cardmarket-guide"><summary>Cardmarket ungraded guide</summary><div data-guide-body>Loading guide…</div><a href="https://www.cardmarket.com/en/Pokemon/Data/Price-Guide" target="_blank" rel="noopener noreferrer">Cardmarket price guide</a></details>` : "";
+  const auctions = !sealed && !confirmWatch && !confirmSaved && auctionReference(baseItem, context, printing);
+  const auctionDays = auctions ? auctionHistoryDays(auctions.results) : [];
   const listingTitle = sealed ? item.name : cardListingTitle(item, printing, context);
   const nameAt = listingTitle.indexOf(item.name);
   const scan = state.detailScanDraft;
@@ -11217,7 +11235,7 @@ function renderDetail() {
       ${productReference ? '<div class="market-references product-guide" id="guideHistory" hidden><h2>Raw price history</h2><div data-product-guide></div></div>' : ""}
     </section>
     ${showPopulation ? '<section class="detail-section slab-population" aria-label="Graded population">Checking population…</section>' : ""}
-    ${auctionReferenceMarkup(baseItem, context, printing)}
+    ${auctionReferenceMarkup(auctions, context, auctionDays)}
     <div class="market-reference-slot" hidden></div>
     ${performanceSummary}
     ${(item.currency || context.currency || "USD") !== displayCurrency() ? `<p class="detail-currency-note">Display preference ${esc(displayCurrency())}. ${esc(usableFxRate(lastValidatedFxRate) ? `ECB rate dated ${lastValidatedFxRate.effectiveDate} · indicative conversion.` : "Currency conversion unavailable; values retain their original currencies.")} Purchase and sale records retain their original currencies.</p>` : ""}
@@ -11292,6 +11310,16 @@ function renderDetail() {
   }
   bindDetailValuationControls(baseItem);
   if (item.uid) void loadOwnedCollectionPhotos([item]);
+  const auctionPlot = detailRoot.querySelector("[data-auction-plot]");
+  if (auctionPlot) {
+    const section = auctionPlot.closest("details");
+    section.addEventListener("toggle", () => {
+      if (!section.open || auctionPlot.firstChild) return;
+      const date = new Intl.DateTimeFormat("en-US",{month:"short",day:"numeric",year:"numeric",timeZone:"UTC"});
+      drawGuideChart(auctionPlot, auctionDays, `${context.gradingCompany} ${context.grade} auctions`,
+        amount => money(amount, "USD"), date, true);
+    });
+  }
   detailRoot.querySelectorAll("details[data-detail-tool]").forEach((tool) => {
     tool.open = openTools.has(tool.dataset.detailTool);
   });

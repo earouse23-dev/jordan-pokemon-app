@@ -46,7 +46,7 @@ export async function packageNotices(metafile, native) {
     await read(join(root, "scripts/pokemon-price-data.LICENSE"))));
   sections.push(section("Ungraded TCGplayer daily averages adapted from TCGdex/price-history\nhttps://github.com/tcgdex/price-history/tree/a1edbb96a4d5eac727bf77ab6bd2a28fadc919b5",
     await read(join(root, "scripts/tcgdex-price-history.LICENSE"))));
-  sections.push(section("2021 TCGplayer market snapshots adapted from wjsutton/pokemon_tcg_stockmarket\nhttps://github.com/wjsutton/pokemon_tcg_stockmarket/tree/2a0c5fa997ee04c7c61380c3e64498fc3da0ea81",
+  sections.push(section("2021 TCGplayer market snapshots adapted from wjsutton/pokemon_tcg_stockmarket\nhttps://github.com/wjsutton/pokemon_tcg_stockmarket/tree/2a0c5fa997ee04c7c61380c3e64498fc3da0ea81\nhttps://github.com/wjsutton/top_pkmn_tcg/tree/e6b654eb32f439a4d44f64d20be66253648e6e4a",
     await read(join(root, "scripts/stockmarket.LICENSE"))));
   if (native) {
     sections.push(section("Capacitor Swift Package Manager", await read(join(root, "ios/CapacitorSwift.LICENSE"))));

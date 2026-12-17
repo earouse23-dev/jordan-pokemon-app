@@ -89,8 +89,9 @@ test("public history coalesces reads, ignores caller credentials, and preserves 
   assert.equal(partial.code,200);
   assert.equal(partial.body.archive.only,true);
   const [early] = matchedGuideTracks(blastoise,partial.body,time);
-  assert.equal(early.points.length,11);
-  assert.equal(early.points[0].amount,137.63);
+  assert.equal(early.points.length,12);
+  assert.equal(early.points[0].amount,165.65);
+  assert.equal(early.points[1].amount,137.63);
   for (const edition of ["first_edition","shadowless","unconfirmed"])
     assert.deepEqual(matchedGuideTracks({...blastoise,edition},partial.body,time),[]);
   assert.equal(fetch.mock.callCount(),3);
@@ -121,6 +122,23 @@ test("the Japanese store key and original-language title must agree, even on the
   for (const patch of [{set:"Abyss Eye"},{canonicalId:"tcgdex:ja:M5-120"},{name:"ゲッコウガex"},{language:"en"},
     {number:"120/081"},{variant:"Stamped Holofoil"},{finish:"reverse_holofoil"}])
     assert.deepEqual(matchingReferences({...card,...patch},[row],now),[]);
+});
+
+test("the May 2021 quote belongs only to its exact ungraded printing and market date", async t => {
+  t.mock.method(globalThis, "fetch", async () => { throw new TypeError("offline"); });
+  const {body} = await publicCardHistory("t42360");
+  const [usd] = matchedGuideTracks(blastoise,body,now);
+  assert.deepEqual(usd.points[0],{recordedAt:"2021-05-21",amount:165.65,currency:"USD",snapshot:true});
+  assert.equal(usd.points[1].recordedAt,"2021-08-31");
+  assert.equal(usd.snapshotCount,12);
+  for (const edition of ["first_edition","shadowless","unconfirmed"]) {
+    assert.ok(!matchedGuideTracks({...blastoise,edition},body,now).some(s => s.snapshotCount));
+  }
+  for (const bad of ["2021-05-22","2021-08-30","2021-09-03"]) {
+    const altered = structuredClone(body);
+    altered.copies["unlimited-holo"].snapshots = [[bad,99999]];
+    assert.ok(!matchedGuideTracks(blastoise,altered,now).some(s=>s.snapshotCount));
+  }
 });
 
 test("the reviewed Umbreon archive works offline and does not duplicate, backdate or replace modern quotes", async t=>{

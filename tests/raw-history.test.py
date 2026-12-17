@@ -38,6 +38,22 @@ class RawArchive(unittest.TestCase):
         card["variants"].append({**finish, "id": "holo"})
         self.assertIsNone(match(item, ids, {key: (card, "2016-02-22")}))
 
+    def test_may_only_uses_issued_same_sku_printings(self):
+        check = archive["matches_may"]
+        url = "https://shop.tcgplayer.com/pokemon/base-set/blastoise"
+        card = {"name": "Blastoise", "number": {"short": "2", "printed": "2/102"}, "set": "english/base-set"}
+        metadata = {"img_urls": "https://product-images.tcgplayer.com/42360.jpg", "card_urls": url, "pack": "base-set"}
+        row = {"last_updated": "2021-05-21", "PRODUCT": "Blastoise", "Number": "002/102", "card_url": url,
+               "page_url": "https://shop.tcgplayer.com/price-guide/pokemon/base-set",
+               "fullsize_img_url": "https://tcgplayer-cdn.tcgplayer.com/product/42360.jpg",
+               "img_url": "https://tcgplayer-cdn.tcgplayer.com/product/42360_25w.jpg"}
+        self.assertTrue(check(row, metadata, card, "1999-01-09"))
+        self.assertFalse(check(row, metadata, card, "2021-05-22"))
+        for key, bad in [("last_updated", "2021-08-31"), ("PRODUCT", "Blastoise ex"), ("Number", "2/100"),
+                         ("Number", "3/102"), ("card_url", url + "-ex"), ("page_url", row["page_url"] + "-2"),
+                         ("img_url", "wrong"), ("fullsize_img_url", row["fullsize_img_url"].replace("42360", "42382"))]:
+            self.assertFalse(check({**row, key: bad}, metadata, card, "1999-01-09"))
+
     def test_special_finish_cannot_be_mistaken_for_the_only_standard_finish(self):
         catalog = archive["catalog"]
         aliases = {"en": {"pop1-1": {"set": "english/pop-series-1", "id": "1", "$kind": "card"}}}

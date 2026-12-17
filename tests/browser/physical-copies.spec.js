@@ -11,7 +11,7 @@ import { portfolioPricingKey, compactPortfolioView } from "../../lib/portfolio-v
 import { collectibleIdentitySnapshot } from "../../lib/identity.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=134";
+const appUrl = "/app.js?v=135";
 const soldEvidenceRequest = url => url.pathname === "/api/sales" && url.searchParams.get("phase") !== "population";
 const ownerId = "11111111-1111-4111-8111-111111111111";
 const copyIds = {
@@ -183,7 +183,7 @@ test("CLIENT-05I form saves to disposable database and fresh browser login reope
     noncriticalErrors: 0,
   };
   const routePage = async (target) => {
-    await target.route("**/app.js?v=134", (route) =>
+    await target.route("**/app.js?v=135", (route) =>
       route.fulfill({
         contentType: "application/javascript",
         body: instrumentedApp,
@@ -503,7 +503,7 @@ function gradedCopy(key, { sold = false } = {}) {
 }
 
 async function setup(page, { soldB = false, onSale } = {}) {
-  await page.route("**/app.js?v=134", (route) =>
+  await page.route("**/app.js?v=135", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -624,11 +624,11 @@ test("adding a legacy copy preserves its saved printing in the graded-copy reque
     variantMetadata: {},
   };
   delete saved.variantOptions;
-  await page.evaluate(async ({ appUrl, saved }) => {
-    const { state, openCardDetail } = await import(appUrl);
+  await page.evaluate(saved => {
+    const { state, openCardDetail } = globalThis.fixtureCopyApp;
     state.items = [saved];
     openCardDetail(saved, true);
-  }, { appUrl, saved });
+  }, saved);
   await page.locator("#duplicateCopyButton").click();
   await expect(page.locator("#positionVariantId")).toHaveValue("");
   const request = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/rpc/create_graded_copy_position"));

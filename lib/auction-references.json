@@ -40,6 +40,18 @@
           "url": "https://cardtrack.com/pokemon/card/base/charizard-4"
         },
         {
+          "date": "2026-06-26",
+          "amount": 462500,
+          "venue": "Heritage Auctions",
+          "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-charizard-4-1st-edition-base-set-psa-trading-card-game-gem-mint-10-wizards-of-the-coast-1999-rare-holo/a/7458-37044.s"
+        },
+        {
+          "date": "2026-03-27",
+          "amount": 550000,
+          "venue": "Heritage Auctions",
+          "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-charizard-4-1st-edition-base-set-psa-trading-card-game-gem-mint-10-wizards-of-the-coast-1999-rare-holo/a/7457-36068.s"
+        },
+        {
           "date": "2026-02-16",
           "amount": 954800.0,
           "venue": "Goldin",
@@ -52,10 +64,40 @@
           "url": "https://cardtrack.com/data/record-sales"
         },
         {
+          "date": "2023-04-21",
+          "amount": 212500,
+          "venue": "Heritage Auctions",
+          "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-charizard-4-1st-edition-base-set-psa-trading-card-game-gem-mt-10-the-pokemon-company-1999-rare-holo/a/7347-36071.s"
+        },
+        {
+          "date": "2022-09-23",
+          "amount": 162000,
+          "venue": "Heritage Auctions",
+          "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-charizard-4-1st-edition-base-set-psa-trading-card-game-gem-mt-10-the-pokemon-company-1999-rare-holo/a/7289-36073.s"
+        },
+        {
+          "date": "2022-03-04",
+          "amount": 336000,
+          "venue": "Heritage Auctions",
+          "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-charizard-4-first-edition-base-set-trading-card-wizards-of-the-coast-1999-psa-gem-mt-10/a/7277-36131.s"
+        },
+        {
           "date": "2022-03",
           "amount": 420000.0,
           "venue": "PWCC",
           "url": "https://cardtrack.com/data/record-sales"
+        },
+        {
+          "date": "2021-07-24",
+          "amount": 264000,
+          "venue": "Heritage Auctions",
+          "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-charizard-4-first-edition-base-set-trading-card-wizards-of-the-coast-1999-psa-gem-mt-10/a/7260-36127.s"
+        },
+        {
+          "date": "2021-01-14",
+          "amount": 300000,
+          "venue": "Heritage Auctions",
+          "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-charizard-4-first-edition-base-set-rare-hologram-trading-card-wizards-of-the-coast-1999-psa-gem-mt-10/a/7239-92131.s"
         }
       ]
     },
