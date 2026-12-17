@@ -234,3 +234,49 @@ test("reviewed partner and set aliases cannot transfer between products",()=>{
       assert.equal(identifyTrend({...quote,...changed}),null);
   }
 });
+
+test("local catalog titles can open historical prices for the same printing", () => {
+  for (const [id,name,set,number] of [
+    ["ex15-8","Ninetales δ","Dragon Frontiers","8/101"],
+    ["ex15-8","Ninetales","Dragon Frontiers","8/101"],
+    ["swsh12.5gg-GG38","Suicune V","Crown Zenith Galarian Gallery","GG38/GG70"],
+    ["swsh2-189","Boss's Orders (Giovanni)","Rebel Clash","189/192"],
+    ["dp6-144","Mewtwo","Legends Awakened","144/146"],
+    ["dp7-96","Dusknoir","Stormfront","96/100"],
+    ["xy1-1","Venusaur EX","XY","1/146"],
+    ["hgss1-9","Quagsire","HeartGold SoulSilver","9/123"],
+    ["ex11-113","Metagross Star","Delta Species","113/113"],
+    ["sm1-15","Lurantis GX","Sun & Moon","15/149"],
+  ]) {
+    const target = trendTarget("d.en." + id,"unlimited-holo");
+    const card = { ...context, name, set, number, canonicalId:"tcgdex:en:" + id };
+    const data = { id:"pi_1111", key:target.key, series:{ "PSA 10":[["2024-03-31",12500,1,1095,"last"]] } };
+    const projection = trendProjection(target,data,"PSA 10");
+    const guide = { product:target.product, variant:target.variant, first:"2023-01-08" };
+    assert.equal(matchedTrend(card,projection,"PSA 10")?.points[0]?.amount,125,id);
+    assert.equal(matchedRawStart(card,guide),guide.first,id);
+    for (const mismatch of [{ name:"Different " + name },{number:number.split("/")[0] + "/999"},
+        { language:"ja" },{ edition:"first_edition" },{ set:"Base Set" },{ finish:"reverse_holofoil" }]) {
+      assert.equal(matchedTrend({ ...card,...mismatch },projection,"PSA 10"),null,id);
+      assert.equal(matchedRawStart({ ...card,...mismatch },guide),null,id);
+    }
+  }
+});
+
+test("an omitted symbol or suffix requires corroboration", () => {
+  for (const [id,name,set,number,alias] of [
+    ["ex15-8","Ninetales","Dragon Frontiers","8","ex15-8"],
+    ["ex15-8","Ninetales","Dragon Frontiers","8/101","ex13-8"],
+    ["ex15-8","Ninetales","Dragon Frontiers","8/101","ex15-7"],
+    ["swsh12.5gg-GG38","Suicune V","Crown Zenith Galarian Gallery","GG38/GG70","swsh12.5-38"],
+    ["swsh12.5gg-GG38","Suicune V","Crown Zenith Galarian Gallery","38/70","swsh12.5gg-GG38"],
+    ["dp6-144","Mewtwo","Legends Awakened","144/146","dp6-143"],
+    ["xy1-1","Venusaur","XY","1/146","xy1-1"],
+    ["ex11-113","Metagross","Delta Species","113/113","ex11-113"],
+    ["sm1-15","Lurantis EX","Sun & Moon","15/149","sm1-15"],
+  ]) {
+    const target = trendTarget("d.en." + id,"unlimited-holo");
+    const card = { ...context, name, set, number, canonicalId:"tcgdex:en:" + alias };
+    assert.equal(matchedRawStart(card,{ product:target.product,variant:target.variant,first:"2023-01-08" }),null,id);
+  }
+});
