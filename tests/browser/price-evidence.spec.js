@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=137";
+const appUrl = "/app.js?v=138";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -34,7 +34,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}, signedIn = false) {
-  await page.route("**/app.js?v=137", (route) =>
+  await page.route("**/app.js?v=138", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -182,7 +182,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=137");
+        const { chartInstance } = await import("/app.js?v=138");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -655,16 +655,22 @@ test("auction references open only for the matched Charizard printing and grade"
   const refs = page.locator('[data-detail-tool="auction-references"]');
   await refs.locator("summary").click();
   await expect(refs).toContainText("Fanatics Collect");
-  await expect(refs).toContainText("Mar 2022");
-  await expect(refs.locator("summary")).toContainText("From Jan 2021");
+  await expect(refs).toContainText("Mar 19, 2022");
+  await expect(refs).toContainText("Dec 12, 2020");
+  await expect(refs.locator("summary")).toContainText("From Jul 2017");
   const history = refs.getByRole("slider",{name:/PSA 10 auctions/});
-  await expect(history).toHaveAttribute("aria-valuemax","9");
+  await expect(history).toHaveAttribute("aria-valuemax","13");
   await history.focus();
   await history.press("Home");
   expect(await history.evaluate(node => {
     const edge = node.closest("figure").getBoundingClientRect().right;
     return [...node.querySelectorAll(":scope > span")].every(tick => tick.getBoundingClientRect().right <= edge + 1);
   })).toBe(true);
+  await expect(history).toHaveAttribute("aria-valuetext", /Jul 23, 2017.*18,900.*PWCC/);
+  await expect(refs.getByRole("link",{name:/PWCC.*Jul 23, 2017/})).toHaveAttribute("href",/^https:\/\/www\.beckett\.com\/news\//);
+  await history.press("ArrowRight");
+  await expect(history).toHaveAttribute("aria-valuetext", /Dec 12, 2020.*350,100.*PWCC/);
+  await history.press("ArrowRight");
   await expect(history).toHaveAttribute("aria-valuetext", /Jan 14, 2021.*300,000.*Heritage Auctions/);
   await expect(refs.getByRole("link",{name:/Heritage Auctions.*Jan 14, 2021/})).toHaveAttribute("href",/7239-92131\.s$/);
   await history.press("End");

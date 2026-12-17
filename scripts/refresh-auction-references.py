@@ -178,6 +178,17 @@ def valid_date(value):
     return date.fromisoformat(value).isoformat()
 
 
+def record_date(printing, venue, day, amount):
+    # CardTrack gives only the month for this record. A dated PWCC
+    # report confirms March 19. Reuse that day on refresh to avoid
+    # listing the same result twice. Keep all other month-only dates.
+    if ((venue, day, amount) == ("PWCC", "2022-03", 420000)
+            and printing_key(printing) == ("Base Set", "charizard", "4", "first_edition",
+                                          "holofoil", "PSA", "10", "", "en")):
+        return "2022-03-19"
+    return day
+
+
 def retain_results(current, previous, *, results_only=False):
     if current["periodEnd"] < previous["periodEnd"]:
         raise ValueError("Refusing to replace a newer auction snapshot")
@@ -273,6 +284,7 @@ def build(*, venues=DEFAULT_VENUES):
         amount = float(row["price_usd"])
         if not 0 < amount < 100_000_000:
             raise ValueError("Invalid record price")
+        day = record_date(printing, row["venue"], day, amount)
         item = by_printing.get(printing_key(printing))
         if item is None:
             item = {**printing, "results": []}

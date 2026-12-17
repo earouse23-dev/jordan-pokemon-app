@@ -76,16 +76,16 @@
           "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-charizard-4-1st-edition-base-set-psa-trading-card-game-gem-mt-10-the-pokemon-company-1999-rare-holo/a/7289-36073.s"
         },
         {
+          "date": "2022-03-19",
+          "amount": 420000,
+          "venue": "PWCC",
+          "url": "https://www.khaama.com/a-pokeman-base-set-first-edition-holo-charizard-sets-new-record-42000-usd-sale/"
+        },
+        {
           "date": "2022-03-04",
           "amount": 336000,
           "venue": "Heritage Auctions",
           "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-charizard-4-first-edition-base-set-trading-card-wizards-of-the-coast-1999-psa-gem-mt-10/a/7277-36131.s"
-        },
-        {
-          "date": "2022-03",
-          "amount": 420000.0,
-          "venue": "PWCC",
-          "url": "https://cardtrack.com/data/record-sales"
         },
         {
           "date": "2021-07-24",
@@ -94,10 +94,28 @@
           "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-charizard-4-first-edition-base-set-trading-card-wizards-of-the-coast-1999-psa-gem-mt-10/a/7260-36127.s"
         },
         {
+          "date": "2021-03-28",
+          "amount": 311800,
+          "venue": "PWCC",
+          "url": "https://kotaku.com/another-charizard-card-sells-for-over-300-000-1846575165"
+        },
+        {
           "date": "2021-01-14",
           "amount": 300000,
           "venue": "Heritage Auctions",
           "url": "https://comics.ha.com/itm/memorabilia/trading-cards/pokemon-charizard-4-first-edition-base-set-rare-hologram-trading-card-wizards-of-the-coast-1999-psa-gem-mt-10/a/7239-92131.s"
+        },
+        {
+          "date": "2020-12-12",
+          "amount": 350100,
+          "venue": "PWCC",
+          "url": "https://www.dexerto.com/pokemon/insanely-rare-charizard-pokemon-card-sells-for-record-breaking-350000-1479376/"
+        },
+        {
+          "date": "2017-07-23",
+          "amount": 18900,
+          "venue": "PWCC",
+          "url": "https://www.beckett.com/news/1999-pokemon-1st-edition-charizard-holo-sells-50000/"
         }
       ]
     },

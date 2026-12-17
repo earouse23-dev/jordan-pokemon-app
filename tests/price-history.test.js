@@ -268,6 +268,14 @@ test("long guide charts retain real date spacing, every observation and changes 
   assert.ok(plot.paths[0].stroke && plot.paths[2].stroke);
   assert.equal(plot.paths[1].x,plot.positions[2].x);
   assert.equal(plot.gapDays,395);
+  const {positions} = plot;
+  const connector = (a,b) => "M"+a.x+","+a.y+"L"+b.x+","+b.y;
+  assert.equal(plot.bridges,connector(positions[1],positions[2]));
+  const switchMethod = guideChart(rows.map((r,i)=>({...r,snapshot:i<2})));
+  assert.equal(switchMethod.bridges,"");
+  const monthly = [rows[0],{recordedAt:"2023-01-17",amount:52,archive:true}];
+  assert.equal(guideChart(monthly,true).bridges,"");
+  assert.equal(guideChart(monthly).bridges,"M0,37L100,3");
   assert.equal(plot.low,37);
   assert.equal(plot.high,41);
   assert.equal(closestGuideDay(plot.positions,8),1);

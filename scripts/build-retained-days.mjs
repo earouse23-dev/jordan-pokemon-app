@@ -5,7 +5,7 @@ import {createHash} from "node:crypto";
 import {readFile,writeFile} from "node:fs/promises";
 import {resolve,sep} from "node:path";
 import {pathToFileURL} from "node:url";
-import {trendTarget} from "../lib/trend-source.js";
+import {storedKey,trendTarget} from "../lib/trend-source.js";
 import {saleMatchesLookup} from "../lib/providers/pkmnprices.js";
 import {confirmedGrade,matches} from "./build-sale-days.mjs";
 
@@ -74,7 +74,7 @@ export function classify(id,s, facts) {
   if (s.gradeQualifier && (s.gradeQualifier !== "Pristine" || s.grade !== "10")) return;
   const row = {title,grader,grade:s.gradeQualifier ? s.gradeQualifier+" "+s.grade : s.grade,url:s.sourceUrl};
   const label = confirmedGrade(row);
-  if (!label || (/^(?:SGC|TAG) 10$/.test(label) && !/\bgem[ -]?(?:mint|mt)\b/i.test(title))) return;
+  if (!label) return;
   const pick = cardTarget(id,s,title);
   if (!pick) return;
   const {target,edition,variant} = pick, p=target.product;
@@ -90,9 +90,6 @@ export function classify(id,s, facts) {
   return {key:target.key,label,date:s.soldAt,cents};
 }
 
-export function retainedKey(key) {
-  return key.replace(/^market-trends:v1:/,"stored-sale-days:v1:");
-}
 function median(values) {
   const sorted = [...values].sort((a,b)=>a-b);
   return Math.round((sorted[(sorted.length-1)>>1]+sorted[sorted.length>>1])/2);
@@ -158,7 +155,8 @@ export function projectStored({broad,tier,pages,facts}) {
       }
       const row=classify(id,s,facts);
       if (!row) {count("insufficient");continue;}
-      const key=retainedKey(row.key);
+      const key=storedKey(row);
+      if (!key) throw new Error("Printing outside the reviewed stored calendar");
       if (!labels.has(key)) labels.set(key,new Map());
       const tracks=labels.get(key);
       if (!tracks.has(row.label)) tracks.set(row.label,[]);

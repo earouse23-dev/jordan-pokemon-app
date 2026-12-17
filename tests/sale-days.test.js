@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {saleDays} from "../scripts/build-sale-days.mjs";
+import {confirmedGrade, saleDays} from "../scripts/build-sale-days.mjs";
 import {daySeriesKey, identifyTrend, trendProjection} from "../lib/trend-source.js";
 import {chartHistory} from "../lib/trend-cache.js";
 import {matchedTrend, matchingMarketSales} from "../lib/market-sales.js";
@@ -21,6 +21,30 @@ const receipt = (n,more={}) => ({
   title:raw+" PSA 10 GEM MINT",status:"counted",outlier:false,grader:"PSA",grade:"10",...more
 });
 const build = (sales, override={}) => saleDays([{...source, count:sales.length,sales,...override}],[approved],now,facts);
+
+test("collector fractions cannot supply the grade and ambiguous 10 labels stay separate",()=>{
+  for (const slash of ["/"," / ","⁄","／"]) {
+    assert.equal(confirmedGrade(receipt(1,{title:"Charizard base set 4/102 PSA 4"+slash+"102",grade:"4"})),null);
+  }
+  assert.equal(confirmedGrade(receipt(1,{title:"Dragonite V PSA 192/203 PSA 9",grade:"9"})),"PSA 9");
+  for (const grader of ["TAG","SGC","CGC"]) {
+    for (const [description,eligible] of [["",false],["Pristine",false],["Gem Mint",true]]) {
+      assert.equal(confirmedGrade(receipt(1,{title:raw+" "+grader+" 10 "+description,grader})),eligible?grader+" 10":null);
+    }
+  }
+});
+
+test("seller suffixes require a separate matching number, actual grade and no conflicting card",()=>{
+  const extra = t=>build([receipt(1,{title:t})]).counts.graded||0;
+  assert.equal(extra(raw+" PSA Graded 10 Q3963-7 215/203"),1);
+  assert.equal(extra(raw+" Single Strike PSA 10 Q3963-7"),1);
+  assert.equal(extra(raw+" Single Strike PSA 10 Q3963-7 214/203"),0);
+  assert.equal(extra(raw+" PSA Grade 10 Q3963-7 & Lugia 149/147"),0);
+  assert.equal(extra(raw+" Grail CGC 10"),0);
+  assert.equal(extra(raw+" Reverse Foil PSA 10"),0);
+  assert.equal(extra(raw+" PSA Grade 10 PSA 8"),0);
+  assert.equal(extra("Umbreon VMAX Evolving Skies PSA 10 Q3963-7"),0);
+});
 
 test("daily medians use actual dates and offer prices, dedupe receipts, and emit no listing data",()=>{
   const row = receipt(1);
@@ -131,7 +155,7 @@ test("sale-day archives require the exact release, labels and edition despite pr
   assert.equal(accepts(base+" 120HP PSA 10"),true);
   facts["english/base-set"].cards[4].name="Blastoise";
   assert.equal(accepts(base+" 120HP PSA 10"),false);
-  assert.equal(datedKey,"market-days:v2:english/evolving-skies/215/holo");
+  assert.equal(datedKey,"market-days:v3:english/evolving-skies/215/holo");
 });
 
 test("retail descriptors do not erase mismatched numbers, grades or prints",()=>{

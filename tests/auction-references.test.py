@@ -23,6 +23,19 @@ class Auctions(unittest.TestCase):
                            grade="CGC Pristine 10", grader="CGC", source_url=auctions.RAYQUAZA_REPORT,
                            date="2026-08-28", price_usd="1020000", card="Rayquaza Gold Star", set="EX Deoxys")
 
+    def test_day_resolution_matches_exactly_one_historical_result(self):
+        rows = json.loads(auctions.OUTPUT.read_text())["contexts"]
+        card = next(r for r in rows if r["set"]=="Base Set" and r["name"]=="Charizard"
+                    and r["edition"]=="first_edition" and r.get("grader", "PSA")=="PSA"
+                    and r.get("grade", "10")=="10")
+        days = [r["date"] for r in card["results"] if r["venue"]=="PWCC" and r["amount"]==420000]
+        self.assertEqual(days, ["2022-03-19"])
+        self.assertEqual(auctions.record_date(card,"PWCC","2022-03",420000),days[0])
+        for override in (dict(edition="unlimited"),dict(grade="9"),dict(grader="CGC"),dict(language="ja")):
+            self.assertEqual(auctions.record_date({**card,**override},"PWCC","2022-03",420000),"2022-03")
+        self.assertEqual(auctions.record_date(card,"PWCC","2022-03",410000),"2022-03")
+        self.assertEqual(auctions.record_date(card,"Heritage Auctions","2022-03",420000),"2022-03")
+
     def test_unique_finish_requires_one_standard_variant(self):
         self.assertTrue(auctions.single_standard_holo(self.card))
         for extra in [{"stamp": ["prerelease"]}, {"size": "jumbo"}, {"foil": "cosmos"}, {"languages": ["ja"]}]:

@@ -2816,7 +2816,7 @@ function readProductGuide(key) {
 
 function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend) {
   const daily = shown[0].basis === "daily";
-  const { paths, positions, high, low, gapDays } = guideChart(shown, trend && !daily);
+  const { paths, bridges, positions, high, low, gapDays } = guideChart(shown, trend && !daily);
   const auction = plot.hasAttribute("data-auction-plot");
   const fill = auction ? "auctionFill" : trend ? "trendFill" : "guideFill";
   const first = shown[0], last = shown.at(-1);
@@ -2846,6 +2846,7 @@ function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend) {
         <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
           <defs><linearGradient id="${fill}" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".16"/><stop offset="1" stop-color="currentColor" stop-opacity=".02"/></linearGradient></defs>
           <path d="M0,3H100M0,20H100M0,37H100" stroke="var(--line)" vector-effect="non-scaling-stroke" fill="none"/>
+          ${!auction && bridges ? `<path d="${bridges}" data-reporting-gaps fill="none" stroke="currentColor" stroke-opacity=".62" stroke-width="1.35" vector-effect="non-scaling-stroke"/>` : ""}
           ${lines}
         </svg>
         <i aria-hidden="true"></i>
@@ -2856,7 +2857,7 @@ function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend) {
         ${mixed ? '<span class="guide-key"><span>Historical average</span><span>Market price</span></span>' : `<strong>${esc(caption)}</strong>`}
         <span>${first === last ? "" : esc(date(last))}</span></figcaption>
     </figure>
-    ${gapDays ? `<small>Longest gap · ${gapDays.toLocaleString("en-US")} days without a ${auction ? "recorded auction" : "published price"}.</small>` : ""}
+    ${gapDays ? `<small>Longest gap · ${gapDays.toLocaleString("en-US")} days without a ${auction ? "recorded auction" : daily ? "recorded sale" : "published price"}.${!auction && bridges ? " Lighter lines connect gaps." : ""}</small>` : ""}
     ${trend ? "" : `<p class="guide-sources">Ungraded prices across conditions.
     ${snapshot ? `2021 market prices from <a href="https://github.com/wjsutton/pokemon_tcg_stockmarket" target="_blank" rel="noopener noreferrer">Will Sutton</a>${first.recordedAt === "2021-05-21" ? ' · <a href="https://github.com/wjsutton/top_pkmn_tcg" target="_blank" rel="noopener noreferrer">May snapshot</a>' : ""}.` : ""}
     ${archive ? `Historical averages through ${esc(date(archive))} from

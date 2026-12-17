@@ -52,11 +52,13 @@ export function confirmedGrade(row) {
   const label = grader + " " + grade;
   if (typeof grade !== "string" || !validTrendLabel(label)) return null;
   const n = grade.split(" ").at(-1);
-  const mark = new RegExp(String.raw`\b${grader}[\s-]*(?:(?:gem[ -]?(?:mt|mint)|mt|mint|pristine|black[ -]?label|nm(?:[ -]?(?:mt|mint))?|vg|ex)[ -]+)?${n.replace(".","\\.")}(?!\d|\.\d)\b`,"i");
+  // A collector number such as "PSA 4/102" cannot establish grade 4.
+  const descriptor = grader === "PSA" && n === "6" ? "ex[ -]?mt|" : "";
+  const mark = new RegExp(String.raw`\b${grader}[\s-]*(?:(?:${descriptor}graded?|gem[ -]?(?:mt|mint)|mt|mint|pristine|black[ -]?label|nm(?:[ -]?(?:mt|mint))?|vg|ex)[ -]+)?${n.replace(".","\\.")}(?!\d|\.\d|\s*[/⁄／]\s*\d)\b`,"i");
   if (!mark.test(title)) return null;
   if (label.includes("Pristine") !== /\bpristine\b/i.test(title)) return null;
   if (label.includes("Black Label") !== /\bblack[ -]?label\b/i.test(title)) return null;
-  if (label === "CGC 10" && !/\bgem[ -]?(?:mt|mint)\b/i.test(title)) return null;
+  if (/^(?:CGC|SGC|TAG) 10$/.test(label) && !/\bgem[ -]?(?:mt|mint)\b/i.test(title)) return null;
   if (label === "BGS 10") return null; // Insufficient label evidence.
   return label;
 }
@@ -64,7 +66,26 @@ export function confirmedGrade(row) {
 // Drop only descriptors corroborated by the verified catalog or an exact
 // alias. Never erase a conflicting set, collector number, year or grade.
 function normalizeTitle(value, p, facts, rarity, v, label) {
-  let text = value;
+  let text = value.replace(/\b(?:grail|(?:very|super)\s+clean|see\s+photos?)\b/gi," ");
+  // Consignor inventory suffixes with a full, separate collector fraction.
+  // Limit this to graded rows with a real set number still in the title.
+  if (label !== "RAW" && text.includes(p.number))
+    text = text.replace(/\bQ\d{4}-\d{1,3}(?=\s*(?:\d+\/\d+)?\s*$)/gi," ");
+  if (p.set === "english/detective-pikachu" && p.card === "10" &&
+      /\bdetective pikachu\b/i.test(text) && /(?:#10\b|\b10\/18\b)/.test(text))
+    text = text.replace(/\bdet\.?\s+pikachu\b/gi,"Detective Pikachu").replace(/\bbasic\b/gi," ");
+  if (p.set === "english/skyridge" && p.card === "146" && /\bskyridge\b/i.test(text))
+    text = text.replace(/\b(?:wotc|e[ -]?reader)\b/gi," ");
+  if (p.set === "english/evolving-skies" && p.card === "215" && /\bumbreon\s+vmax\b/i.test(text))
+    text = text.replace(/\bsingle strike\b/gi," ");
+  if (p.set === "english/twilight-masquerade" && p.card === "214" &&
+      /\btwm[- ]en\b/i.test(text) && /(?:#214\b|\b214\/167\b)/.test(text))
+    text = text.replace(/\btwm[- ]en\b/gi,"Twilight Masquerade English");
+  if (p.set === "japanese/eevee-heroes" && p.card === "095" && /\beevee heroes\b/i.test(text))
+    text = text.replace(/\b(?:full\s+alt|alt\s+full|full|alt)\s+art\b/gi," ");
+  if (v === "holo" && !/\b(?:non|reverse|rev|cosmos|cracked|refractor|shatter)\b/i.test(text))
+    text = text.replace(/\b(?:holo[- ]*)?foil\b/gi,"Holo");
+  if (label === "RAW") text = text.replace(/\bnm\/m\b/gi,"NM");
   // Preserve both edition anchors. Only the English Base Set First Edition
   // Charizard is known here to also carry the shadowless design.
   if (p.set === "english/base-set" && p.number === "4/102" && v === "first-edition-holo" &&
@@ -93,10 +114,13 @@ function normalizeTitle(value, p, facts, rarity, v, label) {
   }
   text = text.replace(/\bpok[eé]mon\s+(?:trading\s+)?card\s+game\b/gi,"Pokemon");
   if (/\b(?:Secret|Ultra|Hyper) Rare/i.test(rarity) && facts.era === "Sword & Shield")
-    text = text.replace(/\b(?:full\s+alt|alternative)\s+art\b|\balt\s+fa\b/gi," ");
+    text = text.replace(/\b(?:full\s+alt|alternative)\s+art\b|\bfull\s+art\s+alt\b|\balt\s+fa\b/gi," ");
   if (p.set === "english/burning-shadows" && p.card === "150" && rarity === "Rainbow Rare" &&
       /\bburning\s+shadows\b/i.test(text))
     text = text.replace(/\bhyper\s+rare\b/gi," ");
+  if (facts.era === "Sun & Moon") text = text.replace(/\bs\s*&\s*m\b/gi," ");
+  if (facts.era === "Original Series" || facts.era === "Neo Series" || p.set === "english/skyridge")
+    text = text.replace(/\bvtg\b/gi," ");
   if (v.startsWith("unlimited-")) text = text.replace(/\bunlimited\s+edition\b/gi,"Unlimited");
   if (label.startsWith("PSA ") && !/\b(?:CGC|BGS|SGC|TAG|ACE|HGA)\b/i.test(text)) {
     if (label === "PSA 6") text = text.replace(/\bex[ -]mt\b/gi," ");
@@ -160,11 +184,11 @@ export function matches(target, row, label, facts) {
   const lookup = {name, number:p.number, set, edition, variant, language:p.language,
     grader:company, grade, gradeQualifier:qualifier, promoType:"none"};
   const sale = {sourceUrl:row.url, currency:"USD", attribution:"exact", language:p.language,
-    title:text, printing:variant, gradingCompany:company, grade, gradeQualifier:qualifier};
+    title:company ? text.replace(new RegExp("\\b("+company+")\\s+graded?\\s+(?=\\d)","gi"),"$1 ") : text, printing:variant, gradingCompany:company, grade, gradeQualifier:qualifier};
   if (!saleMatchesLookup(sale, lookup)) return false;
   const [number,total] = p.number.split("/");
   const rarity = facts?.rarities?.[p.card] || "";
-  if (facts) sale.title = normalizeTitle(text,p,facts,rarity,v,label);
+  if (facts) sale.title = normalizeTitle(sale.title,p,facts,rarity,v,label);
   // Only remove these compact condition codes directly after the matching
   // number and grader. EX and EX-MT can also be part of a card name.
   if (company && /^[1-9]$/.test(grade)) {
