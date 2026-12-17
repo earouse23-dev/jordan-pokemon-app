@@ -2311,8 +2311,17 @@ function loadMarketBuckets(keys) {
   }
 }
 
+function selectedMarketProduct(item, printing) {
+  const ids = [printing.metadata?.crossReferences?.tcgplayer, item.externalIds?.tcgplayer]
+    .filter(value => value != null && value !== "").map(String);
+  if (ids.some(id => id !== ids[0] || !/^[1-9]\d{0,9}$/.test(id))) return false;
+  return ids[0];
+}
+
 function marketContext(item, context) {
-  return { ...exactSaleContext(item, context), cardState: context.cardState, catalogMatchPending: item.catalogMatchPending,
+  const printing = selectedPrinting(item);
+  return { ...exactSaleContext(item, context, printing), cardState: context.cardState, catalogMatchPending: item.catalogMatchPending,
+    tcgplayerId: selectedMarketProduct(item, printing),
     year: /^(\d{4})/.exec(item.release || item.releaseYear || "")?.[1] };
 }
 
@@ -2504,6 +2513,10 @@ function showMarketSales(slot, item, context, sales, recorded, previousHistory, 
         note.textContent = marketTradePrice(latest) + " at the sale-day USD rate";
         number.after(note);
       }
+      // A verified receipt is a last sale, not a new portfolio valuation.
+      // Keep another grade's preview and sold copies out of the ownership summary.
+      const holding = root.querySelector("[data-market-holding]");
+      if (holding) holding.textContent = `${holding.dataset.marketHolding} · Last ${marketName(latest.sourceMarket)} sale ${number.textContent}`;
       const link = document.createElement("a");
       link.className = "inline-source-link";
       link.href = matches[0].sourceUrl;
@@ -2658,8 +2671,8 @@ function showMarketReferences(slot, item, context, openTools) {
   const sealed = item.cardState === "sealed" || Boolean(item.productType);
   if (!slot || (!sealed && scanNeedsPrintingReview(item, context))) return;
   const exact = { ...(sealed ? { cardState: "sealed", name: item.name, language: item.language,
-    catalogMatchPending: item.catalogMatchPending } : marketContext(item, context)),
-    tcgplayerId: item.externalIds?.tcgplayer, condition: context.condition };
+    catalogMatchPending: item.catalogMatchPending, tcgplayerId: item.externalIds?.tcgplayer } : marketContext(item, context)),
+    condition: context.condition };
   const key = marketReferenceKey(exact);
   if (!key) return;
   const keys = key.startsWith("tokyo.") ? [key, marketBucket(exact)] : [key];
@@ -2739,14 +2752,13 @@ const productGuides = new Map();
 function productGuideReference(item, printing, fallback) {
   const selection = { ...exactSaleContext(item, {}), catalogMatchPending: item.catalogMatchPending };
   if (!guidePrintings(selection).length) return null;
-  const ids = [printing.metadata?.crossReferences?.tcgplayer, item.externalIds?.tcgplayer]
-    .filter(value => value != null && value !== "").map(String);
-  if (ids.some(id => id !== ids[0] || !/^[1-9]\d{0,9}$/.test(id))) return null;
+  const product = selectedMarketProduct(item, printing);
+  if (product === false) return null;
   const language = canonicalLanguage(selection.language);
   const prefix = "tcgdex:" + language + ":";
   const cardId = String(item.id || "");
   const catalog = item.externalIds?.tcgdex || (cardId.startsWith(prefix) ? cardId.slice(prefix.length) : cardId);
-  const key = ids.length ? "t" + ids[0] : fallback?.id ? "m" + fallback.id :
+  const key = product ? "t" + product : fallback?.id ? "m" + fallback.id :
     /^[A-Za-z0-9.]{1,40}-[A-Za-z0-9]{1,24}$/.test(catalog) ? "d." + language + "." + catalog : null;
   return key || fallback ? { selection, key, fallback } : null;
 }
@@ -4209,8 +4221,7 @@ function renderSales(item) {
     )}</div><p class="legal-copy">Source: eBay sold listings via PkmnPrices. Check each listing’s photos and description before comparing. ${item.gradingCompany ? "These individual sales are not a guaranteed value." : "Wear is not reported, so these sales do not establish a price for your card’s condition."}</p>`;
 }
 
-function exactSaleContext(item, context) {
-  const printing = selectedPrinting(item);
+function exactSaleContext(item, context, printing = selectedPrinting(item)) {
   return {
     canonicalId: item.id,
     identityStatus: printing.status,
@@ -10727,8 +10738,13 @@ function renderDetail() {
   const primaryActions = owned
     ? `<div class="owned-actions"><button class="favorite-heart${favorite ? " selected" : ""}" id="favoriteCopyButton" type="button" aria-pressed="${String(favorite)}" aria-label="${favorite ? "Remove from favorites" : "Add to favorites"}">${favoriteIcon}</button><button id="editCopyButton" type="button">Edit</button><button id="duplicateCopyButton" type="button">Add copy</button></div>`
     : state.detailScanDraft ? `<div class="detail-sticky-action scan-add-action"><button id="addLibraryButton" type="button">${sealed ? "Add product" : "Add card"}</button></div>` : `<div class="detail-sticky-action split"><button class="secondary" id="watchCardButton" type="button">${watched ? "Edit watch" : sealed ? "Watch product" : "Watch card"}</button><button id="addLibraryButton" type="button">Add card</button></div>`;
+  const holding = !owned ? "" : physicalCopy
+    ? `${copyGroup.activeCount} active ${copyGroup.activeCount === 1 ? "copy" : "copies"}`
+    : `${item.quantity} owned`;
+  const pendingHolding = owned && ownedValuationPrice == null && Number(item.quantity) > 0 &&
+    context.cardState === "graded" && detailContextKey(valuationContextForItem(owned)) === detailContextKey(context);
   const action = owned
-    ? `<div class="owned-banner"><div><span>${Number(item.quantity) === 0 ? "Sold copy" : item.status === "listed" ? "Listed for sale" : "In your collection"}</span><strong>${physicalCopy ? `${copyGroup.activeCount} active ${copyGroup.activeCount === 1 ? "copy" : "copies"}` : `${item.quantity} owned`} · ${ownedValuationPrice == null ? "Current price unavailable" : `${individualPriceMoney(ownedValuationPrice, owned.currency)} each`}</strong></div></div>${physicalCopy && copyGroup.copies.length === 1 ? `<details class="single-copy-details"><summary>Your copy</summary>${copyNavigation}</details>` : copyNavigation}`
+    ? `<div class="owned-banner"><div><span>${Number(item.quantity) === 0 ? "Sold copy" : item.status === "listed" ? "Listed for sale" : "In your collection"}</span><strong${pendingHolding ? ` data-market-holding="${esc(holding)}"` : ""}>${esc(holding)} · ${ownedValuationPrice == null ? "Current price unavailable" : `${individualPriceMoney(ownedValuationPrice, owned.currency)} each`}</strong></div></div>${physicalCopy && copyGroup.copies.length === 1 ? `<details class="single-copy-details"><summary>Your copy</summary>${copyNavigation}</details>` : copyNavigation}`
     : "";
   const watchedPerformance = watched
     ? watchPerformance({

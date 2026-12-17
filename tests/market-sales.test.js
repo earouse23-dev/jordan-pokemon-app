@@ -206,3 +206,109 @@ test("public read is isolated from paid requests on hits, misses, malformed inpu
   assert.equal(read.mock.callCount(),4);
   assert.equal(network.mock.callCount(),0);
 });
+
+test("numbered promo receipts require the right release, label, language and local number", () => {
+  const card = {...exact, canonicalId:"tcgdex:en:mep-023", name:"Mega Charizard X ex", set:"MEP Black Star Promos",
+    number:"023", language:"en", year:2025, promoType:"black_star"};
+  const row = {...trade, issue:"mep", name:card.name, set:"ME Black Star Promos", year:2025,
+    number:"023", language:"en", printingSource:"cardcorpus", dexId:"mep-023"};
+  assert.equal(marketBucket(card), "en.mep23.cgc.9");
+  assert.equal(marketReferenceKey(card), null);
+  assert.equal(matchingMarketSales(card, [row,row], now).length, 1);
+  for (const diff of [{set:"SV Black Star Promos"}, {canonicalId:"tcgdex:en:mep-024"}, {year:2024},
+    {promoType:"staff"}, {number:"023/132"}, {number:"023/"}, {qualifier:"OC"}, {cardState:"raw"},
+    {variant:"Jumbo Holofoil"}, {edition:"unknown"}, {tcgplayerId:false}]) {
+    assert.equal(matchingMarketSales({...card,...diff}, [row], now).length, 0, JSON.stringify(diff));
+  }
+  assert.equal(matchingMarketSales(card, [{...row, issue:undefined},{...row, dexId:"svp-023"}], now).length, 0);
+  const jp = {...exact, canonicalId:"tcgdex:ja:SV-P-197", name:"ピカチュウ", set:"SV-P Promos", number:"197/SV-P",
+    year:2022, finish:"non_holo", variant:"Normal"};
+  const jpRow = {...trade, issue:"jsvp", name:"Pikachu", nativeName:jp.name, set:"Scarlet & Violet Promos",
+    year:2024, number:jp.number, printingSource:"cardcorpus", dexId:"SV-P-197", finish:"non_holo"};
+  assert.equal(marketBucket(jp), "ja.jsvp197.cgc.9");
+  assert.equal(matchingMarketSales(jp,[jpRow],now).length,1);
+  for (const number of ["197/M-P","197/165","197/025","197/SV-P/1"]) {
+    assert.equal(matchingMarketSales({...jp,number},[jpRow],now).length,0);
+  }
+});
+
+test("a short Gem Pack number or a different foil pattern never supplies a comp", () => {
+  const card = {...exact, canonicalId:"cn-gem-2-0605", set:"Gem Pack Volume 2", name:"Umbreon", number:"06 05",
+    language:"zh-cn", variant:"Stars Holo", year:2025};
+  const row = {...trade, issue:"gpb", special:"stars", name:card.name, set:card.set, year:2025, language:"zh-cn",
+    number:"0605/15", printingSource:"cardcorpus"};
+  assert.equal(marketBucket(card), "zh-cn.gpb605.cgc.9");
+  assert.equal(matchingMarketSales(card,[row],now).length,1);
+  for (const diff of [{number:"06"},{number:"605"},{number:"0605/14"},{number:"0606/15"},
+    {variant:"Holofoil"},{variant:"Geometric pattern holofoil"},{set:"Gem Pack Volume 1"}]) {
+    assert.equal(matchingMarketSales({...card,...diff},[row],now).length,0,JSON.stringify(diff));
+  }
+});
+
+test("reviewed product IDs split stamped sales from regular, staff, and oversized printings", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { marketProduct } = await import("../lib/market-catalog.js");
+  const { specials } = JSON.parse(await readFile(new URL("../scripts/card-finishes.json", import.meta.url)));
+  const surfaces = {holofoil:"Holofoil", cosmos_holofoil:"Cosmos Holofoil", reverse_holofoil:"Reverse Holofoil", non_holo:"Normal"};
+  for (const [set,setYear,entries] of Object.values(specials)) {
+    for (const [sku,name,number,year,finish,special] of Object.values(entries)) {
+      const promoType = special === "holo-staff-prerelease" ? "staff" : special === "unlimited-holo-prerelease" ? "prerelease" : "none";
+      const properties = { name,set,number,finish, language:"en" };
+      const card = { ...exact,...properties,canonicalId:"canonical-" + sku,tcgplayerId:sku,promoType,variant:surfaces[finish],year:setYear };
+      const row = { ...trade,...properties,printingSource:"cardcorpus",sku,special,year,setYear };
+      assert.equal(marketProduct(Number(sku)),special);
+      assert.equal(marketBucket(card),"en.sku"+sku+".cgc.9",sku);
+      assert.equal(marketReferenceKey(card),null);
+      assert.equal(matchingMarketSales(card,[row],now).length,1,sku);
+      for (const diff of [{tcgplayerId:undefined},{tcgplayerId:"123456"},{tcgplayerId:false},{number:"999/999"},
+        {language:"ja"},{variant:"Holofoil Jumbo"},{finish:"unknown"},{promoType:"unknown"},{year:1991}]) {
+        assert.equal(matchingMarketSales({...card,...diff},[row],now).length,0,sku+" "+JSON.stringify(diff));
+      }
+      assert.equal(matchingMarketSales(card,[{...row, special:""},{...row, sku:undefined}],now).length,0);
+    }
+  }
+  const base = {...exact,canonicalId:"svp-210",number:"210",language:"en",name:"Tornadus",set:"SV Black Star Promos",
+    year:2025,tcgplayerId:"644835"};
+  const regular = {...trade,set:base.set,issue:"svp",language:"en",number:"210",name:"Tornadus",year:2025,
+    printingSource:"cardcorpus",regularProduct:"644835"};
+  const stamped = {...regular,issue:undefined,sku:"644836",special:"holo-pokemon-center-stamp",setYear:2023};
+  assert.equal(matchingMarketSales(base,[regular],now).length,1);
+  assert.equal(matchingMarketSales(base,[stamped],now).length,0);
+  assert.equal(matchingMarketSales({...base,tcgplayerId:"644836"},[regular],now).length,0);
+  assert.equal(matchingMarketSales({...base,tcgplayerId:"644836"},[stamped],now).length,1);
+  assert.equal(matchingMarketSales({...base,tcgplayerId:"644832"},[regular],now).length,0);
+});
+
+test("catalog ID and language anchor old Japanese names and reprints", () => {
+  const card = {...exact, canonicalId:"tcgdex:ja:E2-075", name:"脱力感ガード", set:"地図にない町", year:2002,
+    number:"075/92", finish:"non_holo", variant:"Normal", edition:"first_edition"};
+  const row = {...trade, name:"Weakness Guard", set:"The Town on No Map", nativeName:"ウィークカバー",
+    nativeSet:card.set, year:2002, number:"075/092", finish:"non_holo", edition:card.edition,
+    printingSource:"cardcorpus", dexId:"E2-075"};
+  assert.equal(matchingMarketSales(card,[row],now).length,1);
+  for (const diff of [{canonicalId:"tcgdex:ja:E1-075"},{year:2001},{number:"075/91"},{name:"Guard"},
+    {set:"Other"},{edition:"unlimited"}]) {
+    assert.equal(matchingMarketSales({...card,...diff},[row],now).length,0,JSON.stringify(diff));
+  }
+});
+
+test("an exact PkmnPrices eBay comp and two independent graded receipts can form one MICA Price", () => {
+  const card = {...exact, canonicalId:"mep-024", number:"024", name:"Oricorio ex", set:"ME Black Star Promos",
+    year:2025, grade:"9", grader:"PSA", language:"en"};
+  const validatedContext = {...card, clientId:card.canonicalId, gradeQualifier:"", providerCardId:"10195",
+    canonicalValidated:true, completedSaleValidated:true};
+  const ebay = {provider:"pkmnprices", providerSaleId:"123456789012", source:"ebay",
+    sourceUrl:"https://www.ebay.com/itm/123456789012", title:"Oricorio ex ME Black Star Promos 024 Holofoil PSA 9",
+    attribution:"exact", gradingCompany:"PSA", grade:"9", gradeQualifier:null, printing:"Holofoil", language:"English",
+    currency:"USD", amount:17, soldAt:"2026-12-09", ingestedAt:"2026-12-11T00:00:00Z", saleType:"auction"};
+  const marketSales = [trade,second].map(t => ({...t, name:card.name, set:card.set, year:2025, issue:"mep", language:"en",
+    number:"024", grader:"PSA", dexId:"mep-024", printingSource:"cardcorpus"}));
+  const options = {now,validatedContext,marketSales,retrievedAt:"2026-12-12T00:00:00Z"};
+  const estimate = micaSlabPrice([ebay],card,options);
+  assert.equal(estimate?.sales,3);
+  assert.equal(estimate.markets,3);
+  assert.equal(estimate.amount,17);
+  assert.equal(micaSlabPrice([],card,options),null);
+  assert.equal(micaSlabPrice([ebay],{...card,grade:"10"},options),null);
+  assert.equal(micaSlabPrice([ebay],card,{...options,marketSales:[marketSales[0],marketSales[0]]}),null);
+});

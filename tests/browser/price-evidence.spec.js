@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=129";
+const appUrl = "/app.js?v=130";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -34,7 +34,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=129", (route) =>
+  await page.route("**/app.js?v=130", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -181,7 +181,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=129");
+        const { chartInstance } = await import("/app.js?v=130");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -1141,4 +1141,37 @@ test("an exact catalog ID can load an ungraded guide while a matching slab repor
   expect(reads).toEqual(["d.en.swsh7-215"]);
   await expect(page.locator(".exact-sold-value")).not.toContainText(/3,200|1,411/);
   await expect(page.locator("#cardPriceHistory")).not.toContainText(/3,200|1,411/);
+});
+
+test("recovered sales populate the selected promo and keep another product off the chart", async ({page}) => {
+  const requests = [], paid = [];
+  const common = {name:"Pikachu",set:"Temporal Forces",number:"051/162",language:"en",finish:"cosmos_holofoil",
+    edition:"unlimited",grader:"PSA",grade:"9",qualifier:"",venue:"collectorcrypt",saleType:"purchase",currency:"USDC",
+    usdRate:1,printingSource:"cardcorpus",setYear:2024,year:2026,sku:"673358",special:"cosmos-holo-pokemon-day-2026-stamp"};
+  const rows = ["a","b","c","d"].map((id, i) => ({...common, id:id.repeat(87)+":2",mint:id.repeat(44),
+    soldAt:new Date(Date.now() - (i+1)*86400000).toISOString().replace(/\.\d+Z$/,"Z"),
+    micros:[16,17,18,900][i] * 1e6, ...(i === 3 ? {sku:"599656",special:"cosmos-holo"} : {})}));
+  await page.route("**/api/market-sales?keys=*", route => {
+    const req = route.request();
+    requests.push([new URL(req.url()).searchParams.get("keys"),req.headers().authorization]);
+    return route.fulfill({json:{sales:rows}});
+  });
+  await page.route("**/api/sales?*", route => {
+    paid.push(route.request().url());
+    return route.fulfill({json:{sales:[]}});
+  });
+  await openDetail(page, {id:"pokemon-day-2026", name:common.name, set:common.set, number:common.number,
+    cardState:"graded", gradingCompany:"PSA", grade:"9", gradeQualifier:"", referencePrice:null,
+    condition:null, pricingStatus:"unavailable", release:"2024-03-22", externalIds:{tcgplayer:673358},
+    finish:common.finish, variant:"Cosmos Holofoil"});
+  await expect(page.locator(".direct-sales")).toContainText("3 sales");
+  await expect(page.locator(".exact-sold-value > strong")).toHaveText("≈ $16.00");
+  await expect(page.locator(".owned-banner")).toContainText("Last Collector Crypt sale ≈ $16.00");
+  await expect(page.locator(".slab-market-estimate > summary")).toContainText("$17.00");
+  await expect.poll(() => page.evaluate(() => globalThis.fixtureApp.chartInstance?.data.datasets[0]?.data.length)).toBe(3);
+  await page.locator(".direct-sales > summary").click();
+  await expect(page.locator(".direct-sales li")).toHaveCount(3);
+  await expect(page.locator(".direct-sales")).not.toContainText("900");
+  expect(requests).toEqual([["en.sku673358.psa.9",undefined]]);
+  expect(paid).toEqual([]);
 });

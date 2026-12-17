@@ -22,6 +22,8 @@ import time
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from receipt_catalog import issue_identity, release_identity, special_identity
+
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_DB = ROOT / "benchmarks/private/public-sales.sqlite3"
 RPC = "https://api.mainnet-beta.solana.com"
@@ -329,7 +331,8 @@ SINGLE_EDITION = {
     "expedition base set": ("2002", "Expedition Base Set", 165),
 }
 
-PRINTINGS = json.loads((ROOT / "scripts/card-finishes.json").read_bytes())["sets"]
+CATALOG = json.loads((ROOT / "scripts/card-finishes.json").read_bytes())
+PRINTINGS = CATALOG["sets"]
 
 
 def verified_finish(series, name, number, year, edition):
@@ -356,6 +359,23 @@ def card_identity(facts):
     grade = grade_of(facts)
     if not grade or not re.fullmatch(r"(?:19|20)\d{2}", facts["Year"]):
         return None
+    ordinary = standard_identity(facts, grade)
+    if ordinary or grade[0] not in ("PSA", "CGC", "BGS"):
+        return ordinary
+    if any(len(facts[k]) > 128 for k in ("Set", "Serial Number", "Card Name", "Parallel", "Subset")):
+        return None
+    recovered = (issue_identity(CATALOG["issues"], facts, grade[0]) or
+                 release_identity(CATALOG["releases"], facts, grade[0]) or
+                 special_identity(CATALOG["specials"], facts))
+    if not recovered:
+        return None
+    serial, card = recovered
+    company, value, qualifier = grade
+    key = ".".join((card["language"], serial, company.lower(), value))
+    return key, dict(**card, grader=company, grade=value, qualifier=qualifier, printingSource="cardcorpus")
+
+
+def standard_identity(facts, grade):
     company, value, qualifier = grade
     name = facts["Card Name"]
     series = facts["Set"]
@@ -682,6 +702,8 @@ def projection(db):
         if identity:
             key, card = identity
             record = dict(json.loads(sale), **card)
+            if card.get("printingSource") == "cardcorpus" and card["year"] > int(record["soldAt"][:4]):
+                continue
             record.setdefault("venue", "magiceden" if record["currency"] == "SOL" else "collectorcrypt")
             rate_key = (record["soldAt"][:10], record["currency"])
             record["usdRate"] = rates.get(rate_key)

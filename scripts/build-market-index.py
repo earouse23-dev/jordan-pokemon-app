@@ -13,6 +13,8 @@ from pathlib import Path
 import re
 from zipfile import ZipFile
 
+from receipt_catalog import build_issues, build_releases, build_specials, dex_aliases, labeled_products
+
 ROOT = Path(__file__).resolve().parents[1]
 # Reviewed daily snapshot from github.com/cardcorpus/pokemon-card-dataset/releases.
 # The offline build reads only the expected JSON members, never extracts the zip.
@@ -138,6 +140,16 @@ def slab_catalog(data):
 
 
 def printing_map(read):
+    def load_set(key):
+        data = json.loads(read("sets/" + key + ".json"))
+        language = {"zh-hans": "zh-Hans"}.get(data["catalog"], CATALOGS[data["catalog"]])
+        if data["id"] != key or data["language"] != language or data["cardCount"] != len(data["cards"]) or any(
+                row["set"] != key or row["language"] != language for row in data["cards"]):
+            raise ValueError("Contradictory release or card language")
+        return data
+
+    aliases = dex_aliases(read)
+    products = labeled_products(read)
     sets, slabs = {}, {}
     for catalog in ("japanese","english"):
         for data in expansions(read,catalog):
@@ -173,7 +185,8 @@ def printing_map(read):
         elif name in sets:
             sets[name] = None
     return {"credit":"Printing facts adapted from CardCorpus • https://www.cardcorpus.com • CC BY 4.0",
-            "sets":{k:v for k,v in sets.items() if v},"slabs":slabs}
+            "sets":{k:v for k,v in sets.items() if v},"slabs":slabs, "issues":build_issues(load_set, aliases, products),
+            "releases":build_releases(load_set, aliases), "specials": build_specials(load_set, products)}
 
 
 if __name__ == "__main__":

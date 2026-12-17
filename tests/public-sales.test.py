@@ -313,6 +313,96 @@ class PublicSalesTest(unittest.TestCase):
             self.assertIsNone(batches[-1]["ja.19.cgc.8"][SIG+":0"])
             self.assertFalse(revise("Unreadable")["retracted"])
 
+    def test_catalog_issues_require_distribution_language_and_printed_facts(self):
+        def qualify(values):
+            return sales.card_identity(sales.traits_for(metadata(**values)))
+
+        promo = {"Set": "Black Star Promos - Mega Evolution MEP EN - English", "Serial Number": "023",
+                 "Card Name": "Mega Charizard X ex", "Year": "2025",
+                 "Parallel": "Mega Charizard X ex Ultra Premium Collection (Holo)"}
+        key, sale = qualify(promo)
+        self.assertEqual((key, sale["dexId"], sale["finish"]), ("en.mep23.cgc.9", "mep-023", "holofoil"))
+        for field, value in (("Card Name", "Mega Charizard Y ex"), ("Year", "2024"), ("Grading Company", ""),
+                             ("Parallel", "Ultra Premium Collection"), ("Parallel", promo["Parallel"] + " Jumbo"),
+                             ("Set", promo["Set"].replace("English", "French")), ("Serial Number", "023/132"),
+                             ("Serial Number", "SVP023"), ("Subset", "Staff"), ("Authenticated", "false")):
+            self.assertIsNone(qualify({**promo, field: value}), (field, value))
+        # A product with a full-size and a jumbo copy is insufficient evidence.
+        self.assertIsNone(qualify({**promo, "Set": "Pokemon Svp EN-SV Black Star Promo", "Card Name": "Victini",
+                                   "Serial Number": "208", "Parallel": "Unova Victini Illustration Collection"}))
+        tins = {"Set": "Pokemon SM Black Star Promo", "Serial Number": "SM211", "Card Name": "Charizard GX",
+                "Year": "2019", "Parallel": "Hidden Fates Tins", "Grading Company": "PSA"}
+        self.assertEqual(qualify(tins)[1]["regularProduct"], "197874")
+        self.assertIsNone(qualify({**tins, "Parallel": "Hidden Fates Collection—Charizard-GX"}))
+
+    def test_catalog_keeps_pattern_codes_and_japanese_suffixes(self):
+        def qualify(changes):
+            return sales.card_identity(sales.traits_for(metadata(**changes)))
+
+        gem = {"Set": "Gem Pack Volume 2 - CBB2C - Simplified Chinese", "Card Name": "Umbreon",
+               "Year": "2025", "Parallel": "Stars Holo", "Serial Number": "06 05"}
+        key, row = qualify(gem)
+        self.assertEqual((key, row["special"], row["number"]), ("zh-cn.gpb605.cgc.9", "stars", "0605/15"))
+        for diff in ({"Serial Number": "06"}, {"Serial Number": "0605/14"}, {"Serial Number": "605"},
+                     {"Parallel": "Master Ball Reverse Holo"}, {"Set": gem["Set"].replace("2", "1")}):
+            self.assertIsNone(qualify({**gem, **diff}), diff)
+        jp = {"Set": "Scarlet & Violet Promos - Japanese", "Serial Number": "197/SV-P",
+              "Card Name": "Pikachu", "Year": "2024", "Parallel": "Gym Participation"}
+        self.assertEqual(qualify(jp)[0], "ja.jsvp197.cgc.9")
+        for number in ("197/MP", "197/165", "P197", "197/SV-P/2"):
+            self.assertIsNone(qualify({**jp, "Serial Number": number}))
+        self.assertIsNone(qualify({**jp, "Parallel": "Base"}))
+
+    def test_catalog_exclusives_only_match_their_specific_printing(self):
+        def qualify(values):
+            return sales.card_identity(sales.traits_for(metadata(**values)))
+
+        event = {"Set": "Temporal Forces - TEF EN - English", "Serial Number": "051/162",
+                 "Card Name": "Pikachu", "Year": "2026", "Parallel": "Pokémon Day Collection (Cosmos Holo)"}
+        key, sale = qualify(event)
+        self.assertEqual((key, sale["year"], sale["setYear"], sale["finish"]),
+                         ("en.sku673358.cgc.9", 2026, 2024, "cosmos_holofoil"))
+        for diff in ({"Serial Number": "051/163"}, {"Year": "2024"}, {"Parallel": "Pokemon Day 2025"},
+                     {"Subset": "Promo"}, {"Card Name": "Pikachu ex"}, {"Set": "Temporal Forces - Japanese"}):
+            self.assertIsNone(qualify({**event, **diff}), diff)
+        promo = {"Set": "Pokemon Svp EN-SV Black Star Promo", "Card Name": "Tornadus",
+                 "Serial Number": "210", "Parallel": "White Flare Pokemon Center Elite Trainer Box",
+                 "Year": "2025", "Grading Company": "PSA"}
+        self.assertEqual(qualify(promo)[0], "en.sku644836.psa.9")
+        self.assertEqual(qualify({**promo, "Parallel": "White Flare Elite Trainer Box"})[0], "en.svp210.psa.9")
+        self.assertIsNone(qualify({**promo, "Parallel": "White Flare Pokemon Center Elite Trainer Box (Jumbo)"}))
+
+    def test_box_promo_needs_the_named_product_and_consistent_surface(self):
+        for series, number, name, year, label, sku in (
+            ("Pokemon Sword & Shield Brilliant Stars", "056", "Mewtwo-Holo", "2022", "Mew V Box", "478252"),
+            ("Pokemon Mew EN-151", "063", "Abra", "2023", "Alakazam EX Box", "520727"),
+        ):
+            event = {"Set": series, "Card Name": name, "Serial Number": number, "Year": year, "Parallel": label,
+                     "Grading Company": "PSA", "The Grade": "NM-MT 8"}
+            key, card = sales.card_identity(sales.traits_for(metadata(**event)))
+            self.assertEqual((key, card["finish"]), ("en.sku" + sku + ".psa.8", "cosmos_holofoil"))
+            for diff in ({"Parallel": label + " Jumbo"}, {"Parallel": label + " Promo"},
+                         {"Card Name": "FA/" + name}, {"Serial Number": number + "/999"}):
+                self.assertIsNone(sales.card_identity(sales.traits_for(metadata(**{**event, **diff}))), diff)
+
+    def test_beckett_edition_never_guessed_and_rarity_must_agree(self):
+        def qualify(**changes):
+            card = {"Set": "Pokemon Team Rocket 1st Edition", "Card Name": "Dark Charizard HOLO R",
+                    "Year": "2000", "Serial Number": "4", "Parallel": "", "Grading Company": "Beckett",
+                    "The Grade": "GEM MINT 9.5", "Gemrate Grade": "g9_5", **changes}
+            return sales.card_identity(sales.traits_for(metadata(**card)))
+
+        key, row = qualify()
+        self.assertEqual((key, row["edition"], row["name"], row["number"]),
+                         ("en.4.bgs.9.5", "first_edition", "Dark Charizard", "4/82"))
+        for field, value in (("Set", "Pokemon Team Rocket"), ("Card Name", "Dark Charizard UR"),
+                             ("Parallel", "Reverse Holo"), ("Serial Number", "4/83"), ("Subset", "Base"),
+                             ("Grading Company", "CGC"), ("Gemrate Grade", "g10p")):
+            self.assertIsNone(qualify(**{field: value}), (field, value))
+        key, jp = qualify(**{"Set": "Pokemon Card Game Sword & Shield VSTAR Universe High Class Expansion Japanese",
+                             "Serial Number": "246", "Card Name": "Elesa's Sparkle SR", "Year": "2022"})
+        self.assertEqual((key, jp["language"], jp["number"]), ("ja.246.bgs.9.5", "ja", "246/172"))
+
 
 if __name__ == "__main__":
     unittest.main()
