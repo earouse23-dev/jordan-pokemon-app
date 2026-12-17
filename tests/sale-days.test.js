@@ -104,3 +104,42 @@ test("catalog-backed archival descriptors never erase another printing, year or 
     assert.deepEqual(output[0]?.series,{"PSA 9":[["2026-12-01",10011,1]]},name);
   }
 });
+
+test("sale-day archives require the exact release, labels and edition despite printing shorthand", () => {
+  const card={...source,name:"Charizard [1st Edition] #4",tcgplayer_id:"106999",set_name:"Pokemon Base Set"};
+  const target=identifyTrend(card);
+  const facts={"english/base-set":{era:"Original Series", rarities:{4:"Holo Rare"},
+    cards:{4:{name:"Charizard",stage:"Stage2",hp:120}}}};
+  const base="1999 Pokemon Charizard Base Set 1st Edition Shadowless Holo 4/102";
+  const accepts=(title,extra={})=>{
+    const row=receipt(1,{title,...extra});
+    const {counts}=saleDays([{...card,count:1,sales:[row]}],[{...approved,key:target.key}],now,facts);
+    return Boolean(counts.graded || counts.raw);
+  };
+  assert.equal(target.variant,"first-edition-holo");
+  assert.ok(accepts(base+" PSA 10"));
+  assert.ok(accepts(base+" Stage 2 120 HP PSA 10"));
+  assert.ok(accepts(base+" 120HP Ungraded",{grade:null,grader:null}));
+  for (const title of [base.replace("1st Edition",""),base.replace("1st Edition","Unlimited"),
+      base.replace("Base Set","Base Set 2"),base.replace("4/102","4/130"),
+      base.replace("1999","2000"),base+" 90HP",base+" Stage 1",base+" Unlimited",
+      base+" Japanese",base+" Reprint",base+" Signed",base+" BGS 10",base+" RAW"]) {
+    assert.equal(accepts(title+" PSA 10"),false,title);
+  }
+  assert.equal(accepts(base+" 120HP PSA 9"),false);
+  assert.equal(accepts(base+" PSA 10",{grade:null,grader:null}),false);
+  assert.equal(accepts(base+" 120HP PSA 10"),true);
+  facts["english/base-set"].cards[4].name="Blastoise";
+  assert.equal(accepts(base+" 120HP PSA 10"),false);
+  assert.equal(datedKey,"market-days:v2:english/evolving-skies/215/holo");
+});
+
+test("retail descriptors do not erase mismatched numbers, grades or prints",()=>{
+  for (const title of ["Pokémon Company Umbreon VMAX Alt FA Evolving Skies 215/203",
+      "Nintendo Umbreon VMAX Evolving Skies Alternative Art 215/203", raw+" Pokemon Card Game"]) {
+    const accepts=text=>build([receipt(1,{title:text+" PSA 10"})]).counts.graded===1;
+    assert.ok(accepts(title),title);
+    for(const extra of [" 215/210"," JP"," PSA 9"," Lot"," Gold"," Reverse Holo"," Replica"])
+      assert.equal(accepts(title+extra),false,extra);
+  }
+});

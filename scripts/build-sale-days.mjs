@@ -63,8 +63,45 @@ function confirmedGrade(row) {
 
 // Drop only descriptors corroborated by the verified catalog or an exact
 // alias. Never erase a conflicting set, collector number, year or grade.
-function normalizeTitle(value, p, facts, rarity) {
+function normalizeTitle(value, p, facts, rarity, v, label) {
   let text = value;
+  // Preserve both edition anchors. Only the English Base Set First Edition
+  // Charizard is known here to also carry the shadowless design.
+  if (p.set === "english/base-set" && p.number === "4/102" && v === "first-edition-holo" &&
+      /\b(?:first|1st)[ -]*(?:ed|edition)\b/i.test(text) && /\b(?:base set|1999 pok[eé]mon game|4\/102)\b/i.test(text) &&
+      !/\b(?:unlimited|base set (?:2|ii)|fourth|4th|2000|uk)\b/i.test(text)) {
+    text = text.replace(/\bshadowless\b/gi, " ");
+  }
+  if (p.set === "english/twilight-masquerade" && /\btwilight\s+masquerade\b/i.test(text))
+    text = text.replace(/\btwm\b/gi," ");
+  if (p.set === "japanese/eevee-heroes" && /\beevee\s+heroes\b/i.test(text))
+    text = text.replace(/\bs6a\b/gi," ");
+  if (p.set === "english/skyridge" && p.number === "146/144" && /\bskyridge\b/i.test(text))
+    text = text.replace(/\bsecret\b/gi," ");
+  if (facts.era === "EX Ruby & Sapphire") text = text.replace(/\bvintage\b/gi," ");
+  if (label === "RAW") text = text.replace(/\b(?:ungraded|raw)\b/gi," ");
+  text = text.replace(/\bpok[eé]mon company\b/gi,"Pokemon").replace(/\bnintendo\b/gi," ");
+  const cardFacts = facts.cards?.[p.card];
+  // "HP" alone can mean a heavily played card. Accept a numeric HP or
+  // evolution stage only when this exact printing confirms the number.
+  if (cardFacts?.name && p.names.some(n => n.toLowerCase() === cardFacts.name.toLowerCase())) {
+    if (Number.isSafeInteger(cardFacts.hp) && cardFacts.hp > 0 && cardFacts.hp <= 1000) {
+      text = text.replace(new RegExp("\\b" + cardFacts.hp + "\\s*HP\\b","gi")," ");
+    }
+    if (/^Stage[12]$/.test(cardFacts.stage))
+      text = text.replace(new RegExp("\\bstage\\s*" + cardFacts.stage.at(-1) + "\\b","gi")," ");
+  }
+  text = text.replace(/\bpok[eé]mon\s+(?:trading\s+)?card\s+game\b/gi,"Pokemon");
+  if (/\b(?:Secret|Ultra|Hyper) Rare/i.test(rarity) && facts.era === "Sword & Shield")
+    text = text.replace(/\b(?:full\s+alt|alternative)\s+art\b|\balt\s+fa\b/gi," ");
+  if (p.set === "english/burning-shadows" && p.card === "150" && rarity === "Rainbow Rare" &&
+      /\bburning\s+shadows\b/i.test(text))
+    text = text.replace(/\bhyper\s+rare\b/gi," ");
+  if (v.startsWith("unlimited-")) text = text.replace(/\bunlimited\s+edition\b/gi,"Unlimited");
+  if (label.startsWith("PSA ") && !/\b(?:CGC|BGS|SGC|TAG|ACE|HGA)\b/i.test(text)) {
+    if (label === "PSA 6") text = text.replace(/\bex[ -]mt\b/gi," ");
+    if (label === "PSA 8") text = text.replace(/\bnm[ -/]mt\b/gi," ");
+  }
   for (const code of facts.codes || []) {
     text = text.replace(new RegExp("\\b" + code.replace(/\d+$/, n => "0*" + Number(n)) + "\\b", "gi"), " ");
   }
@@ -87,10 +124,10 @@ function normalizeTitle(value, p, facts, rarity) {
     text = text.replace(/\bfire\s*red\s*(?:&|and|\/)?\s*leaf\s*green\b/gi,"FireRed LeafGreen");
   if (p.set === "english/burning-shadows" && p.number === "150/147" && rarity === "Rainbow Rare" &&
       /\bburning\s+shadows\b/i.test(text))
-    text = text.replace(/\b(?:sm|secret|full\s+art)\b/gi," ");
+    text = text.replace(/\b(?:sm|secret|fa|full\s+art)\b/gi," ");
   if (p.set === "english/plasma-storm" && p.number === "136/135" && rarity === "Ultra Rare" &&
       /\bplasma\s+storm\b/i.test(text))
-    text = text.replace(/\b(?:black\s*(?:&|and)\s*white|bw|secret|shiny)\b/gi," ");
+    text = text.replace(/\b(?:black\s*(?:&|and)\s*white|b\s*&\s*w|bw|secret|shiny)\b/gi," ");
   if (p.set === "english/skyridge" && p.card === "146")
     text = text.replace(/\bcrystal(?: type)?\b/gi," ");
   if (p.set === "japanese/movie-commemoration-vs-pack-sky-splitting-deoxys")
@@ -103,6 +140,12 @@ function matches(target, row, label, facts) {
   const text = row.title.normalize("NFKC");
   if (/\b(?:lot|pair|box|packs?|bundle|playset|assorted|case|collection|signed|autograph|custom|replica|reprint|promos?|proxy|prerelease|staff|stamp(?:ed)?|league|error|jumbo|misprint|altered|damaged|dmg|pieces|cards?\s+only|reverse|rev\.?\s*holo|perfect|wrong|qualifier|OC|MC|ST|MK|PD)\b|\b(?:\d+\s*x|x\s*\d+)\b|\d\s*[\+&]\s*\d|[<>]/i.test(text))
     return false;
+  // The word "gold" may refer to the border of Plasma Storm #136.
+  // It must not turn a metal copy or a different foil into a regular sale.
+  if (/\b(?:metal|golden|gold\s*star|gold\s+plated|facsimile|orica|counterfeit|sticker)\b/i.test(text) ||
+      (/\bgold\b/i.test(text) && !(p.set === "english/plasma-storm" && p.card === "136" && label !== "RAW" &&
+        /\bplasma\s+storm\b/i.test(text))) ||
+      (/\brainbow\b/i.test(text) && facts?.rarities?.[p.card] !== "Rainbow Rare")) return false;
   if (p.language === "ja" && !/\b(?:jp|jpn|japanese)\b/i.test(text)) return false;
   const edition = v.startsWith("first-edition-") ? "first_edition" :
     v.startsWith("shadowless-") ? "shadowless" : "unlimited";
@@ -121,7 +164,7 @@ function matches(target, row, label, facts) {
   if (!saleMatchesLookup(sale, lookup)) return false;
   const [number,total] = p.number.split("/");
   const rarity = facts?.rarities?.[p.card] || "";
-  if (facts) sale.title = normalizeTitle(text,p,facts,rarity);
+  if (facts) sale.title = normalizeTitle(text,p,facts,rarity,v,label);
   // Only remove these compact condition codes directly after the matching
   // number and grader. EX and EX-MT can also be part of a card name.
   if (company && /^[1-9]$/.test(grade)) {
@@ -206,7 +249,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!output || resolve(output).startsWith(process.cwd() + sep))
     throw new Error("Write the chart batch to a new private path outside the checkout");
   const facts = await readFile(metadata);
-  if (createHash("sha256").update(facts).digest("hex") !== "034811ed9c5cf5ddab9ae3386146ec1d777f2a06d0b879ae13375bd8412164fc")
+  if (createHash("sha256").update(facts).digest("hex") !== "136f4206970c434c898b75572f5dbbbf3a19f835553c214d63bb26d78d932202")
     throw new Error("Unreviewed matching metadata");
   const read = async file => JSON.parse(await readFile(file, "utf8"));
   const result = saleDays(await read(pages), await read(approved), Date.now(), JSON.parse(facts));

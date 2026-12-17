@@ -11,7 +11,7 @@ import { portfolioPricingKey, compactPortfolioView } from "../../lib/portfolio-v
 import { collectibleIdentitySnapshot } from "../../lib/identity.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=135";
+const appUrl = "/app.js?v=136";
 const soldEvidenceRequest = url => url.pathname === "/api/sales" && url.searchParams.get("phase") !== "population";
 const ownerId = "11111111-1111-4111-8111-111111111111";
 const copyIds = {
@@ -183,7 +183,7 @@ test("CLIENT-05I form saves to disposable database and fresh browser login reope
     noncriticalErrors: 0,
   };
   const routePage = async (target) => {
-    await target.route("**/app.js?v=135", (route) =>
+    await target.route("**/app.js?v=136", (route) =>
       route.fulfill({
         contentType: "application/javascript",
         body: instrumentedApp,
@@ -503,7 +503,7 @@ function gradedCopy(key, { sold = false } = {}) {
 }
 
 async function setup(page, { soldB = false, onSale } = {}) {
-  await page.route("**/app.js?v=135", (route) =>
+  await page.route("**/app.js?v=136", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -2444,7 +2444,7 @@ test("slab history switches from weekly sale medians to daily prices without ref
   expect(weekly.interpolation).toBe("monotone");
   expect(weekly.radius).toEqual([0, 0, 0, 0, 2.5]);
   expect(weekly.tooltip[1]).toBe("Weekly median · 5 sales");
-  await expect(chart.locator(".history-interval-key")).toHaveText("41 days between recorded sales");
+  await expect(chart.locator(".history-interval-key")).toHaveText("40 days without a record");
   await chart.locator("canvas").evaluate(el => el.scrollIntoView({block: "center"}));
   // Check the actual stroke at three positions independent of rasterization.
   // Also sample Chromium pixels and retain a WebKit render for visual review.

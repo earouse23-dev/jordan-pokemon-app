@@ -8928,6 +8928,34 @@ body[data-ui-theme="mica"] #appShell #cardPriceHistory .history-coverage {
   align-items: center;
   gap: 6px 16px;
 }
+body[data-ui-theme="mica"] #appShell #cardPriceHistory .history-coverage :is(a, [data-history-daily]) {
+  display: inline-flex;
+  align-items: center;
+  color: var(--pine);
+  min-height: 44px;
+  line-height: 1.35;
+  text-underline-offset: .22em;
+  font-size: .8125rem;
+}
+body[data-ui-theme="mica"] #appShell #cardPriceHistory [data-history-daily] {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-weight: 600;
+}
+body[data-ui-theme="mica"] #appShell #cardPriceHistory .history-coverage a {
+  color: var(--muted);
+  margin-inline-start: auto;
+}
+@media (max-width: 44rem) {
+  body[data-ui-theme="mica"] #appShell #cardPriceHistory .history-coverage:has(a) {
+    column-gap: 12px;
+    row-gap: 0;
+    justify-content: space-between;
+  }
+  body[data-ui-theme="mica"] #appShell #cardPriceHistory .history-coverage a { margin-inline-start: 0; }
+}
+#selectedHistory:has(.history-coverage a) .history-earlier > a { display: none; }
 .history-interval-key { display: inline-flex; align-items: center; gap: 6px; }
 .history-interval-key::before {
   content: "";

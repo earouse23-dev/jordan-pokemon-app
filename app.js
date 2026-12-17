@@ -1,5 +1,5 @@
 import { SCAN_PERMISSION, cloudPermission, withoutPhotoMetadata } from "./lib/cloud-scan.js";
-import { marketBucket, matchingMarketSales, combineSaleHistory, marketName, marketReferenceKey, matchingReferences, guidePrintings, matchedGuideTracks, matchedRawStart, trendLabel, matchedTrend, saleCalendar } from "./lib/market-sales.js";
+import { marketBucket, matchingMarketSales, combineSaleHistory, marketName, marketReferenceKey, matchingReferences, guidePrintings, matchedGuideTracks, matchedRawStart, trendLabel, matchedTrend, saleCalendar, extendGradedHistory } from "./lib/market-sales.js";
 import auctionReferences from "./lib/auction-references.json" with { type: "json" };
 import { readGuideHistory, guideTrend } from "./lib/guide-history.js";
 import { savedPsaCopy, legacyDeckPrinting, standardLegacyHolo } from "./lib/psa-label.js";
@@ -22,7 +22,7 @@ import {
   replaceRequiredCapture,
 } from "./lib/grading-capture.js";
 import { normalizeCardImageSource } from "./lib/image-source.js";
-import { auctionHistoryDays, cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath, MAX_SALE_CHART_GAP, guideChart, closestGuideDay, historyPeriods, historyCutoff } from "./lib/price-history.js";
+import { auctionHistoryDays, saleDayView, cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath, MAX_SALE_CHART_GAP, guideChart, closestGuideDay, historyPeriods, historyCutoff } from "./lib/price-history.js";
 import {
   money,
   calculateTotals,
@@ -549,6 +549,7 @@ const state = {
   gradingResearchConsent: false,
   gradingMode: "full",
   chartRange: "all",
+  showDailyPrices: false,
   businessRange: "90d",
   trade: {
     give: [],
@@ -3110,7 +3111,7 @@ function bindMarketTrend(panel, ref, view) {
 
 const historySources = new WeakMap();
 
-function bindProductGuide(chart, ref, view, onReturn, currentHistory) {
+function bindProductGuide(chart, ref, view, onReturn, currentHistory, onDays) {
   historySources.set(chart, view);
   const guide = chart.querySelector(".product-guide");
   const body = guide.querySelector("[data-product-guide]");
@@ -3181,26 +3182,32 @@ function bindProductGuide(chart, ref, view, onReturn, currentHistory) {
     if (source === "raw") void load();
     else if (source === "trend" && !redrawTrend) {
       redrawTrend = bindMarketTrend(trend, ref, view.trend);
-    } else if (returnToSales) onReturn();
+    } else if (returnToSales) {
+      onReturn();
+      if (trend) void reveal();
+    }
     if (source === "trend" && ref.receipts) ref.syncDaily?.();
     dates();
   }
   for (const button of buttons) button.onclick = () => show(button.dataset.historySource);
   show(view.source);
 
-  // On All, surface the earlier record even when the user hasn't tried
-  // the extra tab. This read is anonymous and cannot trigger discovery.
+  // Anonymous cache read only. Keep daily sale statistics distinct from
+  // rolling estimates, which stay on the comparison tab.
   if (!trend) return;
+  const canPreview = () => sales.isConnected && !sales.hidden &&
+    (state.chartRange === "all" || ref.track !== "RAW") && !sales.querySelector(".history-earlier");
   const reveal = async () => {
-    if (!sales.isConnected || sales.hidden || state.chartRange !== "all" || sales.querySelector(".history-earlier")) return;
+    if (!canPreview()) return;
     const data = await readTrend(ref, ref.track, true);
-    if (!sales.isConnected || sales.hidden || state.chartRange !== "all" || sales.querySelector(".history-earlier")) return;
+    if (!canPreview()) return;
+    const series = matchedTrend(ref.selection, data, ref.track);
+    view.rawStart = matchedRawStart(ref.selection, data?.raw);
+    if (!series) return dates();
+    if (ref.track !== "RAW" && series.daily.length) onDays(series.daily);
+    if (state.chartRange !== "all") return dates();
     const existing = currentHistory();
     const first = existing.reduce((min, row) => Math.min(min, Date.parse(row.recordedAt) || Infinity), Infinity);
-    const rawStart = matchedRawStart(ref.selection, data?.raw);
-    const series = matchedTrend(ref.selection, data, ref.track);
-    view.rawStart = rawStart;
-    if (!series) return dates();
     const {points} = series;
     const daily = trendSaleDays(ref, ref.track, series);
     const moreDays = daily.length >= 2 && daily.length > new Set(existing.map(r => r.recordedAt.slice(0,10))).size;
@@ -3993,10 +4000,15 @@ function bindHistoryRange(root, id, change) {
   };
 }
 
+function detailChartModel(item, history, range) {
+  const model = displayHistoryCurrency(cardPriceHistoryWindow(item, history, range), displayCurrency(), lastValidatedFxRate);
+  return saleDayView(model, state.showDailyPrices);
+}
+
 function renderInteractiveHistory(item, currentPrice = item.price, history = historyForItem(item)) {
   const periods = historyPeriods(history);
   const range = periods.some(([id]) => state.chartRange === id) ? state.chartRange : "all";
-  const model = displayHistoryCurrency(cardPriceHistoryWindow(item, history, range), displayCurrency(), lastValidatedFxRate);
+  const model = detailChartModel(item, history, range);
   const supportedCurrency = ["USD", "EUR"].includes(model.nativeCurrency);
   if (model.conversionUnavailable && supportedCurrency && state.displayFxStatus === "ready" && !usableFxRate(lastValidatedFxRate)) state.displayFxStatus = "idle";
   if (model.conversionUnavailable && supportedCurrency && state.displayFxStatus === "idle") void loadDisplayFx();
@@ -4037,20 +4049,27 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
   const saleCount = dailySales ? points.reduce((sum, point) => sum + (point.saleCount || 1), 0) : 0;
   const trendLabel = model.rollingPoints ? "14-day median" : model.weeklyPoints ? "Weekly median" : "";
   const historyIncomplete = dailySales ? item.hasMore === true : ["partial", "unavailable", "error"].includes(item.historyStatus);
-  const salesCoverage = saleCount ? `${trendLabel ? trendLabel + " · " : ""}${saleCount} recorded ${saleCount === 1 ? "sale" : "sales"}` : "";
+  const extraDays = points.filter(point => point.summarySource === "pokeinvest");
+  const attribution = extraDays.length ? '<a href="https://www.pokeinvest.io" target="_blank" rel="noopener noreferrer">Prices by PokeInvest</a>' : "";
+  const salesCoverage = extraDays.length ? `${model.dailyAverage ? "7-day average" : "Daily median"} · ${points.length} sale dates` : saleCount ? `${trendLabel ? trendLabel + " · " : ""}${saleCount} recorded ${saleCount === 1 ? "sale" : "sales"}` : "";
+  const switchView = model.canShowDaily ? `<button type="button" data-history-daily aria-controls="positionChart">${model.dailyAverage ? "Show daily prices" : "Show 7-day average"}</button>` : "";
   const comparisonDates = dailySales && points.length > 1
     ? `${shortPortfolioDate(points[0].recordedAt, true)} → ${shortPortfolioDate(points.at(-1).recordedAt, true)}` : "";
   const intervalKey = model.intervals.length
     ? `<span class="history-interval-key">${model.intervals.length === 1
-      ? `${model.intervals[0].days} days between recorded sales`
-      : `${model.intervals.length} intervals over 30 days`}</span>` : "";
-  const rows = (dailySales ? model.observations : points).map(point => {
+      ? `${model.intervals[0].days - 1} days without a record`
+      : `${model.intervals.length} gaps of 30+ days`}</span>` : "";
+  const records = extraDays.length ? model.observations.concat(extraDays).sort((a,b) => a.x - b.x) :
+    dailySales ? model.observations : points;
+  const rows = records.map(point => {
     const dayOnly = dailySales && point.recordedAt?.length === 10;
     const date = dayLabel.format(dayOnly ? Date.parse(point.recordedAt) : point.x);
     const time = dayOnly ? "" : ` <small>${esc(timeLabel.format(point.x))}</small>`;
     const settlement = point.settledAmount ? ` <small>· ${esc(point.settledAmount)} ${esc(point.settledCurrency)}</small>` : "";
     const native = point.nativeCurrency !== currency ? ` <small>· original ${money(point.nativeAmount, point.nativeCurrency)}</small>` : "";
-    return `<tr><td>${esc(date)}${time}</td><td>${esc(point.provider || "Recorded source")}</td><td><strong>${money(point.amount, currency)}</strong>${settlement}${native}</td></tr>`;
+    const source = point.summarySource === "pokeinvest" ?
+      `PokeInvest · daily median · ${point.saleCount} ${point.saleCount === 1 ? "sale" : "sales"}` : point.provider || "Recorded source";
+    return `<tr><td>${esc(date)}${time}</td><td>${esc(source)}</td><td><strong>${money(point.amount, currency)}</strong>${settlement}${native}</td></tr>`;
   }).join("");
   const purchaseRows = model.purchases.map(({ x, y, transaction }) => {
     const time = transaction.date?.length === 10 ? "" : `, ${timeLabel.format(x)}`;
@@ -4065,12 +4084,12 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
     ? `<div class="single-sale-day"><span>${esc(shortPortfolioDate(points[0].recordedAt, true))}</span><strong>${money(points[0].amount, currency)}</strong><small>${saleCount === 1 ? "1 sale" : `Median of ${saleCount} sales`}${historyIncomplete ? " · History incomplete" : ""}</small></div>`
     : insufficientHistory
     ? '<p class="unavailable-panel" role="status">One price recorded. A trend needs two.</p>'
-    : `<div class="chart-wrap"><canvas id="positionChart" role="img" aria-label="${esc(context)} ${trendLabel ? trendLabel.toLowerCase() + " sale prices" : "recorded prices"} over time. Dated values are available below."></canvas></div>`;
+    : `<div class="chart-wrap"><canvas id="positionChart" role="img" aria-label="${esc(context)} ${model.dailyAverage ? "7-day average of daily medians" : trendLabel ? trendLabel.toLowerCase() + " sale prices" : "recorded prices"} over time. Dated values are available below."></canvas></div>`;
   return `<div class="card-price-history" id="cardPriceHistory" data-item="${esc(itemKey)}"><div class="detail-section-head history-chart-head"><div><h2>Price history</h2>${summary.change !== null ? `<div class="history-period-change" data-direction="${summary.change < 0 ? "down" : "up"}"><strong>${change}</strong>${comparisonDates ? `<span>${esc(comparisonDates)}</span>` : ""}</div>` : ""}</div>${controls}</div>${points.length ? chart : `<div class="unavailable-panel" role="status">${emptyCopy}</div>`}
-    ${points.length ? `${singleDay ? "" : `<small class="history-coverage">${salesCoverage || `Available from ${esc(shortPortfolioDate(points[0].recordedAt, true))}`}${historyIncomplete ? " · History incomplete" : ""}${intervalKey ? " " + intervalKey : ""}</small>`}
+    ${points.length ? `${singleDay ? (attribution ? `<small class="history-coverage">${attribution}</small>` : "") : `<small class="history-coverage">${salesCoverage || `Available from ${esc(shortPortfolioDate(points[0].recordedAt, true))}`}${historyIncomplete ? " · History incomplete" : ""}${switchView}${intervalKey ? " " + intervalKey : ""}${attribution}</small>`}
     <details class="history-values" data-detail-tool="history-values"><summary>View dated prices</summary>
-    <div class="history-summary"><div><span>Change in this range</span><strong>${change}</strong></div><div><span>${dailySales ? "Average daily median" : "Average recorded price"}</span><strong>${money(summary.average, currency)}</strong></div><div><span>Lowest to highest</span><strong>${money(summary.low, currency)}–${money(summary.high, currency)}</strong></div><div><span>Days with prices</span><strong>${summary.days}</strong></div></div>
-    <p class="chart-context">${esc(item.variant || "Matching version")} · ${esc(context)} · ${esc(currency)}. ${dailySales ? `${model.rollingPoints ? "Each point shows the median of sales on that day and the preceding 13 days within this range." : (model.weeklyPoints ? "Weekly" : "Daily") + " median of recorded sales."}${intervalKey ? " Light lines connect sales more than 30 days apart. No prices were recorded in between." : ""}` : "Recorded prices only. The line connects available records."} Dates in UTC.${model.rateRef ? ` Display conversion uses ECB rate ${lastValidatedFxRate.effectiveDate}, not historical exchange rates.` : model.conversionUnavailable ? ` Showing original ${esc(currency)} records; display conversion is unavailable. <button type="button" data-retry-history-fx>Retry conversion</button>` : ""}</p>${purchases}
+    <div class="history-summary"><div><span>${model.dailyAverage ? "Change in 7-day average" : "Change in this range"}</span><strong>${change}</strong></div><div><span>${dailySales ? "Average daily median" : "Average recorded price"}</span><strong>${money(summary.average, currency)}</strong></div><div><span>Lowest to highest</span><strong>${money(summary.low, currency)}–${money(summary.high, currency)}</strong></div><div><span>Days with prices</span><strong>${summary.days}</strong></div></div>
+    <p class="chart-context">${esc(item.variant || "Matching version")} · ${esc(context)} · ${esc(currency)}. ${dailySales ? `${model.dailyAverage ? "Each price is the average of daily medians on this date and the preceding six days. Each date with sales counts once. The table shows the underlying records." : model.rollingPoints ? "Each point shows the median of sales on that day and the preceding 13 days within this range." : (model.weeklyPoints ? "Weekly" : "Daily") + " median of recorded sales."}${extraDays.length ? " On dates without individual receipts, the chart uses the PokeInvest daily median for this grade." : ""}${intervalKey ? " Light lines cross gaps of at least 30 days with no recorded price." : ""}` : "Recorded prices only. The line connects available records."} Dates in UTC.${model.rateRef ? ` Display conversion uses ECB rate ${lastValidatedFxRate.effectiveDate}, not historical exchange rates.` : model.conversionUnavailable ? ` Showing original ${esc(currency)} records; display conversion is unavailable. <button type="button" data-retry-history-fx>Retry conversion</button>` : ""}</p>${purchases}
     <div class="history-table-scroll" tabindex="0" role="region" aria-label="Recorded prices"><table><caption>Recorded matching prices in ${esc(currency)} · dates in UTC</caption><thead><tr><th scope="col">Date</th><th scope="col">Source</th><th scope="col">Price</th></tr></thead><tbody>${rows}</tbody></table></div>${purchaseRows ? `<ul class="history-purchases">${purchaseRows}</ul>` : ""}</details>` : ""}</div>`;
 
 }
@@ -4336,28 +4355,35 @@ async function mountPriceChart(item, history = historyForItem(item)) {
   if (retryFx) retryFx.onclick = () => void loadDisplayFx();
   // Bind before loading Chart.js, including empty ranges, so controls never wait
   // on the chart download and an empty view can always recover.
-  bindHistoryRange(root, "cardHistoryRange", range => {
+  const repaint = range => {
     const tableOpen = $(".history-values", root)?.open;
     state.chartRange = range;
     root.outerHTML = renderInteractiveHistory(item, item.price, history);
     const next = $("#cardPriceHistory");
     if (tableOpen && $(".history-values", next)) $(".history-values", next).open = true;
     void mountPriceChart(item, history);
-  });
+  };
+  bindHistoryRange(root, "cardHistoryRange", repaint);
+  const dailyToggle = $("[data-history-daily]", root);
+  if (dailyToggle) dailyToggle.onclick = () => {
+    state.showDailyPrices = !state.showDailyPrices;
+    repaint(state.chartRange);
+    $("#cardPriceHistory [data-history-daily]")?.focus({preventScroll:true});
+  };
   const canvas = $("#positionChart", root);
   const collapsedPrices = canvas?.closest('[data-detail-tool="prices"]');
   if (!canvas || canvas.closest("#selectedHistory[hidden]") || (collapsedPrices && !collapsedPrices.open)) return;
   historyChartContext.set(canvas, { item, history });
-  const model = displayHistoryCurrency(cardPriceHistoryWindow(item, history, state.chartRange), displayCurrency(), lastValidatedFxRate);
+  const model = detailChartModel(item, history, state.chartRange);
   const styles = getComputedStyle(document.body);
   const accent = styles.getPropertyValue("--history-stroke").trim() || "#087455";
   const muted = styles.getPropertyValue("--muted").trim() || "#7a746a";
   const line = styles.getPropertyValue("--line").trim() || "#ded8cc";
   const paper = styles.getPropertyValue("--paper").trim() || "#faf7ef";
   const dailySales = model.points.some(point => point.granularity === "daily_median");
-  const grouped = model.rollingPoints || model.weeklyPoints;
+  const grouped = model.dailyAverage || model.rollingPoints || model.weeklyPoints;
   const plot = grouped || model.points;
-  const trendLabel = model.rollingPoints ? "14-day median" : "Weekly median";
+  const trendLabel = model.dailyAverage ? "7-day average" : model.rollingPoints ? "14-day median" : "Weekly median";
   const data = [];
   const breaks = new Set(model.intervals.map(interval => interval.rightIndex));
   for (const [index, point] of plot.entries()) {
@@ -4472,6 +4498,8 @@ async function mountPriceChart(item, history = historyForItem(item)) {
               const end = shortPortfolioDate(new Date(context.parsed.x).toISOString(), true);
               if (!grouped) return end;
               const point = context.raw.point;
+              if (model.dailyAverage) return [end, `7-day average · ${point.count} ${point.count === 1 ? "day" : "days"} with sales`,
+                `Daily median · ${money(point.daily,model.currency)}`];
               const start = shortPortfolioDate(new Date(point.windowStart ?? point.start).toISOString(), true);
               return [start === end ? end : `${start} – ${end}`, `${trendLabel} · ${point.saleCount} ${point.saleCount === 1 ? "sale" : "sales"}`];
             },
@@ -11257,8 +11285,40 @@ function renderDetail() {
 
     ${owned ? collectionAttachmentMarkup(item) : ""}</div>
     <p class="legal-copy">Prices are estimates.</p>`;
+  let receiptHistory = detailHistory;
+  let archiveDays;
+  let mountedWithMarket = false;
+  // Both archives arrive independently. Always rebuild from the original
+  // transactions so late receipts take precedence on their actual day.
+  function redrawHistory() {
+    const next = extendGradedHistory(receiptHistory, archiveDays);
+    const root = detailRoot.querySelector("#cardPriceHistory");
+    if (!root || next === detailHistory) return;
+    detailHistory = next;
+    const current = document.activeElement;
+    const rangeFocus = root.contains(current) && current.closest("#cardHistoryRange") && current.getAttribute("aria-label");
+    const tableOpen = root.querySelector(".history-values")?.open;
+    const focusDaily = current?.matches("[data-history-daily]") && root.contains(current);
+    const focusTable = current?.matches(".history-values > summary, .history-table-scroll") && root.contains(current);
+    const scroll = root.querySelector(".history-table-scroll")?.scrollTop;
+    root.outerHTML = renderInteractiveHistory(valuationItem, displayPrice, next);
+    const table = detailRoot.querySelector("#cardPriceHistory .history-values");
+    if (table && tableOpen) {
+      table.open = true;
+      if (scroll) table.querySelector(".history-table-scroll").scrollTop = scroll;
+    }
+    if (focusDaily) detailRoot.querySelector("[data-history-daily]")?.focus({ preventScroll:true });
+    if (focusTable) table?.querySelector(current.matches("summary") ? "summary" : ".history-table-scroll")?.focus({ preventScroll:true });
+    if (rangeFocus) detailRoot.querySelector(`#cardHistoryRange [aria-label="${CSS.escape(rangeFocus)}"]`)?.focus({ preventScroll:true });
+    mountedWithMarket = true;
+    void mountPriceChart(valuationItem, next);
+  }
   const onReceipts = productReference && bindProductGuide(detailRoot.querySelector(".detail-chart"), productReference, historyView,
-    () => void mountPriceChart(valuationItem, detailHistory), () => detailHistory);
+    () => void mountPriceChart(valuationItem, detailHistory), () => detailHistory, days => {
+      if (context.cardState !== "graded" || valuationItem.currency !== "USD" || archiveDays) return;
+      archiveDays = days;
+      redrawHistory();
+    });
   if (guideAvailable) bindCardmarketGuide(detailRoot.querySelector(".cardmarket-guide"), guideAvailable);
   const populationSlot = detailRoot.querySelector(".slab-population");
   if (populationSlot) void showGradedPopulation(populationSlot, saleLookupForItem(valuationItem), openTools.has("population"), context.gradeQualifier != null);
@@ -11650,25 +11710,13 @@ function renderDetail() {
     () => void loadOffers(item, true),
   );
   bindPsaGradeEvidence(valuationItem);
-  let mountedWithMarket = false;
   if (!confirmSaved && !confirmWatch) showMarketReferences(detailRoot.querySelector(".market-reference-slot"),
     baseItem, context, openTools);
   if (!sealed && !confirmSaved) showMarketSales(detailRoot.querySelector(".direct-sale-slot"),
     baseItem, context, sales || savedSaleEvidenceForContext(baseItem, context), recordedSalesHistory,
-    detailHistory, history => {
-      detailHistory = history;
-      const root = detailRoot.querySelector("#cardPriceHistory");
-      const current = document.activeElement;
-      const rangeFocus = current?.closest("#cardHistoryRange") && current.getAttribute("aria-label");
-      const tableOpen = root.querySelector(".history-values")?.open;
-      root.outerHTML = renderInteractiveHistory(valuationItem, displayPrice, history);
-      if (tableOpen) {
-        const table = detailRoot.querySelector(".history-values");
-        if (table) table.open = true;
-      }
-      if (rangeFocus) detailRoot.querySelector(`#cardHistoryRange [aria-label="${CSS.escape(rangeFocus)}"]`)?.focus({ preventScroll: true });
-      mountedWithMarket = true;
-      void mountPriceChart(valuationItem, history);
+    receiptHistory, history => {
+      receiptHistory = history;
+      redrawHistory();
     }, openTools.has("direct-sales"), onReceipts || undefined);
   if (!mountedWithMarket) void mountPriceChart(valuationItem, detailHistory);
   $('[data-detail-tool="prices"]')?.addEventListener("toggle", () => {

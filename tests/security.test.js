@@ -527,7 +527,7 @@ test("installation skips grading images and survives missing optional artwork", 
 
   assert.equal(skippedWaiting, true);
   assert.ok(coreAssets.includes("./index.html"));
-  assert.ok(coreAssets.includes("./app.js?v=135"));
+  assert.ok(coreAssets.includes("./app.js?v=136"));
   assert.equal(
     coreAssets.some((asset) => asset.includes("coach-")),
     false,
@@ -644,15 +644,15 @@ test("Mica synchronizes light and dark shell assets", () => {
   assert.match(appShell, /data-software-mode="collector"/);
   assert.match(appShell, /data-software-mode="investor"/);
   assert.match(appShell, /data-software-mode="seller"/);
-  assert.match(appShell, /themes\.css\?v=132/);
+  assert.match(appShell, /themes\.css\?v=133/);
   assert.match(appSource, /let uiTheme = "mica"/);
   assert.match(appSource, /let workspaceMode = "collector"/);
   assert.match(themes, /body\[data-ui-theme="mica"\]/);
   assert.match(themes, /--canvas:\s*#f6f7f4/i);
   assert.match(themes, /--pine:\s*#66785d/i);
   assert.match(vercelConfig, /img-src[^;]*https:\/\/images\.pkmnprices\.com(?: |;)/);
-  assert.match(serviceWorker, /mica-shell-design-190/);
-  assert.match(serviceWorker, /themes\.css\?v=132/);
+  assert.match(serviceWorker, /mica-shell-design-191/);
+  assert.match(serviceWorker, /themes\.css\?v=133/);
 });
 
 test("signup keeps account existence private and supports confirmation resend", () => {

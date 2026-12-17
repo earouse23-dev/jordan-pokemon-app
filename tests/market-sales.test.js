@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import archive from "../api/market-sales.js";
 import { responseCache } from "../lib/response-cache.js";
-import { marketBucket, matchingMarketSales, combineSaleHistory, saleCalendar, settlementUrl, matchingReferences, marketReferenceKey } from "../lib/market-sales.js";
+import { marketBucket, matchingMarketSales, combineSaleHistory, saleCalendar, extendGradedHistory, settlementUrl, matchingReferences, marketReferenceKey } from "../lib/market-sales.js";
 import { micaSlabPrice, safeMarketSourceUrl } from "../lib/pricing.js";
 
 const now = Date.parse("2026-12-12T21:00:00Z");
@@ -360,6 +360,7 @@ test("abbreviated titles are pinned to an exact slot, year and catalog release",
     }
   }
   for (const [dexId,name,display,nativeName,set,nativeSet,catalogSet,year,number] of [
+    ["E1-012","Magikarp","Magikarp","コイキング","Expedition Expansion","第1弾 基本拡張パック","基本拡張パック",2001,"012/128"],
     ["E1-086","Mewtwo","mewtwo","ミュウツー","Expedition Expansion","第1弾 基本拡張パック","基本拡張パック",2001,"086/128"],
     ["E5-067","Ursaring","ウルサリング","リングマ","Mysterious Mountains","神秘なる山","神秘なる山",2002,"067/088"]
   ]) {
@@ -393,4 +394,30 @@ test("daily market calendar adds missing USD dates without mixing or recounting 
   assert.equal(days.length,1);
   assert.equal(saleCalendar(days,[receipt("a","2026-04-12",931)]),days);
   assert.deepEqual(saleCalendar([], [extra]),[]);
+});
+
+test("a daily median fills a missing UTC sale date without duplicating or changing any receipt", () => {
+  const day = {recordedAt:"2026-02-20", basis:"daily", amount:900, count:4};
+  const receipts = [{recordedAt:"2026-02-22T00:00:00Z", granularity:"daily_median", amount:1000,
+    saleCount:1, currency:"USD", observations:[{amount:1000}]}];
+  const copy = structuredClone(receipts);
+  const result = extendGradedHistory(receipts, [day, {...day,recordedAt:"2026-02-22"}], now);
+  assert.deepEqual(receipts, copy);
+  assert.equal(result.length, 2);
+  assert.equal(result[1], receipts[0]);
+  assert.equal(result[0].amount, 900);
+  assert.equal(result[0].saleCount, 4);
+  assert.equal(result[0].summarySource, "pokeinvest");
+  assert.equal(result[0].observations, undefined);
+  assert.equal(extendGradedHistory(result, [day], now), result);
+  assert.deepEqual(extendGradedHistory([], [day], now), []);
+  for (const change of [{amount:0},{amount:NaN},{basis:"last"},{basis:"median"},{count:0},
+    {recordedAt:"2026-02-30"},{recordedAt:"2027-03-01"},{recordedAt:"2026-02-20T00:00:00Z"},{venue:"Tensor"}]) {
+    assert.equal(extendGradedHistory(receipts, [{...day, ...change}], now),receipts);
+  }
+  assert.equal(extendGradedHistory(receipts,[day,day],now),receipts);
+  for (const change of [{currency:"EUR"}, {granularity:"snapshot"}]) {
+    const other = [{...receipts[0], ...change}];
+    assert.equal(extendGradedHistory(other, [day], now),other);
+  }
 });

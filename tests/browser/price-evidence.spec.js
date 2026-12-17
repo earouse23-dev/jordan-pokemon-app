@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=135";
+const appUrl = "/app.js?v=136";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -34,7 +34,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=135", (route) =>
+  await page.route("**/app.js?v=136", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -181,7 +181,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=135");
+        const { chartInstance } = await import("/app.js?v=136");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -563,11 +563,13 @@ test('graded preview automatically loads exact sold comps and reuses them for 24
  await expect(receipt).toContainText('eBay');
  await expect(receipt.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}$/);
  const saleBox = await receipt.boundingBox(), reportBox = await report.boundingBox();
- expect(reportBox.width).toBeGreaterThanOrEqual(44);
- expect(reportBox.height).toBeGreaterThanOrEqual(44);
+ // WebKit can return 43.999969 for a 44 CSS pixel control after scrolling.
+ const cssSize = value => Math.round(value * 1000) / 1000;
+ expect(cssSize(reportBox.width)).toBeGreaterThanOrEqual(44);
+ expect(cssSize(reportBox.height)).toBeGreaterThanOrEqual(44);
  expect(saleBox.x + saleBox.width).toBeLessThanOrEqual(reportBox.x + 0.5);
  await report.click();
- expect((await comps.getByLabel('Reason').boundingBox()).height).toBeGreaterThanOrEqual(44);
+ expect(cssSize((await comps.getByLabel('Reason').boundingBox()).height)).toBeGreaterThanOrEqual(44);
  await comps.getByLabel('Reason').selectOption('Wrong grade');
  await page.evaluate(() => Object.defineProperty(navigator, 'share', {configurable:true,value: async ({text}) => { document.body.dataset.sharedComp = text; }}));
  await comps.getByRole('button',{name:'Share report'}).click();
@@ -1541,4 +1543,94 @@ test("late settlement receipts fill only missing days on the same slab's calenda
   }
   await select.selectOption("PSA 10");
   await expect(summary).toHaveText("7 sales · 3 days");
+});
+
+for (const first of ["receipts","statistics"]) test(`the selected grade includes missing dates with ${first} arriving first`, async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-16T12:00:00Z"));
+  let proceed;
+  const paused = new Promise(resolve => { proceed = resolve; });
+  const sales = ["2026-11-11","2026-11-10","2026-11-09"].map((day,index) => ({
+    id:"abc"[index].repeat(87)+":0", mint:"abc"[index].repeat(44), soldAt:day+"T05:00:00Z",
+    name:"Umbreon VMAX", set:"Evolving Skies", year:2021, number:"215",
+    language:"en", finish:"holofoil", edition:"unlimited", special:"",
+    grade:index === 2 ? "9" : "10", qualifier:"", grader:"PSA",saleType:"purchase",
+    venue:"collectorcrypt",currency:"USDC",micros:(3001+index)*1000000,usdRate:1,
+  }));
+  const reads=[];
+  await page.route("**/api/market-sales?keys=*",async route=>{
+    if (first === "statistics") await paused;
+    return route.fulfill({json:{sales}});
+  });
+  await page.route("**/api/market-sales?trend=*",async route=>{
+    reads.push(route.request().headers().authorization);
+    if (first === "receipts") await paused;
+    return route.fulfill({json:{
+      product:{language:"en",number:"215/203",names:["Umbreon VMAX"],sets:["Evolving Skies"]},
+      currency:"USD",variant:"holo",track:"PSA 10",available:["PSA 10"],
+      points:[["2022-08-15",110111,3,90,"median"],["2022-10-01",116500,5,90,"median"]],
+      daily:[["2026-09-10",102000,2],["2026-11-10",184000,4]],
+    }});
+  });
+  await openDetail(page,{id:"swsh7-215",name:"Umbreon VMAX",set:"Evolving Skies",number:"215/203",release:"2021-08-27",
+    externalIds:{tcgplayer:246723},cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""});
+  const chart=page.locator("#cardPriceHistory");
+  const table=chart.locator(".history-values");
+  try {
+    await expect(chart.locator(".history-coverage")).toContainText(first === "receipts" ? "2 recorded sales" : "2 sale dates");
+    await table.locator("summary").click();
+    await table.locator("summary").focus();
+  } finally { proceed(); }
+  await expect(chart.locator(".history-coverage")).toContainText("Daily median · 3 sale dates");
+  await expect(table.locator("summary")).toBeFocused();
+  await expect(table.locator("tbody tr")).toHaveCount(3);
+  await expect(table.locator("tbody tr").first()).toContainText("PokeInvest · daily median · 2 sales");
+  await expect(table.locator("tbody")).toContainText("$3,002.00");
+  await expect(table.locator("tbody")).not.toContainText("$1,840.00");
+  await expect(table.locator("tbody")).not.toContainText("$3,003.00");
+  await expect(chart).not.toContainText("$1,101.11");
+  await expect(chart.getByRole("link",{name:"Prices by PokeInvest"})).toBeVisible();
+  await expect(page.locator("#selectedHistory .history-earlier")).toContainText("PSA 10 estimates from Aug 2022");
+  await expect(page.locator(".exact-sold-value").first()).toContainText("$3,001.00");
+  await chart.locator('[data-range="1m"]').click();
+  await expect(chart.locator(".history-coverage")).toHaveCount(0);
+  await chart.locator('[data-range="all"]').click();
+  await expect(chart.locator(".history-coverage")).toContainText("3 sale dates");
+  expect(reads).toEqual([undefined]);
+  await assertFits(page);
+});
+
+test("dense graded history can switch to each daily median without changing the price or range", async ({page})=>{
+  await page.clock.setFixedTime(new Date("2026-12-16T12:00:00Z"));
+  const daily=Array.from({length:60},(_,i)=>[
+    new Date(Date.UTC(2026,9,10+i)).toISOString().slice(0,10),10000+100*i,3]);
+  await page.route("**/api/market-sales?keys=*",route=>route.fulfill({json:{sales:[]}}));
+  await page.route("**/api/market-sales?trend=*",route=>route.fulfill({json:{
+    product:{language:"en",number:"215/203",names:["Umbreon VMAX"],sets:["Evolving Skies"]},
+    currency:"USD",variant:"holo",track:"PSA 10",available:["PSA 10"],daily,
+    points:[["2022-08-15",999500,3,90,"median"]],
+  }}));
+  await openDetail(page,{id:"swsh7-215",name:"Umbreon VMAX",set:"Evolving Skies",number:"215/203",release:"2021-08-27",
+    externalIds:{tcgplayer:246723},cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""});
+  const chart=page.locator("#cardPriceHistory");
+  const price=page.locator(".exact-sold-value > strong").first();
+  const before=await price.textContent();
+  const button=chart.locator("[data-history-daily]");
+  await expect(button).toHaveText("Show daily prices");
+  await expect(chart.locator(".history-period-change")).toContainText("+$56.00");
+  await expect(chart.locator("canvas")).toHaveAccessibleName(/7-day average of daily medians/);
+  await expect(chart.locator("tbody tr")).toHaveCount(60);
+  await expect(chart.locator("tbody tr").last()).toContainText("$159.00");
+  await button.press("Enter");
+  await expect(button).toBeFocused();
+  await expect(button).toHaveText("Show 7-day average");
+  await expect(chart.locator(".history-period-change")).toContainText("+$59.00");
+  await expect(chart.locator('[data-range="all"]')).toHaveAttribute("aria-pressed","true");
+  await button.click();
+  await chart.locator('[data-range="1m"]').click();
+  await expect(button).toHaveCount(0);
+  await expect(chart.locator(".history-coverage")).toContainText("Daily median");
+  await chart.locator('[data-range="all"]').click();
+  await expect(button).toHaveText("Show daily prices");
+  await expect(price).toHaveText(before);
+  await assertFits(page);
 });

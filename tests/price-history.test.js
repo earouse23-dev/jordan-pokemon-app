@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { auctionHistoryDays, cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath, guideChart, closestGuideDay, historyPeriods, historyCutoff } from "../lib/price-history.js";
+import { auctionHistoryDays, saleDayView, cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath, guideChart, closestGuideDay, historyPeriods, historyCutoff } from "../lib/price-history.js";
 
 test("auction days use dated lots, exclude uncertain dates and roll one median per day", () => {
   const lot = {venue:"North",date:"2021-01-14",amount:300000};
@@ -289,4 +289,35 @@ test("multi-year controls use real anniversaries and never restrict All time", (
   assert.equal(cardPriceHistoryWindow({},points,"5y",now).points.length,3);
   assert.equal(cardPriceHistoryWindow({},points,"3y",now).points.length,2);
   assert.equal(cardPriceHistoryWindow({},points,"all",now).points.length,5);
+});
+
+test("a dense mixed chart averages observed daily medians over seven UTC days, resets after gaps and stays reversible", () => {
+  const start = Date.parse("2025-01-01");
+  const days = [0,1,2,4,5,6,7,8,9,10,53,54,55,56,57,58,59,60,61,62];
+  const points = days.map(i => ({currency:"USD", granularity:"daily_median", saleCount:i+1, amount:100+i,
+    recordedAt:new Date(start+i*86400000).toISOString().slice(0,10), summarySource:"pokeinvest"}));
+  const model = cardPriceHistoryWindow({currency:"USD"},points,"all",start+66*86400000);
+  const saved = structuredClone(model);
+  const chart = saleDayView(model);
+  assert.deepEqual(model,saved);
+  assert.deepEqual(chart.dailyAverage.map(p=>p.x),model.points.map(p=>p.x));
+  assert.equal(chart.dailyAverage[0].amount,100);
+  assert.equal(chart.dailyAverage[6].count,6);
+  assert.equal(chart.dailyAverage[6].amount,(101+102+104+105+106+107)/6);
+  assert.equal(chart.dailyAverage[10].amount,153);
+  assert.equal(chart.dailyAverage[10].count,1);
+  assert.equal(chart.dailyAverage.at(-1).amount,159);
+  assert.equal(chart.summary.change,59);
+  assert.equal(chart.points.at(-1).amount,162);
+  assert.equal(chart.summary.high,162);
+  const daily = saleDayView(model,true);
+  assert.equal(daily.summary.change,62);
+  assert.equal(daily.dailyAverage,undefined);
+  assert.equal(daily.canShowDaily,true);
+  const short = cardPriceHistoryWindow({currency:"USD"},points,"1m",start+66*86400000);
+  assert.equal(saleDayView(short),short);
+  const nonSale = {...model,points:model.points.map(point=>({...point,summarySource:null}))};
+  assert.equal(saleDayView(nonSale),nonSale);
+  const sparse = {...model,points:model.points.map((point,i)=>({...point,x:start+i*10*86400000}))};
+  assert.equal(saleDayView(sparse),sparse);
 });

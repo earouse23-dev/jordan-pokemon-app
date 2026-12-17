@@ -13,6 +13,7 @@ import gzip
 import hashlib
 import json
 import re
+import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SHA256 = '9c4500638d9a91ca84cb605ec204643f01391ec5df8a747c45103729ab1abc39'
@@ -20,7 +21,42 @@ PREFIX = 'cardcorpus-dataset-2026-12-16/v1/'
 PRINT = re.compile(r'(?:(?:unlimited|first-edition|shadowless)-)?(?:non-holo|holo|reverse-holo)')
 
 
-def build(path, *, sale_facts=False):
+# https://github.com/tcgdex/cards-database/tree/53ef0d2faf7edbc273d84412fcded747402bd8e2
+CARDS_SHA256 = "cc6793546f8cadd9d485dd8a40f35ea179407aed054e7e3b8d996339a9e8003a"
+
+
+def card_text(archive, links):
+    """Read literal English printing details without running or unpacking any downloaded code."""
+    with archive.open("rb") as handle:
+        if hashlib.file_digest(handle, "sha256").hexdigest() != CARDS_SHA256:
+            raise ValueError("Unreviewed TCGdex snapshot")
+    sets, values = {}, {}
+    with tarfile.open(archive, "r|gz") as source:
+        for entry in source:
+            path = entry.name.split("/")
+            if len(path) not in (4, 5) or path[1] != "data" or not entry.isfile() or not path[-1].endswith(".ts"):
+                continue
+            body = source.extractfile(entry).read().decode()
+            if len(path) == 4:
+                match = re.search(r'\bid:\s*"([a-zA-Z0-9.]+)"', body)
+                if match:
+                    sets[entry.name[:-3]] = match[1]
+                continue
+            prefix = sets.get(entry.name.rsplit("/", 1)[0])
+            link = links.get(f"{prefix}-{path[-1][:-3]}") if prefix else None
+            if not link or link.get("$kind") != "card":
+                continue
+            name = re.search(r'\bname:\s*\{[^{}]{0,900}?\ben:\s*"([^"]+)"', body)
+            hp = re.search(r'\bhp:\s*(\d+)\s*,', body)
+            stage = re.search(r'\bstage:\s*"(Stage[12])"', body)
+            if name and hp:
+                key = (link["set"], link["id"])
+                # Some printings share a catalog ID. Ignore all ambiguous matches.
+                values[key] = None if key in values else dict(name=name[1], hp=int(hp[1]), stage=stage[1] if stage else "")
+    return values
+
+
+def build(path, *, sale_facts=False, dex=None):
     with path.open('rb') as handle:
         if hashlib.file_digest(handle, "sha256").hexdigest() != SHA256:
             raise ValueError("Unreviewed catalog")
@@ -30,7 +66,9 @@ def build(path, *, sale_facts=False):
 
         names = defaultdict(set)
         if sale_facts:
-            for key, card in read("ids/tcgdex")["cards"]["en"].items():
+            links = read("ids/tcgdex")["cards"]["en"]
+            details = card_text(dex, links) if dex else {}
+            for key, card in links.items():
                 prefix = key.split("-")[0]
                 if re.fullmatch(r"(?:swsh|sv)[0-9]+", prefix):
                     names[card["set"]].add(prefix)
@@ -80,6 +118,13 @@ def build(path, *, sale_facts=False):
                         "era": group.get("era", {}).get("name"), "codes": sorted(names[group["id"]]),
                         "rarities": {c["id"]: c.get("rarity") for c in group["cards"] if c["id"] in rows},
                     }
+                    cards = {}
+                    for card in group["cards"]:
+                        info = details.get((group["id"], card["id"]))
+                        if info and card["id"] in rows and info["name"].casefold() == card["name"].replace("-GX", " GX").casefold():
+                            cards[card["id"]] = {**info, "name": card["name"]}
+                    if cards:
+                        blocks[group["id"]]["cards"] = cards
                 elif rows:
                     block = json.dumps([released, rows], sort_keys=True, separators=(',', ':')).encode()
                     blocks[group['id']] = base64.b64encode(gzip.compress(block, mtime=0)).decode()
@@ -90,8 +135,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument("snapshot", type=Path)
     parser.add_argument("--sale-facts", type=Path, help="Write private matching metadata instead of the runtime index")
+    parser.add_argument("--dex-cards", type=Path, help="Pinned TCGdex source for offline sale title checks")
     args = parser.parse_args()
-    blocks = build(args.snapshot, sale_facts=bool(args.sale_facts))
+    if bool(args.dex_cards) != bool(args.sale_facts):
+        parser.error("Supply --dex-cards and --sale-facts together")
+    blocks = build(args.snapshot, sale_facts=bool(args.sale_facts), dex=args.dex_cards)
     target = args.sale_facts or ROOT / 'lib/trend-index.json'
     with target.open("x" if args.sale_facts else "w", encoding="utf-8") as handle:
         handle.write(json.dumps(blocks, sort_keys=True, separators=(',', ':')) + '\n')

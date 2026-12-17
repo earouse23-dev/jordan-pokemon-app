@@ -118,6 +118,7 @@ const changes = [
   "scripts/pack-notices.mjs",
   "scripts/pokemon-price-data.LICENSE",
   "scripts/tcgdex-price-history.LICENSE",
+  "scripts/tcgdex-cards.LICENSE",
   "scripts/stockmarket.LICENSE",
   "scripts/ios-release.mjs",
   "scripts/build-app-links.mjs",
