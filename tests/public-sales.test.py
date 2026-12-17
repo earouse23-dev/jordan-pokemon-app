@@ -313,6 +313,50 @@ class PublicSalesTest(unittest.TestCase):
             self.assertIsNone(batches[-1]["ja.19.cgc.8"][SIG+":0"])
             self.assertFalse(revise("Unreadable")["retracted"])
 
+    def test_printed_gallery_number_survives_label_lookup(self):
+        values = {"Set":"Shining Fates - English", "Card Name":"Oranguru", "Year":"2021",
+                  "Parallel":"Shiny Vault Holo", "Serial Number":"SV098/SV122"}
+        def qualify(**edits):
+            return sales.card_identity(sales.traits_for(metadata(**{**values, **edits})))
+        for label in ("SV098/SV122", "SV98/SV122", "SV098"):
+            key, row = qualify(**{"Serial Number":label})
+            self.assertEqual((key, row["number"], row["dexId"]),
+                             ("en.sv098.cgc.9", "SV098/SV122", "swsh4.5sv-SV098"))
+        for other in ("098", "SV098/SV123", "SV099", "SV098/122"):
+            self.assertIsNone(qualify(**{"Serial Number":other}))
+
+    def test_short_promo_labels_are_limited_to_that_grader_product_and_printing(self):
+        sv = "Black Star Promos - Scarlet & Violet SVP EN - English"
+        sw = "Black Star Promos - Sword & Shield - English"
+        psa = "Pokemon Svp EN-SV Black Star Promo"
+        upc = "Ultra-Premium Collection (Holo)"
+        hat = "Pikachu With Grey Felt Hat"
+        for company, series, number, year, name, label, dex in [
+            ("PSA", psa, "074", 2024, "Charizard EX", "Paldean Fates Tin", "svp-074"),
+            ("PSA", psa, "085", 2023, hat, "Pokemon X Van Gogh", "svp-085"),
+            ("CGC", sv, "085", 2023, hat, "Pokémon x Van Gogh", "svp-085"),
+            ("CGC", sv, "131", 2024, "Kingdra ex", "Kingdra ex Special Illustration Collection (Holo)", "svp-131"),
+            ("CGC", sv, "132", 2024, "Greninja ex", "Greninja ex Special Illustration Collection (Holo)", "svp-132"),
+            ("CGC", sw, "SWSH260", 2022, "Charizard V", upc, "swshp-SWSH260"),
+            ("CGC", sw, "SWSH261", 2022, "Charizard VMAX", upc, "swshp-SWSH261"),
+            ("CGC", sw, "SWSH262", 2022, "Charizard VSTAR", upc, "swshp-SWSH262"),
+            ("CGC", sw, "SWSH302", 2023, "Klara", "Klara Premium Tournament Coll.", "swshp-SWSH302"),
+        ]:
+            facts = sales.traits_for(metadata(**{"Set":series, "Serial Number":number, "Year":str(year),
+                                     "Grading Company":company, "Card Name":name, "Parallel":label}))
+            with self.subTest(dex=dex, company=company):
+                _, card = sales.card_identity(facts)
+                self.assertEqual((card["dexId"], card["grader"]), (dex, company))
+                for edit in [{"Parallel":label + " Jumbo"}, {"Parallel":label + " (Reverse Holo)"},
+                             {"Parallel":"Pokemon Center " + label}, {"Subset":"Staff"},
+                             {"Set":series + " - Japanese"}, {"Year":str(year+1)}, {"Card Name":name + " V"}]:
+                    self.assertIsNone(sales.card_identity({**facts, **edit}), edit)
+                if dex != "svp-085":
+                    other = "PSA" if company == "CGC" else "CGC"
+                    self.assertIsNone(sales.card_identity({**facts, "Grading Company":other}))
+                if label == upc:
+                    self.assertIsNone(sales.card_identity({**facts, "Parallel":"Ultra-Premium Collection"}))
+
     def test_catalog_issues_require_distribution_language_and_printed_facts(self):
         def qualify(values):
             return sales.card_identity(sales.traits_for(metadata(**values)))

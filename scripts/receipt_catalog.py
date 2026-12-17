@@ -221,6 +221,22 @@ def issue_label(series, parallel, company):
     return None
 
 
+# A few graders abbreviate the distribution. Resolve only evidenced label
+# text on a single printing. The catalog must still list that product.
+PROMO_DISTRIBUTIONS = {
+    ("svp-085", "CGC", "pokemon x van gogh"): "Pokémon × Van Gogh Museum",
+    ("svp-085", "PSA", "pokemon x van gogh"): "Pokémon × Van Gogh Museum",
+    ("svp-074", "PSA", "paldean fates tin"): "Paldean Fates Tins",
+    ("svp-131", "CGC", "kingdra ex special illustration collection (holo)"):
+        "Shrouded Fable Kingdra ex Special Illustration Collection (Holo)",
+    ("svp-132", "CGC", "greninja ex special illustration collection (holo)"):
+        "Shrouded Fable Greninja ex Special Illustration Collection (Holo)",
+    ("swshp-SWSH302", "CGC", "klara premium tournament coll."): "Klara Premium Tournament Collection",
+    **{("swshp-SWSH" + n, "CGC", "ultra-premium collection (holo)"):
+        "Sword & Shield Ultra-Premium Collection Charizard (Holo)" for n in ("260", "261", "262")},
+}
+
+
 def issue_identity(issues, facts, company):
     serial = facts["Serial Number"].upper()
     parallel = text(facts["Parallel"])
@@ -258,6 +274,7 @@ def issue_identity(issues, facts, company):
         observed = title(name)
     if observed != title(name):
         return None
+    parallel = text(PROMO_DISTRIBUTIONS.get((dex, company, parallel), parallel))
     treatment = re.search(r" \((cosmos holo|reverse holo|holo)\)$", parallel)
     if treatment:
         if {"cosmos holo": "cosmos_holofoil", "reverse holo": "reverse_holofoil", "holo": "holofoil"}[treatment[1]] != finish:
@@ -545,7 +562,10 @@ def release_identity(releases, facts, company):
             permitted.add("bw rare")
         if finish != "holofoil" or parallel not in permitted:
             return None
-    return serial(number.split("/")[0]), dict(
+    # Normalize padding for lookup, then emit the catalog spelling of a
+    # prefixed number so the client can request its exact bucket (SV098).
+    local = number.partition("/")[0].lower()
+    return (str(int(local)) if local.isdecimal() else local), dict(
         name=name, set=series, number=number, year=year, language=language, finish=finish, edition=edition,
         special="", **({"dexId": dex} if dex else {}),
         **({"nativeName": native[0], "nativeSet": local_set} if native else {}))

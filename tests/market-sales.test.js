@@ -15,6 +15,19 @@ const trade = { venue:"collectorcrypt", id:"a".repeat(87)+":2", mint:"b".repeat(
 const second = { ...trade, id:"e".repeat(87)+":2", mint:"c".repeat(44), venue:"magiceden", micros:undefined,
   lamports:350_000_000, currency:"SOL", usdRate:60, soldAt:"2026-12-10T13:15:22Z" };
 
+test("gallery receipts retain the release's prefixed collector number", () => {
+  const card = {...exact, canonicalId:"tcgdex:en:swsh4.5sv-SV098", name:"Oranguru",
+    set:"Shining Fates Shiny Vault", year:2021, number:"SV098/122", language:"en"};
+  const row = {...trade, name:card.name, set:"Shining Fates", year:2021, number:"SV098/SV122",
+    language:"en", printingSource:"cardcorpus", dexId:"swsh4.5sv-SV098"};
+  assert.equal(marketBucket(card), "en.sv098.cgc.9");
+  assert.equal(matchingMarketSales(card, [row], now).length, 1);
+  for (const edit of [{number:"SV098/SV123"}, {number:"SV098/123"}, {number:"098"}, {grade:"8.5"},
+    {canonicalId:"tcgdex:en:swsh4.5sv-SV099"}, {edition:"unknown"}, {finish:"reverse_holofoil"}]) {
+    assert.equal(matchingMarketSales({...card,...edit}, [row], now).length, 0, JSON.stringify(edit));
+  }
+});
+
 test("Japanese catalog titles accept complete translated labels only in the correct release", () => {
   const ja = {...exact, canonicalId:"tcgdex:ja:S12a-019", name:"エンテイV", set:"VSTARユニバース"};
   assert.equal(matchingMarketSales(ja, [trade], now).length, 1);
