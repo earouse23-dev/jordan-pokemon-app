@@ -155,7 +155,7 @@ test("sale-day archives require the exact release, labels and edition despite pr
   assert.equal(accepts(base+" 120HP PSA 10"),true);
   facts["english/base-set"].cards[4].name="Blastoise";
   assert.equal(accepts(base+" 120HP PSA 10"),false);
-  assert.equal(datedKey,"market-days:v3:english/evolving-skies/215/holo");
+  assert.equal(datedKey,"market-days:v4:english/evolving-skies/215/holo");
 });
 
 test("retail descriptors do not erase mismatched numbers, grades or prints",()=>{
@@ -165,5 +165,155 @@ test("retail descriptors do not erase mismatched numbers, grades or prints",()=>
     assert.ok(accepts(title),title);
     for(const extra of [" 215/210"," JP"," PSA 9"," Lot"," Gold"," Reverse Holo"," Replica"])
       assert.equal(accepts(title+extra),false,extra);
+  }
+});
+
+test("earlier receipts extend the exact grade without moving the estimate floor or other editions", () => {
+  const first = "2021-11-20";
+  const {output:[archive]} = build([
+    receipt(1,{date:first}),receipt(2,{date:"2021-01-30"}),receipt(3,{date:"2015-04-30"})
+  ]);
+  const ctx = {name:"Umbreon VMAX",set:"Evolving Skies",number:"215/203",language:"en",
+    variant:"Holofoil",identityStatus:"exact",promoType:"none",edition:"unlimited",finish:"holofoil"};
+  assert.deepEqual(archive.series["PSA 10"],[[first,10011,1]]);
+  const read = (source, grade = "PSA 10") => trendProjection(target,approved,grade,source);
+  const view = read(archive);
+  assert.deepEqual(view.starts,[first,"2022-10-09"]);
+  const other = read(archive,"CGC 10");
+  assert.deepEqual(other.starts,view.starts);
+  assert.equal(other.daily,undefined);
+  assert.equal(other.points[0][0],"2022-10-09");
+  const result = matchedTrend(ctx,view,"PSA 10",now);
+  assert.equal(result.daily[0].recordedAt,first);
+  assert.equal(result.points[0].recordedAt,"2022-01-09");
+  assert.equal(matchedTrend(ctx,{...view,points:[[first,123,4,90,"median"]]},"PSA 10",now),null);
+  for (const invalid of [{id:"pi_1"}, {key:datedKey+"-extra"},
+      {series:{"PSA 10":[["2021-01-30",123,1]]}},
+      {series:{"PSA 10":[[first,100,1],[first,222,1]]}}]) {
+    const safe = read({...archive,...invalid});
+    assert.equal(safe.starts[0],"2022-01-09");
+    assert.equal(safe.daily,undefined);
+  }
+});
+
+test("a CGC 9.5 receipt needs an explicit Mint+ label",()=>{
+  const graded = description => confirmedGrade(receipt(1,{
+    title:raw+" CGC 9.5 "+description,grader:"CGC",grade:"9.5"}));
+  for (const title of ["", "Gem Mint", "Mint", "Gem Mint+", "Mint plus perfect", "Pristine"])
+    assert.equal(graded(title),null);
+  for (const title of ["Mint+", "Mint Plus"])
+    assert.equal(graded(title),"CGC 9.5");
+});
+
+test("set names can contain Pack or Collection without admitting sealed or mixed lots",()=>{
+  const cases = [
+    [{name:"Sky's Rayquaza #3",set_name:"Pokemon Japanese VS",tcgplayer_id:"658363",pokeinvest_id:"pi_34396"},
+      "2004 Japanese Movie Commemoration VS Pack #003 Sky's Rayquaza PSA 10",
+      ["2004 Japanese Movie VS Pack #003 Sky's Rayquaza PSA 10"],[" Pack", " Sealed", " Holo", " #004", " Full Set", " Booster", " Wrapper"]],
+    [{name:"Charizard [Reverse Holo] #3",set_name:"Pokemon Legendary Collection",tcgplayer_id:"84196"},
+      "2002 Pokemon Legendary Collection Reverse Holo Charizard #3/110 PSA 10",
+      ["Charizard 3/110 Reverse Holo Legendary (Collection) PSA 10"],
+      [" Collection"," Non Holo"," Reverse Holo", " #4/110", " Holo", " Signed"]],
+    [{name:"Charizard [Gold Star] #100",set_name:"Pokemon Dragon Frontiers",tcgplayer_id:"84198"},
+      "Pokemon 2006 Gold Star Charizard 100/101 Holo EX Dragon Frontiers PSA 10",[],
+      [" Metal"," Gold Plated"," Gold Star"," #101/101"," Shadowless", " Reverse Holo"]]
+  ];
+  for (const [fields,base,others,forbidden] of cases) {
+    const page = {...source,...fields};
+    const {key,product} = identifyTrend(page);
+    const meta = {[product.set]:{rarities:{[product.card]:"Gold Star"}}};
+    const check = (title,ref=meta) => saleDays([{...page,count:1,sales:[receipt(1,{title})]}],
+      [{key,id:page.pokeinvest_id}],now,ref).counts.graded === 1;
+    for (const title of [base,...others]) {
+      assert.ok(check(title),title);
+      for(const bad of [...forbidden, " Lot", " x2", " Grading Case", " 1st Edition", " PSA 7", " BGS 10", " Promo"]) {
+        assert.equal(check(title+bad),false,title+bad);
+      }
+    }
+    if (fields.name.includes("Gold Star")) assert.equal(check(base,{}),false);
+    if (fields.name.includes("Reverse Holo")) {
+      for (const substitute of ["Holo","Non-Reverse Holo","No Reverse Holo",""]) {
+        assert.equal(check(base.replace("Reverse Holo",substitute)),false,substitute);
+      }
+    }
+  }
+});
+
+test("a decimal comma, a half grade or a conflicting Gem Mint title cannot verify a lower slab",()=>{
+  for (const suffix of [",5",", 5"," .5"," 1/2","½"," ½"," GEM MINT"]) {
+    const sale = receipt(1,{title:raw+" BGS 9"+suffix,grader:"BGS",grade:"9"});
+    assert.equal(confirmedGrade(sale),null,suffix);
+  }
+  assert.equal(confirmedGrade(receipt(1,{title:raw+" GEM MT PSA 9", grade:"9"})),null);
+  assert.equal(confirmedGrade(receipt(1,{title:raw+" BGS 9.5 GEM MINT",grader:"BGS", grade:"9.5"})),"BGS 9.5");
+  assert.equal(confirmedGrade(receipt(1,{title:raw+" PSA 10, 2021 Pokémon"})),"PSA 10");
+});
+
+test("a verified collector number after the grade is distinct from a half grade",()=>{
+  const check = (suffix,number="1/75") => confirmedGrade(receipt(1,{
+    title:"Espeon Neo Discovery PSA 8 " + suffix,grade:"8"
+  }),number);
+  assert.equal(check("1/75"),"PSA 8");
+  assert.equal(check("1/75","1/74"),null);
+  assert.equal(check("1/2"),null);
+  assert.equal(check("1/2","1/2"),null);
+  assert.equal(check("1/750"),null);
+  assert.equal(check("1/75 1/2","1/74"),null);
+});
+
+test("only isolated extremes with four nearby peer dates bracketing the sale are held",()=>{
+  const sale = (id, amount=100, day=id) => receipt(id,{price_usd:amount,
+    date:"2026-11-"+String(day).padStart(2,"0")});
+  const normal = [sale(1),sale(2),sale(4),sale(5)];
+  const rows = [...normal,sale(3,9),sale(6,680,3)];
+  const clean = build(rows);
+  assert.deepEqual(clean.counts,{graded:4,extreme:2});
+  assert.deepEqual(clean.venues,{eBay:4});
+  assert.deepEqual(clean.output,build(normal).output);
+  assert.deepEqual(clean.output,build([...rows].reverse()).output);
+  for (const keep of [[sale(3,10)], [...normal,sale(9,1000)],
+    [...normal,sale(3,900),sale(7,760)], [...normal,sale(3,1800),sale(7,1800,3)],
+    [sale(1),sale(2),sale(4),sale(5,100,4),sale(3,17)],
+    [...normal.slice(0,3),sale(3,10),{...sale(5),date:"2026-06-01"}]]) {
+    assert.equal(build(keep).counts.graded,keep.length);
+  }
+  const other = sale(3,15);
+  assert.equal(build([...normal,{...other,grade:"9",title:raw+" PSA 9"}]).counts.graded,5);
+  const loose = a => a.map(x=>({...x,grader:null,grade:null,title:raw}));
+  assert.equal(build(loose([...normal,other])).counts.raw,5);
+  assert.equal(build(loose([...normal,sale(3,5)])).counts.raw,4);
+});
+
+test("sale summaries use only era, rarity and printed codes supported by the specific card",()=>{
+  // Synthetic titles, including the same error with a different code,
+  // era, grade, variant, language or a second collector number.
+  const cases = [
+    ["124035","M Blastoise EX #22","Evolutions","XY","Ultra Rare",
+      "XY Evolutions M Blastoise EX 22/108 PSA 10"],
+    ["571749","Charizard V #211","Japanese VSTAR Universe","ソード&シールド","Special Art Rare (SAR)",
+      "Charizard V 211/172 VSTAR Universe S12a Japanese PSA 10",{setCode:"S12a"}],
+    ["84144","Celebi #145","Skyridge","e-Card Series","Holo Rare",
+      "Skyridge Celebi Crystal Holo PSA 10 #145"],
+    ["183828","Gengar & Mimikyu GX #53","Team Up","Sun & Moon","Ultra Rare",
+      "Gengar & Mimikyu GX SM Team Up #53/181 PSA 10"],
+    ["157767","Lillie #151","Ultra Prism","Sun & Moon","Ultra Rare",
+      "Ultra Prism Lillie 151/156 Full Art Trainer PSA 10",{trainers:["151"]}],
+    ["85323","Espeon #81","Undaunted","HeartGold & SoulSilver","Ultra Rare",
+      "Espeon Prime Undaunted Holo #81 PSA 10"],
+    ["226434","Pikachu VMAX #188","Vivid Voltage","Sword & Shield","Rainbow Rare",
+      "Pikachu VMAX 188/185 Vivid Voltage Secret Rare Full Art Holo PSA 10"],
+  ];
+  for (const [tcgplayer_id,name,set,era,rarity,title,extra] of cases) {
+    const page = {...source, tcgplayer_id, name, set_name:"Pokemon "+set};
+    const {key,product} = identifyTrend(page);
+    const meta = {[product.set]:{era,...extra,rarities:{[product.card]:rarity}}};
+    const matches = (value,context=meta) => saleDays([{...page,count:1,sales:[receipt(1,{title:value})]}],
+      [{key,id:page.pokeinvest_id}],now,context).counts.graded === 1;
+    assert.ok(matches(title),title);
+    assert.equal(matches(title,{}),false,title);
+    for(const bad of [" Lot", " 2x", " Collector Box", " 1st Edition", " PSA 7", " BGS 10", " Promo",
+      " Reverse Holo", " Signed", " #36/84", " Shadowless", " S11a", " French", " Stamped"]) {
+      assert.equal(matches(title + bad),false,title + bad);
+    }
   }
 });

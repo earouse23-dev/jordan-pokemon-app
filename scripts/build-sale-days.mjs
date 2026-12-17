@@ -5,7 +5,7 @@ import {resolve, sep} from "node:path";
 import {readFile, writeFile} from "node:fs/promises";
 import {pathToFileURL} from "node:url";
 import {daySeriesKey, identifyTrend} from "../lib/trend-source.js";
-import {validTrendLabel} from "../lib/market-sales.js";
+import {SALE_ARCHIVE_START, validTrendLabel} from "../lib/market-sales.js";
 import {saleMatchesCanonicalIdentity, saleMatchesLookup} from "../lib/providers/pkmnprices.js";
 
 const day = 86_400_000;
@@ -43,7 +43,7 @@ function listingId(row) {
 
 // A provider's resolved ID is necessary, but check the seller's own title
 // too. Multi-card lots, mixed graders and uncertain labels aren't a comp.
-export function confirmedGrade(row) {
+export function confirmedGrade(row, number) {
   const {grader,grade,title} = row;
   if (grader === null && grade === null) {
     return /\b(?:graded|slabs?|slabbed|gem[ -]?(?:mint|mt)|pristine|beckett|authentic(?:ated)?|cert)\b/i.test(title)
@@ -54,11 +54,21 @@ export function confirmedGrade(row) {
   const n = grade.split(" ").at(-1);
   // A collector number such as "PSA 4/102" cannot establish grade 4.
   const descriptor = grader === "PSA" && n === "6" ? "ex[ -]?mt|" : "";
-  const mark = new RegExp(String.raw`\b${grader}[\s-]*(?:(?:${descriptor}graded?|gem[ -]?(?:mt|mint)|mt|mint|pristine|black[ -]?label|nm(?:[ -]?(?:mt|mint))?|vg|ex)[ -]+)?${n.replace(".","\\.")}(?!\d|\.\d|\s*[/⁄／]\s*\d)\b`,"i");
-  if (!mark.test(title)) return null;
+  const mark = new RegExp(String.raw`\b${grader}[\s-]*(?:(?:${descriptor}graded?|gem[ -]?(?:mt|mint)|mt|mint|pristine|black[ -]?label|nm(?:[ -]?(?:mt|mint))?|vg|ex)[ -]+)?${n.replace(".","\\.")}(?!\d|[.,]\d|\s*[.,]\s*5\b|\s*½|\s*(?:1\s*)?[/⁄／]\s*\d)\b`,"i");
+  // "PSA 8 1/75" ends with Espeon's collector number. Only disambiguate
+  // the exact printed fraction. A trailing "1/2" is still a half grade.
+  const gradeText = /^1\/\d{2,3}$/.test(number)
+    ? title.replace(new RegExp(`(\\d)\\s+(${number})\\b`,"g"),"$1 #$2") : title;
+  if (!mark.test(gradeText)) return null;
+  if (/\bgem[ -]?(?:mt|mint)\b/i.test(title) &&
+      (grader === "BGS" ? n !== "9.5" : n !== "10")) return null;
   if (label.includes("Pristine") !== /\bpristine\b/i.test(title)) return null;
   if (label.includes("Black Label") !== /\bblack[ -]?label\b/i.test(title)) return null;
   if (/^(?:CGC|SGC|TAG) 10$/.test(label) && !/\bgem[ -]?(?:mt|mint)\b/i.test(title)) return null;
+  // Old CGC Gem Mint 9.5 and current Mint+ 9.5 are different labels.
+  // Require the second, leave unqualified or legacy receipts out.
+  if (label === "CGC 9.5" && (!/\bmint\s*(?:\+|plus\b)/i.test(title) ||
+      /\b(?:gem|gemmint|perfect|pristine)\b/i.test(title))) return null;
   if (label === "BGS 10") return null; // Insufficient label evidence.
   return label;
 }
@@ -119,6 +129,61 @@ function normalizeTitle(value, p, facts, rarity, v, label) {
       /\bburning\s+shadows\b/i.test(text))
     text = text.replace(/\bhyper\s+rare\b/gi," ");
   if (facts.era === "Sun & Moon") text = text.replace(/\bs\s*&\s*m\b/gi," ");
+  // Sellers repeat the era, printed code and rarity alongside a card's
+  // identity. Require the printed fraction or an explicit #number first.
+  // Never insert a missing name, number or set from catalog data.
+  const [local, total] = p.number.split("/");
+  const numbered = /^\d+$/.test(local) && /^\d+$/.test(total) &&
+    new RegExp(`(?:#\\s*0*${+local}\\b|\\b0*${+local}\\s*/\\s*0*${+total}\\b)`, "i").test(text);
+  if (numbered) {
+    const code = facts.setCode;
+    const withSet = p.sets.some(set => set.length > 3 && text.toLowerCase().includes(set.toLowerCase()));
+    if ((text.includes(p.number) || (p.language === "ja" && withSet)) && (p.language === "ja" ? /^(?:S|SM|SV|M)\d{1,2}[a-z]?$/i.test(code) :
+        /^[A-Z]{3}$/.test(code) && !["MEW","DET","GEN","SUM","LOT","PRE"].includes(code)))
+      text = text.replace(new RegExp(`\\b${code}\\b`,"gi")," ");
+    if (facts.trainers?.includes(p.card)) text = text.replace(/\btrainer\b/gi," ");
+    if (facts.era === "Sun & Moon") {
+      text = text.replace(/\bsm\b/gi," ");
+      if (p.set === "english/sun-moon")
+        text = text.replace(/\b(sun\s*(?:&|and)?\s*moon)\s+base(?:\s+set)?\b/gi,"$1");
+    }
+    if (facts.era === "Black & White" && p.set !== "english/black-white")
+      text = text.replace(/\b(?:black\s*(?:&|and)?\s*white|b\s*&?\s*w)\b/gi," ");
+    if (facts.era === "e-Card Series")
+      text = text.replace(/\be[ -]?(?:reader|series)\b/gi," ");
+    if (facts.era === "HeartGold & SoulSilver" && rarity === "Ultra Rare" &&
+        ((p.set === "english/undaunted" && p.card === "81") || (p.set === "english/triumphant" && p.card === "94")))
+      text = text.replace(/\bprime\b/gi," ");
+    if (facts.era === "XY") {
+      text = text.replace(/\bxy\b/gi," ");
+      if (p.names.some(name => /^M (?:.+)[ -]EX$/.test(name)) && /\bm\s+\w+/i.test(text))
+        text = text.replace(/\bmega\b/gi," ");
+    }
+    if (facts.era === "Platinum" && p.set !== "english/platinum")
+      text = text.replace(/\bplatinum\b/gi," ");
+    if (facts.era === "Diamond & Pearl" && p.set !== "english/diamond-pearl")
+      text = text.replace(/\b(?:diamond\s*(?:&|and)?\s*pearl|d\s*&\s*p)\b/gi," ");
+    if (facts.era === "スカーレット＆バイオレット")
+      text = text.replace(/\bscarlet\s*(?:&|and)?\s*violet\b/gi," ");
+    if (p.set === "english/scarlet-violet")
+      text = text.replace(/\b(scarlet\s*(?:&|and)?\s*violet|sv)\s+base(?:\s+set)?\b/gi,"$1");
+    if (v.endsWith("holo") && !v.endsWith("non-holo") && !/\b(?:non|rev|reverse)\b/i.test(text))
+      text = text.replace(/\bholographic\b/gi,"Holo");
+    if (rarity === "Ultra Rare" && p.language === "en")
+      text = text.replace(/\bur\b/gi,"Ultra Rare");
+    if (rarity === "Rainbow Rare" && +local > +total)
+      text = text.replace(/\bfull\s+art\b/gi," ");
+    if (+local > +total && v === "holo" && rarity)
+      text = text.replace(/\bsecret\b/gi," ");
+    if (p.language === "ja" && +local > +total && / \((?:AR|SAR|CHR|SR|CSR|UR)\)$/.test(rarity))
+      text = text.replace(/\b(?:full\s+art|fa)\b/gi," ");
+    if (p.language === "en" && v === "holo" && /^(?:Secret|Ultra|Rainbow|Special Illustration|Hyper) Rare$/.test(rarity))
+      text = text.replace(/\bfa\b/gi," ");
+    if (v === "holo" && rarity === "Holo Rare" &&
+        ((p.set === "english/skyridge" && +local >= 145 && +local <= 150) ||
+         (p.set === "english/aquapolis" && +local >= 148 && +local <= 150)))
+      text = text.replace(/\bcrystal(?: type)?\b/gi," ");
+  }
   if (facts.era === "Original Series" || facts.era === "Neo Series" || p.set === "english/skyridge")
     text = text.replace(/\bvtg\b/gi," ");
   if (v.startsWith("unlimited-")) text = text.replace(/\bunlimited\s+edition\b/gi,"Unlimited");
@@ -159,23 +224,47 @@ function normalizeTitle(value, p, facts, rarity, v, label) {
   return text;
 }
 
+// Some official set and rarity names contain a word that otherwise signals
+// sealed product, a lot, or the wrong foil. Exempt a single exact phrase
+// from the exclusion check only. The identity matcher still gets the title.
+function exclusions(text, product, variant, rarity) {
+  const {set, names, number} = product;
+  if (set === "japanese/movie-commemoration-vs-pack-sky-splitting-deoxys" && number === "003/019" &&
+      variant === "non-holo" && /\bsky['’]s\s+rayquaza\b/i.test(text) &&
+      /(?:#\s*003\b|\b003\s*\/\s*019\b)/.test(text) && !/\b(?:sealed|unopened|wrapper|booster|full set)\b/i.test(text))
+    return text.replace(/\bmovie\s+(?:(?:commemoration|comm\.?)\s+)?vs\s+pack\b/i, " ");
+  if (set.startsWith("english/ex-") && variant === "holo" && rarity === "Gold Star" &&
+      names.some(name => name.includes("☆")))
+    return text.replace(/\bgold\s+star\b/i, " ");
+  if (set === "english/legendary-collection" && variant === "reverse-holo") {
+    const series = /\blegendary\s+\(?collection\b\)?/i;
+    const finish = /\breverse[ -]+holo(?:foil)?\b/i;
+    if (!series.test(text) || !finish.test(text) || /\b(?:non|no|not|without)[ -]+reverse\b/i.test(text)) return null;
+    const rest = text.replace(series, " ").replace(finish, " ");
+    return /\b(?:non[ -]?)?holo(?:foil)?\b/i.test(rest) ? null : rest;
+  }
+  return variant.endsWith("reverse-holo") ? null : text;
+}
+
 export function matches(target, row, label, facts) {
   const {product:p, variant:v} = target;
   const text = row.title.normalize("NFKC");
-  if (/\b(?:lot|pair|box|packs?|bundle|playset|assorted|case|collection|signed|autograph|custom|replica|reprint|promos?|proxy|prerelease|staff|stamp(?:ed)?|league|error|jumbo|misprint|altered|damaged|dmg|pieces|cards?\s+only|reverse|rev\.?\s*holo|perfect|wrong|qualifier|OC|MC|ST|MK|PD)\b|\b(?:\d+\s*x|x\s*\d+)\b|\d\s*[\+&]\s*\d|[<>]/i.test(text))
+  const residue = exclusions(text, p, v, facts?.rarities?.[p.card]);
+  if (residue === null) return false;
+  if (/\b(?:lot|pair|box|packs?|bundle|playset|assorted|case|collection|signed|autograph|custom|replica|reprint|promos?|proxy|prerelease|staff|stamp(?:ed)?|league|error|jumbo|misprint|altered|damaged|dmg|pieces|cards?\s+only|reverse|rev\.?\s*holo|perfect|wrong|qualifier|OC|MC|ST|MK|PD)\b|\b(?:\d+\s*x|x\s*\d+)\b|\d\s*[\+&]\s*\d|[<>]/i.test(residue))
     return false;
   // The word "gold" may refer to the border of Plasma Storm #136.
   // It must not turn a metal copy or a different foil into a regular sale.
-  if (/\b(?:metal|golden|gold\s*star|gold\s+plated|facsimile|orica|counterfeit|sticker)\b/i.test(text) ||
-      (/\bgold\b/i.test(text) && !(p.set === "english/plasma-storm" && p.card === "136" && label !== "RAW" &&
+  if (/\b(?:metal|golden|gold\s*star|gold\s+plated|facsimile|orica|counterfeit|sticker)\b/i.test(residue) ||
+      (/\bgold\b/i.test(residue) && !(p.set === "english/plasma-storm" && p.card === "136" && label !== "RAW" &&
         /\bplasma\s+storm\b/i.test(text))) ||
       (/\brainbow\b/i.test(text) && facts?.rarities?.[p.card] !== "Rainbow Rare")) return false;
   if (p.language === "ja" && !/\b(?:jp|jpn|japanese)\b/i.test(text)) return false;
   const edition = v.startsWith("first-edition-") ? "first_edition" :
     v.startsWith("shadowless-") ? "shadowless" : "unlimited";
   if (v.startsWith("unlimited-") && !/\bunlimited\b/i.test(text)) return false;
-  const variant = v.endsWith("non-holo") ? "Normal" : "Holofoil";
-  if (v.endsWith("reverse-holo") || (variant === "Normal" && /\bholo(?:foil)?\b/i.test(text))) return false;
+  const variant = v.endsWith("non-holo") ? "Normal" : v.endsWith("reverse-holo") ? "Reverse Holofoil" : "Holofoil";
+  if (variant === "Normal" && /\bholo(?:foil)?\b/i.test(text)) return false;
   const qualifier = label.includes("Black Label") ? "black label" :
     label.includes("Pristine") ? "pristine" : "";
   const grade = label === "RAW" ? null : label.split(" ").at(-1);
@@ -203,6 +292,28 @@ const median = values => {
   values.sort((a,b) => a-b);
   return Math.round((values[(values.length-1) >> 1] + values[values.length >> 1]) / 2);
 };
+
+// Keep rare single sales and genuine moves, including at the edges. Only
+// hold isolated extremes with evidence on both sides of the date. Raw
+// condition varies much more than a single slab grade.
+function isolated(sale, peers, label) {
+  if (peers.length < 5) return false;
+  const prices = [], dates = new Set();
+  let earlier = false, later = false;
+  for (const other of peers) {
+    const diff = other.time - sale.time;
+    if (sale === other || Math.abs(diff) > 45 * day) continue;
+    if (sale.price <= 2 * other.price && other.price <= 2 * sale.price) return false;
+    if (!diff) continue;
+    if (diff < 0) earlier = true;
+    else later = true;
+    dates.add(other.time);
+    prices.push(other.price);
+  }
+  if (!earlier || !later || dates.size < 4) return false;
+  const middle = median(prices), factor = label === "RAW" ? 10 : 5;
+  return sale.price >= middle * factor || middle >= sale.price * factor;
+}
 
 export function saleDays(pages, approved, now = Date.now(), facts = {}) {
   const receipts = new Map(), listings = new Map(), rejected = new Set();
@@ -239,13 +350,13 @@ export function saleDays(pages, approved, now = Date.now(), facts = {}) {
     if (row.status !== "counted" || row.outlier !== false) { count("screen"); continue; }
     const price = cents(row.price_usd), date = row.date;
     const collected = typeof row.collected_at === "string" ? Date.parse(row.collected_at) : NaN;
-    if (!validDate(date) || date < target.released || date < "2022-01-01" ||
+    if (!validDate(date) || date < target.released || date < SALE_ARCHIVE_START ||
         !(Date.parse(date) <= now && collected <= now && collected + day >= Date.parse(date)) ||
         !price || (row.sale_type === "best_offer" && !(cents(row.list_price_usd) > price))) {
       count("amountOrDate"); continue;
     }
     if (typeof row.title !== "string" || !row.title.length || row.title.length > 500) { count("title"); continue; }
-    const label = confirmedGrade(row);
+    const label = confirmedGrade(row, target.product.number);
     if (!label) { count("grade"); continue; }
     if (!matches(target, row, label, facts[target.product.set])) { count("identity"); continue; }
     const bucket = daySeriesKey(target.key);
@@ -254,14 +365,24 @@ export function saleDays(pages, approved, now = Date.now(), facts = {}) {
     if (!tracks.has(label)) tracks.set(label,new Map());
     const dates = tracks.get(label);
     if (!dates.has(date)) dates.set(date,[]);
-    dates.get(date).push(price);
-    venues[row.platform] = (venues[row.platform] || 0) + 1;
-    count(label === "RAW" ? "raw" : "graded");
+    dates.get(date).push({price, time:Date.parse(date), platform:row.platform});
   }
   const output = [...groups.values()].sort((a,b)=>a.key.localeCompare(b.key)).map(({id,key,tracks})=>{
     const series = {};
     for (const [label,rows] of [...tracks].sort()) {
-      series[label] = [...rows].sort(([a],[b])=>a.localeCompare(b)).map(([date,values])=>[date,median(values),values.length]);
+      const peers = [...rows.values()].flat();
+      const summary = [];
+      for (const [date, sales] of [...rows].sort(([a],[b])=>a.localeCompare(b))) {
+        const prices = [];
+        for (const sale of sales) {
+          if (isolated(sale, peers, label)) { count("extreme"); continue; }
+          prices.push(sale.price);
+          venues[sale.platform] = (venues[sale.platform] || 0) + 1;
+          count(label === "RAW" ? "raw" : "graded");
+        }
+        if (prices.length) summary.push([date,median(prices),prices.length]);
+      }
+      if (summary.length) series[label] = summary;
     }
     return {id,key,series};
   });
@@ -273,7 +394,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!output || resolve(output).startsWith(process.cwd() + sep))
     throw new Error("Write the chart batch to a new private path outside the checkout");
   const facts = await readFile(metadata);
-  if (createHash("sha256").update(facts).digest("hex") !== "136f4206970c434c898b75572f5dbbbf3a19f835553c214d63bb26d78d932202")
+  if (createHash("sha256").update(facts).digest("hex") !== "c8865a6ecafa2b81334ccea8b174673767ff86266a72fc3a7216749a0a00a7d6")
     throw new Error("Unreviewed matching metadata");
   const read = async file => JSON.parse(await readFile(file, "utf8"));
   const result = saleDays(await read(pages), await read(approved), Date.now(), JSON.parse(facts));

@@ -217,3 +217,20 @@ test("negative, stale, cross-edition and oversized upstream responses cannot era
   await verify(Response.json(data,{headers:{"content-length":"5000000"}}));
   await verify(new Response("<html>"));
 });
+
+test("reviewed partner and set aliases cannot transfer between products",()=>{
+  const trainer={tcgplayer_id:"86073",pokeinvest_id:"pi_49058",currency:"USD",set_name:"Pokemon Team Rocket",
+    name:"Here Comes Team Rocket [1st Edition] #15"};
+  assert.equal(identifyTrend(trainer).variant,"first-edition-holo");
+  assert.equal(identifyTrend({...trainer,name:"Here Comes Team Rocket [1st Edition] #16"}),null);
+  for (const card of [
+    {tcgplayer_id:"194955",pokeinvest_id:"pi_51573",name:"Psyduck & Slowpoke GX #218",set_name:"Pokemon Unified Minds"},
+    {tcgplayer_id:"89611",pokeinvest_id:"pi_48928",name:"Suicune EX #94",set_name:"Pokemon Team Magma & Team Aqua"},
+  ]) {
+    const quote={...card,currency:"USD"};
+    assert.equal(identifyTrend(quote).variant,"holo");
+    for (const changed of [{pokeinvest_id:"pi_1"}, {tcgplayer_id:"246723"}, {set_name:"Pokemon Fossil"},
+        {name:quote.name.replace(/\d+$/,"7")}, {name:quote.name.replace(" #"," [1st Edition] #")}])
+      assert.equal(identifyTrend({...quote,...changed}),null);
+  }
+});

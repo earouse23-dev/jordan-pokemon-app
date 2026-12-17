@@ -116,6 +116,8 @@ def build(path, *, sale_facts=False, dex=None):
                 if rows and sale_facts:
                     blocks[group["id"]] = {
                         "era": group.get("era", {}).get("name"), "codes": sorted(names[group["id"]]),
+                        "setCode": group.get("code"),
+                        "trainers": [c["id"] for c in group["cards"] if c["id"] in rows and c.get("cardType") == "trainer"],
                         "rarities": {c["id"]: c.get("rarity") for c in group["cards"] if c["id"] in rows},
                     }
                     cards = {}

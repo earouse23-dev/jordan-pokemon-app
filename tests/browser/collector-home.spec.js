@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=140";
+const appUrl = "/app.js?v=141";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -36,7 +36,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=140", (route) =>
+  await page.route("**/app.js?v=141", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,

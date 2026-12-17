@@ -75,13 +75,13 @@ export function classify(id,s,facts,context) {
     marks.length || s.grade != null || s.gradeQualifier != null) return;
   if (s.gradeQualifier && (s.gradeQualifier !== "Pristine" || s.grade !== "10")) return;
   const row = {title,grader,grade:s.gradeQualifier ? s.gradeQualifier+" "+s.grade : s.grade,url:s.sourceUrl};
-  const label = confirmedGrade(row);
-  if (!label) return;
   if (saved && (/\b(?:(?:1st|first)[ -]*ed(?:it|ition)?|shadowless|reverse|non[- ]?holo|metal)\b/i.test(title) ||
       grader && /\b(?:nm|near mint)\b/i.test(title))) return;
   const pick = saved ? {target:saved,edition:context.edition,variant:context.variant} : cardTarget(id,s,title);
   if (!pick) return;
   const {target,edition,variant} = pick, p=target.product;
+  const label = confirmedGrade(row,p.number);
+  if (!label) return;
   const lookup = {name:p.names.at(-1),number:p.number,set:p.sets.at(-1),edition,variant,
     language:p.language,grader,grade:s.grade,gradeQualifier:s.gradeQualifier || "",promoType:"none"};
   if (s.soldAt < target.released || !saleMatchesLookup(s,lookup)) return;
@@ -215,10 +215,15 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     throw new Error("Keep input and output in private storage");
   const read=async path=>JSON.parse(await readFile(path,"utf8"));
   const metadata=await readFile(f);
-  if (createHash("sha256").update(metadata).digest("hex")!=="136f4206970c434c898b75572f5dbbbf3a19f835553c214d63bb26d78d932202")
+  if (createHash("sha256").update(metadata).digest("hex")!=="c8865a6ecafa2b81334ccea8b174673767ff86266a72fc3a7216749a0a00a7d6")
     throw new Error("Unreviewed catalog");
-  const broad=await read(b),tier=await read(t),pages=await read(p);
-  if (broad.length!==12 || tier.length!==38 || pages.length!==47 ||
+  // Every marketplace page participates in the cross-source listing check.
+  // A partial or different replay can turn a duplicate into another date.
+  const evidence=await readFile(p);
+  if (createHash("sha256").update(evidence).digest("hex")!=="2a27e2ad8a030d12a20e6ffa7491aa3345323f84b1650872b1741b734b6eb36e")
+    throw new Error("Unreviewed daily sources");
+  const broad=await read(b),tier=await read(t),pages=JSON.parse(evidence);
+  if (broad.length!==12 || tier.length!==38 || pages.length!==628 ||
       broad.reduce((n,r)=>n+r.snapshot.sales.length,0)!==4884 ||
       tier.reduce((n,r)=>n+(r.brief.sales?.length||0),0)!==1280)
     throw new Error("Review source coverage");

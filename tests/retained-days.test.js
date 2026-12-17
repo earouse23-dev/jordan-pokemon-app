@@ -50,11 +50,18 @@ test("the offline projection rejects incomplete pages, overlap, corrections, dup
   assert.deepEqual(run([example],{},[{brief:{sales:[["1",example.sourceUrl]]}}]).output,[]);
   assert.deepEqual(run([example],{},[{brief:{correctedListingIds:["123456789123"]}}]).output,[]);
   assert.deepEqual(run([example],{},[],[{sales:[{platform:"eBay",url:example.sourceUrl+"?other=1"}],count:1}]).output,[]);
+  // A second source can assign the day before or after the retained eBay
+  // day. Even a held row on a later page must block that listing.
+  const seen={platform:"eBay",url:"https://www.ebay.com/itm/seller-slug/123456789123?utm=test",
+    date:"2022-01-17",status:"held"};
+  assert.deepEqual(run([example],{},[],[{sales:[],count:0},{sales:[seen],count:1}]).output,[]);
   const prices=[1800,1700,1600,1500,15000].map((amount,i)=>({...other,amount,sourceUrl:other.sourceUrl+i,providerSaleId:"21"+i}));
   assert.deepEqual(run(prices).counts,{graded:4,extreme:1});
 });
 
 test("a signed calendar can fill empty dates only and cannot enter the value or comparable-sales paths",()=>{
+  assert.equal(key,"stored-sale-days:v3:english/neo-discovery/1/first-edition-holo");
+  assert.equal(storedProjection(target,{...body,key:key.replace(":v3:",":v2:")},"PSA 10",now),null);
   const view=storedProjection(target,body,"PSA 10",now);
   assert.ok(view);
   assert.equal(view.series,undefined);
