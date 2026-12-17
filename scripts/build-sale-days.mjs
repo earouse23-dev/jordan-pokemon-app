@@ -59,7 +59,13 @@ export function confirmedGrade(row, number) {
   // the exact printed fraction. A trailing "1/2" is still a half grade.
   const gradeText = /^1\/\d{2,3}$/.test(number)
     ? title.replace(new RegExp(`(\\d)\\s+(${number})\\b`,"g"),"$1 #$2") : title;
-  if (!mark.test(gradeText)) return null;
+  const match = mark.exec(gradeText);
+  if (!match) return null;
+  // A proposed range or question is not a graded sale. A year, or a
+  // collector fraction following a dash, is not a second grade.
+  const suffix = gradeText.slice(match.index + match[0].length);
+  if (/^\s*(?:[?？]|[-–—~]\s*(?:10|[1-9](?:[.,]5)?)\b(?!\s*[/⁄／]))/.test(suffix) ||
+      /^\+(?:\s|$)/.test(suffix) || /\d\s*[/⁄／]\s*[?？]/.test(title)) return null;
   if (/\bgem[ -]?(?:mt|mint)\b/i.test(title) &&
       (grader === "BGS" ? n !== "9.5" : n !== "10")) return null;
   if (label.includes("Pristine") !== /\bpristine\b/i.test(title)) return null;
@@ -73,10 +79,97 @@ export function confirmedGrade(row, number) {
   return label;
 }
 
+// Allow redundant seller descriptors only with independent catalog evidence.
+// Require the full fraction, or #number with the set. The seller still has
+// to supply the name, set and edition required by the identity matcher.
+const alternateTagTeams = new Set([
+  "english/unbroken-bonds/201","english/unbroken-bonds/205",
+  "english/unified-minds/218","english/unified-minds/226",
+  "english/cosmic-eclipse/215","english/cosmic-eclipse/221",
+  "english/team-up/161","english/team-up/165","english/team-up/170"
+]);
+
+function corroboratedTitle(text, p, facts, rarity, v, label) {
+  const [local,total] = p.number.split("/");
+  if (p.set === "english/call-of-legends" && /^SL\d+$/i.test(local) && /\bcall of legends\b/i.test(text) &&
+      new RegExp(`\\b${local}\\b`,"i").test(text)) return text.replace(/\bshiny\b/gi," ");
+  if (!/^[a-z]{0,3}\d+[a-z]?$/i.test(local) || !/^[a-z]{0,3}\d+$/i.test(total)) return text;
+  const serial = value => value.replace(/\d+/, digits => "0*" + Number(digits));
+  const fraction = new RegExp(`\\b${serial(local)}\\s*/\\s*${serial(total)}\\b`,"i").test(text);
+  if (!fraction && !new RegExp(`#\\s*${serial(local)}\\b`,"i").test(text)) return text;
+  if (p.set === "english/ex-ruby-sapphire")
+    text = text.replace(/\bRuby\s+and\s+Sapphire\b/gi,"Ruby & Sapphire");
+  if (p.set === "english/gym-heroes")
+    text = text.replace(/\bGym Heros\b/gi,"Gym Heroes");
+  if (p.language === "ja" && p.set === "japanese/terastal-festival-ex" &&
+      facts.setCode === "SV8a")
+    text = text.replace(/\bSV8a[ -]+Terastal Fest ex\b/gi,"Terastal Festival ex");
+  const lower = text.toLowerCase();
+  const code = facts.setCode;
+  const named = p.sets.some(set => set.length > 3 && lower.includes(set.toLowerCase()));
+  if (!named && !fraction) return text;
+  const en = p.language === "en";
+  if (en && named && ["Scarlet & Violet","Mega Evolution"].includes(facts.era) &&
+      /^[A-Z]{3}$/.test(code) && !["MEW","GEN","LOT","DET","SUM"].includes(code)) {
+    const marker = new RegExp(`\\b${code}[- ]en\\b`,"gi");
+    text = text.replace(marker,"English");
+    if (code !== "PRE") text = text.replace(new RegExp(`\\b${code}\\b`,"gi")," ");
+  }
+  text = text.replace(/\b(pok[eé]mon)\s+co\.?(?=\s|$)/gi,"$1");
+  if (rarity === "Special Illustration Rare")
+    text = text.replace(/\bsp\.?\s+illus\.?\s+rare\b/gi,"Special Illustration Rare");
+  if (rarity === "Special Illustration Rare" || rarity === "Illustration Rare")
+    text = text.replace(/\billus\.?\s+rare\b/gi,"Illustration Rare");
+  if (en && facts.era === "Mega Evolution" && p.set !== "english/mega-evolution" && named)
+    text = text.replace(/\bMega\s+Evolution\b/gi," ");
+  if (en && ["english/hidden-fates","english/shining-fates"].includes(p.set) && /^SV\d+$/i.test(local))
+    text = text.replace(/\bShiny\s+Vault\b/gi," ");
+  if (en && ["english/expedition-base-set","english/aquapolis","english/skyridge"].includes(p.set))
+    text = text.replace(/\be[ -]?(?:reader|series)\b/gi," ");
+  if (en && v.endsWith("non-holo") && rarity)
+    text = text.replace(/\bregular(?=\s+(?:rare|uncommon|common)\b)/gi," ");
+  if (((p.set === "english/paldean-fates" && p.number === "232/091") ||
+      (p.set === "japanese/shiny-treasure-ex" && p.number === "347/190")) && p.names.includes("Mew ex"))
+    text = text.replace(/\bbubble(?=\s+mew\b)/gi," ");
+  if (en && label !== "RAW" && facts.era === "EX Ruby & Sapphire" && rarity === "Gold Star")
+    text = text.replace(/\bshiny\b/gi," ");
+  if (en && p.set === "english/ancient-origins" && /^(97|98)$/.test(local) && rarity === "Secret Rare")
+    text = text.replace(/\bshiny\b/gi," ");
+  if (en && facts.era === "HeartGold & SoulSilver" && named && p.set !== "english/heartgold-soulsilver")
+    text = text.replace(/\b(?:heart\s*gold\s*(?:&|and)?\s*soul\s*silver|hg\s*&?\s*ss)\b/gi," ");
+  if (en && ["e-Card Series","Legendary Collection"].includes(facts.era))
+    text = text.replace(/\b(?:wotc|vintage)\b/gi," ");
+  if (en && p.set === "english/crown-zenith" && /^GG/i.test(local))
+    text = text.replace(/\bgalarian\s+gallery\b/gi," ");
+  if (en && label !== "RAW" && named && ["Original Series","Neo Series"].includes(facts.era))
+    text = text.replace(/\b(pok[ée]mon)\s+game\b/gi,"$1");
+  if (en && p.set === "english/base-set-2" && named)
+    text = text.replace(/\bbase\s+set\s+2\s+ii\b/gi,"Base Set 2");
+  if (en && !v.endsWith("non-holo") && !v.endsWith("reverse-holo")) {
+    if (v !== "holo" && +local > +total && rarity)
+      text = text.replace(/\bsecret\b/gi," ");
+    if (/^(?:Gold Star|Secret Rare|Rainbow Rare)$/.test(rarity))
+      text = text.replace(/\bultra(?=\s+rare\b)/gi," ");
+    if (rarity === "Rainbow Rare" && +local > +total)
+      text = text.replace(/\bhyper(?=\s+rare\b)/gi," ");
+    if (facts.era === "Sun & Moon" && rarity === "Ultra Rare" &&
+        alternateTagTeams.has(p.set + "/" + p.card) &&
+        p.names.some(card => card.includes("&") && /[ -]GX$/.test(card)))
+      text = text.replace(/\balt(?:ernate)?(?:\s+full)?\s+art\b/gi," ");
+  }
+  if (label.startsWith("PSA ") && /\bPSA\b/i.test(text)) {
+    const grade = label.slice(4);
+    const token = {4:"(?:vg|very good)\\s*[-/]?\\s*(?:excellent|ex)",5:"excellent",6:"ex\\s*[- ]\\s*mt",8:"nm\\s*[-/]\\s*mt",10:"gem\\s*mt"}[grade];
+    if (token) text = text.replace(new RegExp(`\\b(PSA\\s*${grade})\\s+${token}\\b`, "gi"),"$1");
+  }
+  return text;
+}
+
 // Drop only descriptors corroborated by the verified catalog or an exact
 // alias. Never erase a conflicting set, collector number, year or grade.
 function normalizeTitle(value, p, facts, rarity, v, label) {
-  let text = value.replace(/\b(?:grail|(?:very|super)\s+clean|see\s+photos?)\b/gi," ");
+  let text = corroboratedTitle(value, p, facts, rarity, v, label)
+    .replace(/\b(?:grail|(?:very|super)\s+clean|see\s+photos?)\b/gi," ");
   // Consignor inventory suffixes with a full, separate collector fraction.
   // Limit this to graded rows with a real set number still in the title.
   if (label !== "RAW" && text.includes(p.number))

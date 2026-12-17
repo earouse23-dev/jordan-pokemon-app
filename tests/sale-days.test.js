@@ -155,7 +155,7 @@ test("sale-day archives require the exact release, labels and edition despite pr
   assert.equal(accepts(base+" 120HP PSA 10"),true);
   facts["english/base-set"].cards[4].name="Blastoise";
   assert.equal(accepts(base+" 120HP PSA 10"),false);
-  assert.equal(datedKey,"market-days:v4:english/evolving-skies/215/holo");
+  assert.equal(datedKey,"market-days:v5:english/evolving-skies/215/holo");
 });
 
 test("retail descriptors do not erase mismatched numbers, grades or prints",()=>{
@@ -300,6 +300,18 @@ test("sale summaries use only era, rarity and printed codes supported by the spe
       "Ultra Prism Lillie 151/156 Full Art Trainer PSA 10",{trainers:["151"]}],
     ["85323","Espeon #81","Undaunted","HeartGold & SoulSilver","Ultra Rare",
       "Espeon Prime Undaunted Holo #81 PSA 10"],
+    ["85679","Gengar #94","Triumphant","HeartGold & SoulSilver","Ultra Rare",
+      "Gengar Prime 94/102 HGSS Triumphant HeartGold SoulSilver PSA 10"],
+    ["478100","Giratina VSTAR #GG69","Crown Zenith","Sword & Shield","Secret Rare",
+      "Crown Zenith Giratina VSTAR Galarian Gallery #GG69/GG70 PSA 10"],
+    ["183830","Gengar & Mimikyu GX #165","Team Up","Sun & Moon","Ultra Rare",
+      "Gengar & Mimikyu GX Alt Art Team Up 165/181 PSA 10"],
+    ["523938","Professor Turo's Scenario #257","Paradox Rift","Scarlet & Violet","Special Illustration Rare",
+      "2023 Pokemon PAR EN-Paradox Rift #257 Professor Turo's Scenario PSA 10",{setCode:"PAR"}],
+    ["602681","Umbreon Ex #217","Japanese Terastal Festival","スカーレット＆バイオレット","Special Art Rare (SAR)",
+      "2024 Pokemon Japanese SV8A-Terastal Fest EX Special Art Rare Umbreon ex PSA 10 #217",{setCode:"SV8a"}],
+    ["86658","Latias [Gold Star] #105","Deoxys","EX Ruby & Sapphire","Gold Star",
+      "Pokemon Latias Gold Star EX Deoxys Shiny Ultra Rare Holo #105 PSA 10"],
     ["226434","Pikachu VMAX #188","Vivid Voltage","Sword & Shield","Rainbow Rare",
       "Pikachu VMAX 188/185 Vivid Voltage Secret Rare Full Art Holo PSA 10"],
   ];
@@ -316,4 +328,30 @@ test("sale summaries use only era, rarity and printed codes supported by the spe
       assert.equal(matches(title + bad),false,title + bad);
     }
   }
+});
+
+test("older receipts need a definite grade, printing and corroborated shorthand",()=>{
+  const eligible = (sku,name,set,era,rarity,title) => {
+    const page={...source,tcgplayer_id:sku,name,set_name:"Pokemon "+set};
+    const {key,product}=identifyTrend(page);
+    const meta={[product.set]:{era,rarities:{[product.card]:rarity}}};
+    const sales=[receipt(1,{title,grade:"9"})];
+    return saleDays([{...page,sales,count:1}],[{key,id:page.pokeinvest_id}],now,meta).counts.graded === 1;
+  };
+  const gym = title => eligible("85309","Erika's Vileplume [1st Edition] #5","Gym Heroes",
+    "Original Series","Holo Rare",title);
+  const base = "2000 Pokemon Game 1st Edition Gym Heroes #5 Erika's Vileplume Holo PSA MINT 9";
+  assert.ok(gym(base));
+  for(const title of [base.replace("1st Edition",""),base.replace("#5","#6"),base.replace("Heroes","Challenge"),
+    base.replace("1st Edition","Unlimited"),base+"-10?",base+"?"]) assert.equal(gym(title),false,title);
+  assert.ok(eligible("42489","Gyarados #7","Base Set 2","Original Series","Holo Rare",
+    "2000 Pokemon Game Base Set 2 II Holo Gyarados #7 PSA 9"));
+  const regular = title => eligible("183828","Gengar & Mimikyu GX #53","Team Up","Sun & Moon","Ultra Rare",title);
+  assert.ok(regular("Gengar & Mimikyu GX Team Up 53/181 PSA 9"));
+  assert.equal(regular("Gengar & Mimikyu GX Team Up Alt Art 53/181 PSA 9"),false);
+  for(const suffix of ["-7?", "-7", "– 7", "~ 7", "?", "+", " #12/??"]) {
+    assert.equal(confirmedGrade(receipt(1,{title:raw+" PSA 6"+suffix,grade:"6"})),null,suffix);
+  }
+  for(const suffix of [" - 2003"," - 1/75"," + Swirl"," - 1st Edition"])
+    assert.equal(confirmedGrade(receipt(1,{title:raw+" PSA 6"+suffix,grade:"6"})),"PSA 6",suffix);
 });
