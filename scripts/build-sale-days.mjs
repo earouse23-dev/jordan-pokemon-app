@@ -2,7 +2,7 @@
 // is one daily statistic per exact printing + grade, never a sale export.
 import {createHash} from "node:crypto";
 import {resolve, sep} from "node:path";
-import {readFile, writeFile} from "node:fs/promises";
+import {readFile, readdir, writeFile} from "node:fs/promises";
 import {pathToFileURL} from "node:url";
 import {daySeriesKey, identifyTrend} from "../lib/trend-source.js";
 import {SALE_ARCHIVE_START, validTrendLabel} from "../lib/market-sales.js";
@@ -17,6 +17,30 @@ function cents(value) {
   return Math.abs(scaled - Math.round(scaled)) < .00001 ? Math.round(scaled) : null;
 }
 
+// TCGplayer does not issue one public URL per purchase. Its sale ID
+// comes from PokeInvest. Require a second, offline catalog match on the
+// published SKU, title, language and printing before using that ID.
+const catalogFinishes = new Map([
+  ["holo","Holofoil"], ["non-holo","Normal"], ["reverse-holo","Reverse Holofoil"],
+  ["unlimited-holo","Unlimited Holofoil"], ["unlimited-non-holo","Unlimited"],
+  ["first-edition-holo","1st Edition Holofoil"], ["first-edition-non-holo","1st Edition"]
+]);
+const conditions = new Set(["Near Mint","Lightly Played","Moderately Played"]);
+const canonical = value => value.normalize("NFKC").trim().replace(/’/g,"'").replace(/ +/g," ").toLowerCase();
+const titleHash = (target, title) => createHash("sha256")
+  .update(JSON.stringify([target.sku,target.product.set,target.product.number,canonical(title)])).digest("hex");
+
+function inCatalog(target, row, label, facts) {
+  if (label !== "RAW" || row.grader !== null || row.grade !== null || row.url !== null ||
+      row.list_price_usd !== null || row.sale_type !== "marketplace") return false;
+  const product = facts?.products?.[target.sku];
+  const parts = row.title.split(" · ");
+  if (!product || parts.length !== 4) return false;
+  const [name, condition, printing, language] = parts;
+  return conditions.has(condition) && catalogFinishes.get(target.variant) === printing &&
+    (target.product.language === "en" ? language === "English" : target.product.language === "ja" && language === "Japanese") &&
+    product.title === titleHash(target, name);
+}
 function listingId(row) {
   if (typeof row.url !== "string" || row.url.length > 1600 || !URL.canParse(row.url)) return null;
   const {protocol, hostname, port, username, password, pathname} = new URL(row.url);
@@ -89,7 +113,7 @@ const alternateTagTeams = new Set([
   "english/team-up/161","english/team-up/165","english/team-up/170"
 ]);
 
-function corroboratedTitle(text, p, facts, rarity, v, label) {
+function corroboratedTitle(text, p, facts, rarity, v, label, sku) {
   const [local,total] = p.number.split("/");
   if (p.set === "english/call-of-legends" && /^SL\d+$/i.test(local) && /\bcall of legends\b/i.test(text) &&
       new RegExp(`\\b${local}\\b`,"i").test(text)) return text.replace(/\bshiny\b/gi," ");
@@ -109,6 +133,21 @@ function corroboratedTitle(text, p, facts, rarity, v, label) {
   const named = p.sets.some(set => set.length > 3 && lower.includes(set.toLowerCase()));
   if (!named && !fraction) return text;
   const en = p.language === "en";
+  const product = facts.products?.[sku];
+  const special = (p.set === "japanese/lost-abyss" && p.number === "111/100" && p.names.includes("Giratina V")) ||
+    (p.set === "japanese/paradigm-trigger" && p.number === "110/098" && p.names.includes("Lugia V"));
+  if (v === "holo" && (product?.alternate || (special && rarity === "Super Rare (SR)"))) {
+    text = text.replace(/\b(?:(?:full\s+)?alt(?:ernate|ernative)?\.?(?:[\s/-]+(?:full\s+)?art|[\s/-]+fa)?|(?:full\s+)?art\s+alt|AA)\b/gi, " ");
+    if (special) text = text.replace(/\b(?:SA|Full\s+Art|FA)\b/gi," ");
+  }
+  if (product?.basic && product.hp > 0 && product.hp === facts.cards?.[p.card]?.hp)
+    text = text.replace(/\bbasic\b/gi," ");
+  if (label !== "RAW" && !v.endsWith("non-holo") && !v.endsWith("reverse-holo"))
+    text = text.replace(/\b(?:with|w\/?)\s*(?=(?:double\s+)?swirls?\b)/gi," ")
+      .replace(/\bdouble(?=\s+swirl\b)/gi," ");
+  if (label === "PSA 1") text = text.replace(/\b(PSA\s*1)\s+(?:poor[- /]*)?pr\b/gi,"$1");
+  if (label === "PSA 6") text = text.replace(/\b(PSA\s*6)\s+excellent[- ]mint\b/gi,"$1");
+
   if (en && named && ["Scarlet & Violet","Mega Evolution"].includes(facts.era) &&
       /^[A-Z]{3}$/.test(code) && !["MEW","GEN","LOT","DET","SUM"].includes(code)) {
     const marker = new RegExp(`\\b${code}[- ]en\\b`,"gi");
@@ -167,8 +206,8 @@ function corroboratedTitle(text, p, facts, rarity, v, label) {
 
 // Drop only descriptors corroborated by the verified catalog or an exact
 // alias. Never erase a conflicting set, collector number, year or grade.
-function normalizeTitle(value, p, facts, rarity, v, label) {
-  let text = corroboratedTitle(value, p, facts, rarity, v, label)
+function normalizeTitle(value, p, facts, rarity, v, label, sku) {
+  let text = corroboratedTitle(value, p, facts, rarity, v, label, sku)
     .replace(/\b(?:grail|(?:very|super)\s+clean|see\s+photos?)\b/gi," ");
   // Consignor inventory suffixes with a full, separate collector fraction.
   // Limit this to graded rows with a real set number still in the title.
@@ -341,6 +380,7 @@ function exclusions(text, product, variant, rarity) {
 
 export function matches(target, row, label, facts) {
   const {product:p, variant:v} = target;
+  if (row.platform === "TCGplayer") return inCatalog(target, row, label, facts);
   const text = row.title.normalize("NFKC");
   const residue = exclusions(text, p, v, facts?.rarities?.[p.card]);
   if (residue === null) return false;
@@ -370,7 +410,7 @@ export function matches(target, row, label, facts) {
   if (!saleMatchesLookup(sale, lookup)) return false;
   const [number,total] = p.number.split("/");
   const rarity = facts?.rarities?.[p.card] || "";
-  if (facts) sale.title = normalizeTitle(sale.title,p,facts,rarity,v,label);
+  if (facts) sale.title = normalizeTitle(sale.title,p,facts,rarity,v,label,target.sku);
   // Only remove these compact condition codes directly after the matching
   // number and grader. EX and EX-MT can also be part of a card name.
   if (company && /^[1-9]$/.test(grade)) {
@@ -421,9 +461,9 @@ export function saleDays(pages, approved, now = Date.now(), facts = {}) {
     for (const row of page.sales) {
       const id = row?.sale_id;
       if (typeof id !== "string" || !/^ps_[1-9]\d{0,15}$/.test(id)) { count("noId"); continue; }
-      const listing = listingId(row);
+      const listing = row.platform === "TCGplayer" && row.url === null ? id : listingId(row);
       const key = listing && row.platform + "/" + listing;
-      const signature = JSON.stringify([target.key, page.pokeinvest_id, key, row.date, row.price_usd,
+      const signature = JSON.stringify([target.key, page.pokeinvest_id, row.platform, key, row.date, row.price_usd,
         row.grader, row.grade, row.title, row.outlier, row.status, row.sale_type, row.list_price_usd]);
       const previous = receipts.get(id);
       if (previous && previous.signature !== signature) rejected.add(id);
@@ -482,15 +522,64 @@ export function saleDays(pages, approved, now = Date.now(), facts = {}) {
   return {output, counts, venues, unique:receipts.size};
 }
 
+// Rebuild the private catalog from a pinned TCGCSV products snapshot.
+// Only product facts and title digests are needed, never seller data.
+export function catalogEntry(target, item) {
+  const p = target.product;
+  const data = field => item.extendedData?.find(d => d.name === field)?.value;
+  const number = s => s.toUpperCase().replace(/\d+/g, digits => String(Number(digits)));
+  const words = s => s.normalize("NFKD").replace(/☆/g,"star").replace(/δ/g,"deltaspecies").toLowerCase().replace(/[^a-z0-9]/g,"");
+  const printed = data("Number");
+  if (String(item.productId) !== target.sku || item.categoryId !== (p.language === "en" ? 3 : 85) ||
+      typeof item.name !== "string" || typeof printed !== "string" ||
+      !p.names.some(n => words(n) && words(item.name).startsWith(words(n))) ||
+      (number(p.number) !== number(printed) &&
+       !(p.set === "english/supreme-victors" && ["143","146"].includes(printed) && p.number === printed + "/147")))
+    throw new Error("Conflicting catalog evidence for " + target.sku);
+  return {title:titleHash(target,item.name), alternate:/\(Alternate (?:Full Art|Art Secret)\)/.test(item.name),
+    basic:data("Stage") === "Basic", hp:Number(data("HP")) || 0};
+}
+
+async function addCatalog(facts, pages, folder) {
+  const targets = new Map();
+  for (const page of pages) {
+    const target = identifyTrend(page);
+    if (!target || target.sku !== page.tcgplayer_id) throw new Error("Unverified product");
+    targets.set(target.sku,target);
+  }
+  const found = new Set();
+  for (const file of (await readdir(folder)).sort()) {
+    const match = /^tcgplayer-(3|85)-(\d+)-products$/.exec(file);
+    if (!match) continue;
+    for (const item of JSON.parse(await readFile(resolve(folder,file),"utf8")).results) {
+      const sku = String(item.productId), target = targets.get(sku);
+      if (!target) continue;
+      if (found.has(sku) || item.categoryId !== Number(match[1]) || item.groupId !== Number(match[2]))
+        throw new Error("Duplicate or conflicting catalog product");
+      const group = facts[target.product.set].products ??= {};
+      group[sku] = catalogEntry(target,item);
+      found.add(sku);
+    }
+  }
+  if (found.size !== targets.size) throw new Error("Incomplete catalog");
+  return facts;
+}
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [pages,approved,metadata,output] = process.argv.slice(2);
+  const [pages,approved,metadata,output,folder] = process.argv.slice(2);
   if (!output || resolve(output).startsWith(process.cwd() + sep))
     throw new Error("Write the chart batch to a new private path outside the checkout");
   const facts = await readFile(metadata);
   if (createHash("sha256").update(facts).digest("hex") !== "c8865a6ecafa2b81334ccea8b174673767ff86266a72fc3a7216749a0a00a7d6")
     throw new Error("Unreviewed matching metadata");
   const read = async file => JSON.parse(await readFile(file, "utf8"));
-  const result = saleDays(await read(pages), await read(approved), Date.now(), JSON.parse(facts));
+  const sources = await read(pages);
+  const metadataBySet = JSON.parse(facts);
+  if (!folder) throw new Error("A reviewed directory of product records is required");
+  await addCatalog(metadataBySet,sources,folder);
+  const stamp = createHash("sha256").update(JSON.stringify(metadataBySet)).digest("hex");
+  if (stamp !== "d87ca7ff1058c7391b45f14c92e2ba425f7c545bb78035d690fb9ece062632c4")
+    throw new Error("Unreviewed product catalog");
+  const result = saleDays(sources, await read(approved), Date.now(), metadataBySet);
   console.log(result.unique, result.counts, result.venues);
   await writeFile(output,JSON.stringify(result.output),{flag:"wx",mode:0o600});
 }

@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {confirmedGrade, saleDays} from "../scripts/build-sale-days.mjs";
+import {catalogEntry, confirmedGrade, saleDays} from "../scripts/build-sale-days.mjs";
 import {daySeriesKey, identifyTrend, trendProjection} from "../lib/trend-source.js";
 import {chartHistory} from "../lib/trend-cache.js";
 import {matchedTrend, matchingMarketSales} from "../lib/market-sales.js";
@@ -155,7 +155,7 @@ test("sale-day archives require the exact release, labels and edition despite pr
   assert.equal(accepts(base+" 120HP PSA 10"),true);
   facts["english/base-set"].cards[4].name="Blastoise";
   assert.equal(accepts(base+" 120HP PSA 10"),false);
-  assert.equal(datedKey,"market-days:v5:english/evolving-skies/215/holo");
+  assert.equal(datedKey,"market-days:v6:english/evolving-skies/215/holo");
 });
 
 test("retail descriptors do not erase mismatched numbers, grades or prints",()=>{
@@ -354,4 +354,83 @@ test("older receipts need a definite grade, printing and corroborated shorthand"
   }
   for(const suffix of [" - 2003"," - 1/75"," + Swirl"," - 1st Edition"])
     assert.equal(confirmedGrade(receipt(1,{title:raw+" PSA 6"+suffix,grade:"6"})),"PSA 6",suffix);
+});
+
+test("an exact TCGplayer product uses a unique provider order ID instead of a fabricated link",()=>{
+  const product="Umbreon VMAX (Alternate Art Secret)";
+  const row = receipt(1718,{platform:"TCGplayer",url:null,list_price_usd:null,grader:null,grade:null,
+    title:product+" · Near Mint · Holofoil · English"});
+  const item = {name:product,categoryId:3,productId:246723,extendedData:[{name:"Number",value:"215/203"}]};
+  const gate = catalogEntry(target,item);
+  assert.ok(gate.alternate);
+  const facts = {[target.product.set]:{products:{"246723":gate}}};
+  const accept = (...sales) => saleDays([{...source,count:sales.length,sales}],[approved],now,facts);
+  const second = {...row,sale_id:"ps_1719",price_usd:110.11};
+  const resolved = accept(row,row,second);
+  assert.equal(resolved.counts.repeat,1);
+  assert.deepEqual(resolved.output[0].series,{RAW:[["2026-12-01",10511,2]]});
+  assert.deepEqual(resolved.venues,{TCGplayer:2});
+  assert.deepEqual(accept(row,{...row,price_usd:500}).output,[]);
+  assert.deepEqual(accept(row,{...row,platform:"eBay"}).output,[]);
+  assert.deepEqual(build([row]).output,[]);
+  for (const bad of [{outlier:true},{status:"held"},{price_usd:-1},{grade:"10",grader:"PSA"},
+    {url:"https://www.tcgplayer.com/product/246723"},{list_price_usd:140},{sale_type:"auction"},{sale_id:""},
+    {title:"KOREAN · Near Mint · Holofoil · English"},{title:row.title+" · English"},
+    {title:row.title.replace("English","Japanese")},{title:row.title.replace("Holofoil","Reverse Holofoil")},
+    {title:row.title.replace("Near Mint","Unknown")},{title:row.title.replace("Secret","Fake")},
+    {title:row.title.replace("Secret","Secret PSA 10")},{title:row.title.replace("Alternate Art Secret","Secret")}])
+    assert.deepEqual(accept({...row,...bad}).output,[]);
+  for (const patch of [{name:"Eevee"},{categoryId:85},{productId:246722},
+    {extendedData:[{name:"Number",value:"215/205"}]}])
+    assert.throws(()=>catalogEntry(target,{...item,...patch}),/Conflicting catalog/);
+});
+
+test("the same SKU cannot bridge first edition, unlimited and an unspecified edition",()=>{
+  const page={...source,tcgplayer_id:"106520",name:"Dragonite [1st Edition] #4",set_name:"Pokemon Fossil"};
+  const t=identifyTrend(page);
+  assert.equal(t.variant,"first-edition-holo");
+  const fact=catalogEntry(t,{categoryId:3,productId:106520,name:"Dragonite (4)",extendedData:[{name:"Number",value:"04/62"}]});
+  const facts={[t.product.set]:{products:{"106520":fact}}};
+  const check=finish=>saleDays([{...page,count:1,sales:[receipt(42,{platform:"TCGplayer",url:null,grade:null,grader:null,
+    list_price_usd:null,title:"Dragonite (4) · Lightly Played · "+finish+" · English"})]}],[{...approved,key:t.key}],now,facts);
+  assert.equal(check("1st Edition Holofoil").counts.raw,1);
+  for (const name of ["1st Edition","Holofoil","Unlimited Holofoil","Reverse Holofoil"])
+    assert.deepEqual(check(name).output,[]);
+});
+
+test("catalog descriptors require the same card, language, grade and printing",()=>{
+  const cases=[
+    ["234093","Rapid Strike Urshifu VMAX #170","Pokemon Battle Styles","Rainbow Rare",
+      "BGS","9.5","BGS 9.5 2021 Pokemon RAPID STRIKE URSHIFU VMAX Alternate Art #170 Battle Styles"],
+    ["570168","Lugia V #110","Pokemon Japanese Paradigm Trigger","Super Rare (SR)",
+      "BGS","9","BGS 9 Mint Pokemon Card Japanese Lugia V SR Alt Art 110/098 S12 Paradigm Trigger"],
+    ["86444","Kingdra #148","Pokemon Aquapolis","Holo Rare",
+      "PSA","1","2003 Pokemon Aquapolis #148 Kingdra Holo w/ Swirl PSA 1 POOR"]
+  ];
+  for (const [sku,name,set_name,rarity,grader,grade,title] of cases) {
+    const page={...source,tcgplayer_id:sku,name,set_name};
+    const t=identifyTrend(page);
+    const catalog={rarities:{[t.product.card]:rarity},products:{[sku]:{alternate:sku==="234093"}}};
+    const match=(text,evidence=catalog)=>saleDays([{...page,count:1,sales:[receipt(20,{title:text,grader,grade})]}],
+      [{...approved,key:t.key}],now,{[t.product.set]:evidence}).counts.graded===1;
+    assert.ok(match(title),title);
+    if (sku==="234093") assert.ok(!match(title,{rarities:catalog.rarities}));
+    if (sku==="570168") assert.ok(!match(title.replace("Japanese","English")));
+    for(const extra of [" Reverse Holo"," PSA 10"," 999/300"," bundle"," replica"," 1st Edition"])
+      assert.ok(!match(title+extra),title+extra);
+  }
+});
+
+test("a reused TCGplayer receipt cannot count when its evidence changes",()=>{
+  const t=catalogEntry(target,{categoryId:3,productId:246723,name:"Umbreon VMAX (Alternate Art Secret)",
+    extendedData:[{name:"Number",value:"215/203"}]});
+  const r=receipt(200,{platform:"TCGplayer",grade:null,grader:null,url:null,list_price_usd:null,
+    title:"Umbreon VMAX (Alternate Art Secret) · Near Mint · Holofoil · English"});
+  for (const patch of [{status:"pending"},{date:"2026-11-30"},{grade:"10"},{price_usd:110},
+    {outlier:true},{platform:"eBay"},{title:r.title.replace("Near Mint","Lightly Played")}]) {
+    const data=saleDays([{...source,count:2,sales:[r,{...r,...patch}]}],[approved],now,
+      {[target.product.set]:{products:{"246723":t}}});
+    assert.deepEqual(data.output,[]);
+    assert.equal(data.counts.conflict,1);
+  }
 });
