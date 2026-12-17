@@ -312,3 +312,22 @@ test("an exact PkmnPrices eBay comp and two independent graded receipts can form
   assert.equal(micaSlabPrice([ebay],{...card,grade:"10"},options),null);
   assert.equal(micaSlabPrice([ebay],card,{...options,marketSales:[marketSales[0],marketSales[0]]}),null);
 });
+
+test("historical catalog transliterations and abbreviated LV.X titles are local to their exact release", () => {
+  for (const [language, dexId, year, number, name, set, nativeName, nativeSet, display, group] of [
+    ["en","dp7-98",2008,"98/100","Machamp LV.X","Stormfront",null,null,"Machamp","Stormfront"],
+    ["ja","E5-011",2002,"011/088","Venonat","Mysterious Mountains","コンパン","神秘なる山","ヴェノナト","神秘なる山"],
+    ["ja","E1-019",2001,"019/128","Gastly","Expedition Expansion","ゴース","第1弾 基本拡張パック","ガストリー","基本拡張パック"],
+  ]) {
+    const edition = language === "ja" ? "first_edition" : "unlimited";
+    const finish = language === "ja" ? "non_holo" : "holofoil";
+    const row = {...trade, language, dexId, year, number, name, set, nativeName, nativeSet, edition, finish,
+      printingSource:"cardcorpus"};
+    const card = {...exact, language, number, year, edition, finish, name:display, set:group,
+      canonicalId:"tcgdex:"+language+":"+dexId, variant:language === "ja" ? "Normal" : "Holofoil"};
+    assert.equal(matchingMarketSales(card, [row], now).length, 1, dexId);
+    for (const patch of [{dexId:dexId+"0"}, {year:year+1}, {number:"122/150"}, {edition:"shadowless"},
+      {name:"Unrelated"}, {printingSource:""}])
+      assert.deepEqual(matchingMarketSales(card, [{...row, ...patch}], now), [], dexId + JSON.stringify(patch));
+  }
+});

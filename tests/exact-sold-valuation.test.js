@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { toMinorUnits, positionPerformance } from "../lib/portfolio.js";
-import { exactSoldValuation, mergeExactSaleHistory } from "../lib/pricing.js";
+import { chartSaleRows, exactSoldValuation, mergeExactSaleHistory } from "../lib/pricing.js";
 
 const now = Date.parse("2026-09-24T12:00:00Z");
 const context = {
@@ -548,4 +548,47 @@ test("MICA Price needs recent exact transactions and keeps all ties on the seven
   assert.equal(micaSlabPrice([rows[0], rows[0], rows[1]], context, options), null);
   assert.equal(micaSlabPrice(rows, context, { ...options, now: Date.parse("2026-11-05") }), null);
   assert.equal(micaSlabPrice(rows, { ...context, qualifier: "OC" }, options), null);
+});
+
+test("saved sales before the first provider page extend the chart without changing the latest quote", () => {
+  const page = (retrievedAt, sales, correction = {}) => ({...options, salesStatus:"live", retrievedAt, sales, ...correction});
+  const saved = saleEvidence => ({contextValidated:true, verifiedExactSold:true, saleEvidence});
+  const oldest = saved(page("2023-06-02T00:00:00Z",[
+    sale(1001, 80, "2022-03-05"), sale(1002, 120, "2023-02-01"),
+    sale(1003, 122, "2023-02-03"), sale(1004, 123, "2023-02-04"),
+    sale(1005, 121, "2023-02-04"), sale(1006, 124, "2023-03-01"),
+    sale(1007, 300, "2023-02-04", {gradeQualifier:"OC"}),
+  ]));
+  const mid = saved(page("2024-01-01T00:00:00Z",[sale(1002, 115,"2023-02-01")],{
+    correctedSaleIds:["1003"], correctionsThrough:"2023-12-29T00:00:00Z",
+  }));
+  const latest = page("2026-09-24T11:00:00Z",[
+    sale(1004, 112), sale(3005, 150, "2023-02-04", {sourceUrl:"https://ebay.com/itm/1005"}),
+  ],{correctedSaleIds:["1006"], correctionsThrough:"2026-09-24T10:00:00Z"});
+  const original = structuredClone([oldest,mid,latest]);
+  const chart = chartSaleRows(latest, [oldest,mid,oldest,saved(latest)], context);
+  assert.deepEqual(chart.map(s=>s.amount),[112,150,115,80]);
+  assert.deepEqual([oldest,mid,latest],original);
+  assert.equal(chartSaleRows(latest, [], context),latest.sales);
+  assert.equal(chartSaleRows(latest, [saved(latest)], context),latest.sales);
+});
+
+test("chart restoration rejects untrusted, stale-context and incomplete snapshots", () => {
+  const current = { ...options, salesStatus:"live", sales:[sale(5123, 110)] };
+  const page = { ...current, retrievedAt:"2024-06-01T00:00:00Z", sales:[sale(5422, 106, "2023-05-05")] };
+  const point = {contextValidated:true, verifiedExactSold:true, saleEvidence:page};
+  for (const change of [{contextValidated:false},{verifiedExactSold:false},{saleEvidence:null}])
+    assert.equal(chartSaleRows(current,[{...point,...change}],context),current.sales);
+  for (const patch of [
+    {validatedContext:{ ...validatedContext, grade:"9" }},
+    {validatedContext:{ ...validatedContext, gradeQualifier:"OC" }},
+    {validatedContext:{ ...validatedContext, providerCardId:"111" }},
+    {validatedContext:{ ...validatedContext, edition:"first_edition" }},
+    {salesStatus:"error"}, {summaryOnly:true}, {quoteOnly:true}, {retrievedAt:"invalid"}
+  ]) {
+    assert.equal(chartSaleRows(current,[{...point,saleEvidence:{...page,...patch}}],context),current.sales);
+    assert.equal(chartSaleRows({...current,...patch},[point],context),current.sales);
+  }
+  for (const later of ["2026-09-24T00:00:00Z","2026-09-25T00:00:00Z"])
+    assert.equal(chartSaleRows(current,[{...point,saleEvidence:{...page,retrievedAt:later}}],context),current.sales);
 });

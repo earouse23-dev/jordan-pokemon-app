@@ -11,6 +11,8 @@ const files = [
   "api/cards.js",
   "api/market-sales.js",
   "lib/response-cache.js",
+  "lib/trend-source.js",
+  "lib/trend-cache.js",
   "api/catalog.js",
   "api/capabilities.js",
   "api/health.js",

@@ -113,3 +113,57 @@ test("the Japanese store key and original-language title must agree, even on the
     {number:"120/081"},{variant:"Stamped Holofoil"},{finish:"reverse_holofoil"}])
     assert.deepEqual(matchingReferences({...card,...patch},[row],now),[]);
 });
+
+test("the reviewed Umbreon archive works offline and does not duplicate, backdate or replace modern quotes", async t=>{
+  let time = now;
+  t.mock.method(Date,"now",()=>time);
+  const product = cardProduct("t246723");
+  const selection = {...blastoise,set:"Evolving Skies",name:"Umbreon VMAX",number:"215/203"};
+  const fetch = t.mock.method(globalThis, "fetch", async () => { throw new TypeError("offline"); });
+  const offline = await publicCardHistory("d.en.swsh7-215");
+  assert.equal(offline.status,200);
+  assert.equal(offline.body.archive.only,true);
+  assert.ok(offline.stale);
+  const [earlier] = matchedGuideTracks(selection,offline.body,time);
+  assert.equal(earlier.points[0].recordedAt,"2022-11-12");
+  assert.equal(earlier.archiveCount,earlier.points.length);
+  assert.equal(earlier.currency,"USD");
+  assert.ok(earlier.points.every(p=> p.archive && p.amount>0 && p.recordedAt<="2024-09-24"));
+  assert.ok(earlier.points.some(p=>p.recordedAt>"2024-02-08"));
+  assert.equal((await publicCardHistory("t246723")),offline);
+  time+=301_000;
+  fetch.mock.mockImplementation(async () => Response.json({
+    set:product.set, card:product.card, through:"2026-12-15", currency:data.currency,
+    days:["2024-02-08","2024-02-09","2026-12-15"],
+    copies:{holo:{tcgplayer:[700,null,1400],cardmarket:[651,null,1200]}},
+  }));
+  const {body} = await publicCardHistory("t246723");
+  assert.equal(body.archive.only,false);
+  const [usd,eur]=matchedGuideTracks(selection,body,time);
+  assert.equal(usd.archiveCount,130);
+  assert.equal(usd.points.length,132);
+  assert.equal(usd.points.at(-2).amount,700);
+  assert.deepEqual(usd.points.slice(130).map(p=>p.recordedAt),["2024-02-08","2026-12-15"]);
+  assert.equal(usd.points.at(-1).amount,1400);
+  assert.equal(earlier.points[0].amount,body.copies.holo.averages[0][1]/100);
+  assert.equal(earlier.points[0].recordedAt,usd.points[0].recordedAt);
+  assert.equal(earlier.points.length,new Set(earlier.points.map(p=>p.recordedAt)).size);
+  assert.equal(eur.points.length,2);
+  assert.ok(!eur.archiveCount);
+  assert.equal(fetch.mock.callCount(),2);
+  for(const patch of [{edition:"first_edition"},{edition:"unconfirmed"},{variant:"Staff stamp"},
+    {finish:"reverse_holofoil"},{language:"ja"},{name:"Umbreon V"},{number:"215/204"}])
+    assert.deepEqual(matchedGuideTracks({...selection,...patch},body,time),[]);
+  for (const bad of [["2022-11-10",5],["2023-02-29",100],["2030-02-19",31],["2023-02-19",0],["2023-02-19",1.1]]) {
+    const copy = structuredClone(body);
+    copy.copies.holo.averages=[bad];
+    const tracks=matchedGuideTracks(selection,copy,time);
+    assert.deepEqual(tracks[0].points.map(p=>p.amount),[700,1400]);
+    assert.deepEqual(tracks[1],eur);
+  }
+  time+=86_401_000;
+  fetch.mock.mockImplementation(async()=>new Response(null,{status:404}));
+  const kept=await publicCardHistory("t246723");
+  assert.deepEqual(kept.body,body);
+  assert.ok(kept.stale);
+});

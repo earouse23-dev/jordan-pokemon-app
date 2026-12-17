@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath } from "../lib/price-history.js";
+import { cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath, guideChart, closestGuideDay, historyPeriods, historyCutoff } from "../lib/price-history.js";
 
 test("preview curves hit every retained date without creating new extremes or joining separate runs", () => {
   const points = [[0, 29], [1.12, 10], [23, 5], [30, 15], [35, 15], [97, 36], [100, 4]];
@@ -245,4 +245,37 @@ test("thin weekly markets use a trailing 14-day transaction median on observed d
   assert.equal(preview.change, model.summary.change);
   assert.equal(preview.segments.length, 2);
   assert.equal(cardPriceHistoryWindow({currency:"USD"}, history, "1m", now).rollingPoints, null);
+});
+
+test("long guide charts retain real date spacing, every observation and changes of method", () => {
+  const dates=["2022-11-12","2022-11-13","2023-12-14","2023-12-15","2023-12-16"];
+  const rows=dates.map((recordedAt,i)=>({ recordedAt,amount:37+i,currency:"USD",archive:i<3 }));
+  const plot=guideChart(rows);
+  assert.equal(plot.positions.length,5);
+  assert.equal(plot.paths.length,3);
+  assert.deepEqual(plot.paths.map(p=>p.archive),[true,true,false]);
+  assert.ok(plot.paths[0].stroke && plot.paths[2].stroke);
+  assert.equal(plot.paths[1].x,plot.positions[2].x);
+  assert.equal(plot.gapDays,395);
+  assert.equal(plot.low,37);
+  assert.equal(plot.high,41);
+  assert.equal(closestGuideDay(plot.positions,8),1);
+  assert.equal(closestGuideDay(plot.positions,90),2);
+  assert.equal(closestGuideDay(plot.positions,-1),0);
+  assert.equal(closestGuideDay(plot.positions,102),4);
+  assert.deepEqual(guideChart([rows[0]]).positions,[{x:50,y:20}]);
+  assert.equal(guideChart([]),null);
+});
+
+test("multi-year controls use real anniversaries and never restrict All time", () => {
+  const now=Date.parse("2024-02-29T19:59:59Z");
+  const points=["2018-11-12","2019-02-27","2019-02-28","2021-02-28","2023-03-01"].map(recordedAt=>({recordedAt,amount:12,currency:"USD"}));
+  const periods=rows=>historyPeriods(rows,now).map(([key])=>key);
+  assert.deepEqual(periods(points),["1m","6m","1y","5y","all"]);
+  assert.deepEqual(periods(points.slice(2)),["1m","6m","1y","3y","all"]);
+  assert.deepEqual(periods(points.slice(3)),["1m","6m","1y","all"]);
+  assert.equal(historyCutoff("5y",now),Date.parse("2019-02-28"));
+  assert.equal(cardPriceHistoryWindow({},points,"5y",now).points.length,3);
+  assert.equal(cardPriceHistoryWindow({},points,"3y",now).points.length,2);
+  assert.equal(cardPriceHistoryWindow({},points,"all",now).points.length,5);
 });

@@ -1,5 +1,5 @@
 import { SCAN_PERMISSION, cloudPermission, withoutPhotoMetadata } from "./lib/cloud-scan.js";
-import { marketBucket, matchingMarketSales, combineSaleHistory, marketName, marketReferenceKey, matchingReferences, guidePrintings, matchedGuideTracks } from "./lib/market-sales.js";
+import { marketBucket, matchingMarketSales, combineSaleHistory, marketName, marketReferenceKey, matchingReferences, guidePrintings, matchedGuideTracks, trendLabel, matchedTrend } from "./lib/market-sales.js";
 import auctionReferences from "./lib/auction-references.json" with { type: "json" };
 import { readGuideHistory, guideTrend } from "./lib/guide-history.js";
 import { savedPsaCopy, legacyDeckPrinting, standardLegacyHolo } from "./lib/psa-label.js";
@@ -22,7 +22,7 @@ import {
   replaceRequiredCapture,
 } from "./lib/grading-capture.js";
 import { normalizeCardImageSource } from "./lib/image-source.js";
-import { cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath, MAX_SALE_CHART_GAP } from "./lib/price-history.js";
+import { cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath, MAX_SALE_CHART_GAP, guideChart, closestGuideDay, historyPeriods, historyCutoff } from "./lib/price-history.js";
 import {
   money,
   calculateTotals,
@@ -75,6 +75,7 @@ import {
 import {
   exactSoldValuation,
   latestEbaySoldValuation,
+  chartSaleRows,
   mergeExactSaleHistory,
   micaSlabPrice,
   finishForVariant,
@@ -2537,6 +2538,9 @@ function showMarketSales(slot, item, context, sales, recorded, previousHistory, 
       if (open) price.querySelector("[data-detail-tool=mica-estimate]").open = true;
     }
     if (context.currency !== "USD") return;
+    // Receipts have their own list. Never replace a multi-day saved series
+    // when the underlying eBay transactions are unavailable for merging.
+    if (!recorded.length && previousHistory.length > 1) return;
     const history = combineSaleHistory(recorded, matches);
     if (history !== recorded && (recorded.length || history.length >= 2 || !previousHistory.length)) chart(history);
   };
@@ -2778,6 +2782,7 @@ function readProductGuide(key) {
     const data = await response.json();
     if (!data?.product || !data.days?.length || previous?.data?.through > data.through)
       throw new Error("Invalid guide");
+    if (data.archive?.only) entry.until = Date.now() + 300_000;
     entry.data = data;
     return data;
   }).catch(() => {
@@ -2791,44 +2796,116 @@ function readProductGuide(key) {
   return entry.promise;
 }
 
-function drawGuideTracks(body, tracks) {
+function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend) {
+  const { paths, positions, high, low, gapDays } = guideChart(shown, trend);
+  const fill = trend ? "trendFill" : "guideFill";
+  const first = shown[0], last = shown.at(-1);
+  const archive = !!first.archive;
+  const mixed = archive && !last.archive;
+  const date = p => formatDay.format(Date.parse(p.recordedAt));
+  const price = p => moneyFormat(p.amount);
+  const kind = p => trend ? (p.basis === "last" ? "Last sale" : "Median") +
+    " · " + p.count + (p.count === 1 ? " sale" : " sales") + " in " + p.windowDays.toLocaleString("en-US") + " days"
+    : p.archive ? "Historical average" : label + " market";
+  const lines = paths.map(p => p.stroke
+    ? `<g class="${p.archive ? "early-guide" : ""}"><path d="${p.area}" fill="url(#${fill})"/>
+        <path d="${p.stroke}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></g>`
+    : `<line x1="${p.x}" y1="${p.y}" x2="${p.x}" y2="${p.y+.02}" stroke="currentColor" stroke-width="5" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`).join("");
+  const caption = !mixed && shown.length > 1 ?
+    new Intl.NumberFormat("en-US", {style:"percent",signDisplay:"exceptZero",maximumFractionDigits:1}).format(last.amount / first.amount - 1) : "";
+  plot.insertAdjacentHTML("afterbegin", `<div class="market-guide-value"><b></b><span></span></div>
+    <figure class="reference-chart">
+      <div class="guide-scale" role="slider" tabindex="0" aria-label="${esc(label)} ${trend ? "market estimates" : "daily raw prices"}" aria-valuemin="0" aria-valuemax="${shown.length-1}">
+        <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
+          <defs><linearGradient id="${fill}" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".16"/><stop offset="1" stop-color="currentColor" stop-opacity=".02"/></linearGradient></defs>
+          <path d="M0,3H100M0,20H100M0,37H100" stroke="var(--line)" vector-effect="non-scaling-stroke" fill="none"/>
+          ${lines}
+        </svg>
+        <i aria-hidden="true"></i>
+        <span aria-hidden="true">${esc(moneyFormat(high))}</span>
+        ${high === low ? "" : `<span aria-hidden="true">${esc(moneyFormat(low))}</span>`}
+      </div>
+      <figcaption><span>${esc(date(first))}</span>
+        ${mixed ? '<span class="guide-key"><span>Historical average</span><span>Market price</span></span>' : `<strong>${esc(caption)}</strong>`}
+        <span>${first === last ? "" : esc(date(last))}</span></figcaption>
+    </figure>
+    ${gapDays ? `<small>Longest gap · ${gapDays.toLocaleString("en-US")} days without a published price.</small>` : ""}
+    ${trend ? "" : `<p class="guide-sources">Ungraded prices across conditions.
+    ${archive ? `Historical averages through ${esc(date(shown.findLast(p => p.archive)))} from
+      <a href="https://github.com/tcgdex/price-history" target="_blank" rel="noopener noreferrer">TCGdex</a>.` : ""}
+    ${last.archive ? "" : 'Market prices adapted from <a href="https://www.cardcorpus.com/docs/prices" target="_blank" rel="noopener noreferrer">CardCorpus</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).'}
+    </p>`}`);
+  const slider = plot.querySelector(".guide-scale");
+  const cursor = slider.querySelector("i");
+  const value = plot.querySelector(".market-guide-value");
+  let index;
+  function show(i) {
+    const next = Math.max(0, Math.min(i, shown.length-1));
+    if (index === next) return;
+    index = next;
+    const point = shown[index];
+    cursor.style.left = positions[index].x + "%";
+    cursor.style.setProperty("--cursor-y", positions[index].y * 2.5 + "%");
+    value.firstElementChild.textContent = price(point);
+    value.lastElementChild.textContent = date(point) + " · " + kind(point);
+    slider.setAttribute("aria-valuenow", String(index));
+    slider.setAttribute("aria-valuetext", date(point) + ", " + price(point) + ", " + kind(point));
+  }
+  slider.onkeydown = event => {
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+    const next = { Home:0, End:shown.length-1, ArrowLeft:index-1, ArrowDown:index-1,
+      ArrowRight:index+1, ArrowUp:index+1, PageUp:index+30, PageDown:index-30 }[event.key];
+    if (!Number.isInteger(next)) return;
+    event.preventDefault();
+    show(next);
+  };
+  slider.onpointerdown = slider.onpointermove = event => {
+    const { left, width } = slider.getBoundingClientRect();
+    if (width > 0) show(closestGuideDay(positions, 100 * (event.clientX-left)/width));
+  };
+  slider.onpointerleave = e => { if (e.pointerType === "mouse") show(shown.length-1); };
+  slider.onblur = () => show(shown.length-1);
+  show(shown.length-1);
+}
+
+function drawGuideTracks(body, tracks, view, trend = false) {
+  const id = trend ? "trendHistoryRange" : "guideHistoryRange";
   const formatDay = new Intl.DateTimeFormat("en-US", {month:"short",day:"numeric",year:"numeric",timeZone:"UTC"});
-  let selected = 0, range = "all";
+  let selected = Math.max(0, tracks.findIndex(track => track.currency === view.currency));
+  const controls = () => {
+    const periods = historyPeriods(tracks[selected].points);
+    if (!periods.some(([id]) => id === view.range)) view.range = "all";
+    return historyRangeControls(id,trend ? "Market trend timeframe" : "Ungraded guide timeframe",periods,view.range);
+  };
   body.innerHTML = `<div class="market-guide-toolbar">
-    ${tracks.length === 1 ? `<strong>${tracks[0].label} · ${tracks[0].currency}</strong>` :
+    ${trend ? "" : tracks.length === 1 ? `<strong>${tracks[0].label} · ${tracks[0].currency}</strong>` :
       `<label><select aria-label="Guide market">${tracks.map(({label,currency},i) =>
-        `<option value="${i}">${label} · ${currency}</option>`).join("")}</select></label>`}
-    ${historyRangeControls("guideHistoryRange","Ungraded guide timeframe",[["1m","1M"],["6m","6M"],["1y","1Y"],["all","All"]],range)}
-  </div><div class="market-guide-plot"></div>
-  <small>Daily guide prices for ungraded copies. These are separate from individual sales.
-    Adapted from <a href="https://www.cardcorpus.com/docs/prices" target="_blank" rel="noopener noreferrer">CardCorpus</a>
-    (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).</small>`;
+        `<option value="${i}"${selected === i ? " selected" : ""}>${label} · ${currency}</option>`).join("")}</select></label>`}
+    ${controls()}
+  </div><div class="market-guide-plot"></div>`;
   const plot = body.querySelector(".market-guide-plot");
-  const rangeControl = body.querySelector("#guideHistoryRange");
   function draw() {
     const { label, currency, points } = tracks[selected];
     const moneyFormat = new Intl.NumberFormat("en-US", {style:"currency",currency}).format;
-    const since = portfolioRangeStart(new Date().toISOString().slice(0,10), range);
+    const cutoff = historyCutoff(view.range);
+    const since = Number.isFinite(cutoff) ? new Date(cutoff).toISOString().slice(0,10) : "";
     const shown = points.filter(p => p.recordedAt >= since);
-    const last = shown.at(-1);
     const rows = shown.slice().reverse();
-    if (!last) {
-      plot.innerHTML = `<p role="status">No guide prices in this period. Last reported ${esc(shortPortfolioDate(points.at(-1).recordedAt,true))}.</p>`;
+    if (!shown.length) {
+      plot.innerHTML = `<p role="status">No ${trend ? "estimates" : "guide prices"} in this period. Last reported ${esc(shortPortfolioDate(points.at(-1).recordedAt,true))}.</p>`;
       return;
     }
-    plot.innerHTML = `<div class="market-guide-value" role="status"><b>${esc(moneyFormat(last.amount))}</b>
-      <span>${esc(shortPortfolioDate(last.recordedAt,true))}</span></div>
-      ${referenceChart(shown,currency,label+" ungraded market history in "+currency)}
-      <details class="reference-dates"><summary>${shown.length.toLocaleString("en-US")} daily ${shown.length === 1 ? "price" : "prices"}</summary>
-      <dl tabindex="0" aria-label="Dated guide prices"></dl>
+    plot.innerHTML = `<details class="reference-dates"><summary>${shown.length.toLocaleString("en-US")} ${trend ? (shown.length === 1 ? "estimate" : "estimates") : (shown.length === 1 ? "daily price" : "daily prices")}</summary>
+      <dl tabindex="0" aria-label="${trend ? "Dated market estimates" : "Dated guide prices"}"></dl>
       <button type="button" class="secondary" hidden>Show earlier prices</button></details>`;
+    drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend);
     const list = plot.querySelector("dl");
     const more = plot.querySelector("button");
     let offset = 0;
     function nextPage() {
       const chunk = rows.slice(offset,offset+40);
       list.insertAdjacentHTML("beforeend",chunk.map(p =>
-        `<dt>${esc(formatDay.format(Date.parse(p.recordedAt)))}</dt><dd>${esc(moneyFormat(p.amount))}</dd>`).join(""));
+        `<dt>${esc(formatDay.format(Date.parse(p.recordedAt)))}</dt><dd>${trend ? `<small>${p.basis === "last" ? "Last sale" : "Median"} · ${p.windowDays}d</small> ` : ""}${esc(moneyFormat(p.amount))}</dd>`).join(""));
       if (offset) {
         list.scrollTop = list.children[offset*2].offsetTop - list.firstElementChild.offsetTop;
         list.focus({preventScroll:true});
@@ -2839,45 +2916,199 @@ function drawGuideTracks(body, tracks) {
     nextPage();
     more.onclick = nextPage;
   }
+  function bindRanges() {
+    bindHistoryRange(body, id, next => {
+      view.range = next;
+      const control = body.querySelector("#" + id);
+      control.dataset.value = next;
+      for (const button of control.querySelectorAll("button"))
+        button.setAttribute("aria-pressed", String(button.dataset.range === next));
+      draw();
+    });
+  }
   body.querySelector("select")?.addEventListener("change", e => {
     selected = e.target.selectedIndex;
+    view.currency = tracks[selected].currency;
+    body.querySelector("#" + id).outerHTML = controls();
+    bindRanges();
     draw();
   });
-  bindHistoryRange(body, "guideHistoryRange", next => {
-    range = next;
-    rangeControl.dataset.value = range;
-    for (const button of rangeControl.querySelectorAll("button"))
-      button.setAttribute("aria-pressed",String(button.dataset.range === range));
-    draw();
-  });
+  bindRanges();
   draw();
 }
 
-function bindProductGuide(details, ref) {
-  const body = details.querySelector("[data-product-guide]");
+// One printing at a time. Never write a grade comparison to the selected
+// copy, a comp list, the current quote or a portfolio snapshot.
+const trendCache = new Map();
+async function readTrend(ref, track, preview = false) {
+  const print = guidePrintings(ref.selection)[0];
+  const query = new URLSearchParams({ trend:ref.key, print, track });
+  const key = query.toString();
+  const saved = trendCache.get(key) || (preview && trendCache.get("preview:" + key));
+  if (saved?.until > Date.now()) return saved.promise;
+  const entry = { until:Date.now() + 30_000 };
+  const token = !preview && state.session?.access_token;
+  const slot = preview ? "preview:" + key : key;
+  entry.promise = fetch("/api/market-sales?" + key, {
+    headers:preview ? {} : providerRequestHeaders(), credentials:"omit", redirect:"error", signal:AbortSignal.timeout(17500),
+  }).then(async response => {
+    if (response.status === 404 && !saved?.data) {
+      if (preview || token && token === state.session?.access_token) entry.until = Date.now() + 3600_000;
+      else if (trendCache.get(slot) === entry) trendCache.delete(slot);
+      return null;
+    }
+    if (!response.ok) throw new Error("History unavailable");
+    const data = await response.json();
+    if (!matchedTrend(ref.selection, data, track)) throw new Error("Mismatched history");
+    entry.data = data;
+    entry.until = Date.now() + guideDay;
+    if (preview && trendCache.get(slot) === entry && !trendCache.has(key) && !data.stale) {
+      trendCache.delete(slot);
+      trendCache.set(key, entry);
+    }
+    return data;
+  }).catch(() => {
+    if (!saved?.data && trendCache.get(slot) === entry) trendCache.delete(slot);
+    entry.data = saved?.data;
+    return entry.data;
+  });
+  trendCache.delete(slot);
+  if (trendCache.size >= 48) trendCache.delete(trendCache.keys().next().value);
+  trendCache.set(slot, entry);
+  return entry.promise;
+}
+
+function bindMarketTrend(panel, ref, view) {
+  const plot = panel.querySelector("[data-trend-plot]");
+  const select = panel.querySelector("select");
+  const credit = panel.querySelector(".guide-sources");
+  const name = label => label === "RAW" ? "Ungraded" : label;
+  let attempt = 0;
+  async function draw(track) {
+    view.track = track;
+    const flight = ++attempt;
+    plot.textContent = "Loading " + name(track) + " history…";
+    const data = await readTrend(ref, track);
+    if (flight !== attempt || !panel.isConnected) return;
+    if (data === undefined) {
+      plot.innerHTML = '<p role="status">Market history is temporarily unavailable. <button type="button" class="inline-retry">Try again</button></p>';
+      plot.querySelector("button").onclick = () => draw(track);
+      return;
+    }
+    const result = matchedTrend(ref.selection, data, track);
+    if (!result) {
+      plot.textContent = "No market trend matches this printing yet.";
+      return;
+    }
+    const choices = Array.from(new Set([ref.track, ...result.available]));
+    choices.sort((a,b) => a === b ? 0 : a === ref.track ? -1 : b === ref.track ? 1 :
+      a === "RAW" ? -1 : b === "RAW" ? 1 : a.split(" ")[0].localeCompare(b.split(" ")[0]) ||
+      Number(b.split(" ").at(-1)) - Number(a.split(" ").at(-1)) || a.localeCompare(b));
+    select.innerHTML = choices.map(label => {
+      const start = data.starts?.[result.available.indexOf(label)];
+      const year = typeof start === "string" && /^20\d\d-\d\d-\d\d$/.test(start) ? " · from " + start.slice(0,4) : "";
+      return `<option value="${esc(label)}"${track === label ? " selected" : ""}>${esc(name(label))} · USD${year}</option>`;
+    }).join("");
+    select.parentElement.hidden = false;
+    credit.hidden = false;
+    if (!result.points.length) {
+      plot.textContent = "No " + name(track) + " trend for this printing. Choose another grade to compare.";
+      return;
+    }
+    drawGuideTracks(plot, [{ label:name(track), currency:"USD", points:result.points }], view, true);
+  }
+  select.onchange = () => draw(select.value);
+  void draw(view.track || ref.track);
+  return draw;
+}
+
+const historySources = new WeakMap();
+
+function bindProductGuide(chart, ref, view, onReturn, currentHistory) {
+  historySources.set(chart, view);
+  const guide = chart.querySelector(".product-guide");
+  const body = guide.querySelector("[data-product-guide]");
+  const sales = chart.querySelector("#selectedHistory");
+  const trend = chart.querySelector("#trendHistory");
+  let redrawTrend;
+  const buttons = chart.querySelectorAll("[data-history-source]");
   let loaded = false;
-  details.addEventListener("toggle", async () => {
-    if (!details.open || loaded) return;
+  async function load() {
+    if (loaded) return;
     loaded = true;
+    body.textContent = "Loading raw market history…";
     let data = ref.key ? await readProductGuide(ref.key) : null;
-    if (data === null && (!ref.key || ref.key.startsWith("d.")) && ref.fallback?.url && details.isConnected) {
+    if (data === null && (!ref.key || ref.key.startsWith("d.")) && ref.fallback?.url && guide.isConnected) {
       const id = await guideProduct(ref.fallback);
-      if (!details.isConnected) return;
+      if (!guide.isConnected) return;
       data = id ? await readProductGuide("m" + id) : id;
     }
-    if (!details.isConnected) return;
+    if (!guide.isConnected) return;
     if (data === undefined) {
-      body.textContent = "Guide unavailable. Reopen to retry.";
-      loaded = false;
+      body.innerHTML = '<p role="status">Market history unavailable. <button type="button" class="inline-retry">Try again</button></p>';
+      body.querySelector("button").onclick = () => {
+        // Evict only a failed guide. Never drop a valid cached quote.
+        if (ref.key && !productGuides.get(ref.key)?.data) productGuides.delete(ref.key);
+        loaded = false;
+        void load();
+      };
       return;
     }
     const tracks = matchedGuideTracks(ref.selection, data);
     if (!tracks.length) {
-      body.textContent = "No daily guide matches this printing.";
+      body.textContent = "No raw market history matches this printing.";
       return;
     }
-    drawGuideTracks(body, tracks);
+    drawGuideTracks(body, tracks, view);
+  }
+  function show(source) {
+    if (source === "trend" && !trend) source = "selection";
+    const returnToSales = source === "selection" && view.source !== source;
+    view.source = source;
+    sales.hidden = source !== "selection";
+    guide.hidden = source !== "raw";
+    if (trend) trend.hidden = source !== "trend";
+    for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset.historySource === source));
+    if (source === "raw") void load();
+    else if (source === "trend" && !redrawTrend) {
+      redrawTrend = bindMarketTrend(trend, ref, view.trend);
+    } else if (returnToSales) onReturn();
+  }
+  for (const button of buttons) button.onclick = () => show(button.dataset.historySource);
+  show(view.source);
+
+  // On All, surface the earlier record even when the user hasn't tried
+  // the extra tab. This read is anonymous and cannot trigger discovery.
+  if (!trend) return;
+  const reveal = async () => {
+    if (!sales.isConnected || sales.hidden || state.chartRange !== "all" || sales.querySelector(".history-earlier")) return;
+    const data = await readTrend(ref, ref.track, true);
+    if (!sales.isConnected || sales.querySelector(".history-earlier")) return;
+    const rows = matchedTrend(ref.selection, data, ref.track)?.points;
+    if (!rows || rows.length < 2) return;
+    const first = currentHistory().reduce((min, row) => Math.min(min, Date.parse(row.recordedAt) || Infinity), Infinity);
+    if (Date.parse(rows[0].recordedAt) >= first) return;
+    const label = ref.track === "RAW" ? "Ungraded" : ref.track;
+    const start = new Intl.DateTimeFormat("en-US",{month:"short",year:"numeric",timeZone:"UTC"}).format(Date.parse(rows[0].recordedAt));
+    sales.insertAdjacentHTML("beforeend", `<div class="history-earlier">
+      <button type="button"><span>${esc(label)} estimates from ${esc(start)}</span>
+      <span>View market trend <span aria-hidden="true">→</span></span></button>
+      <a href="https://www.pokeinvest.io" target="_blank" rel="noopener noreferrer">Prices by PokeInvest</a></div>`);
+    sales.querySelector(".history-earlier button").onclick = () => {
+      view.trend.track = ref.track;
+      view.trend.range = "all";
+      if (redrawTrend) void redrawTrend(ref.track);
+      show("trend");
+      const control = chart.querySelector('[data-history-source="trend"]');
+      control.focus({preventScroll:true});
+      chart.scrollIntoView({block:"start", behavior:motionAllowed() ? "smooth" : "instant"});
+    };
+  };
+  sales.addEventListener("click", event => {
+    if (event.target.closest('[data-range="all"]')) void reveal();
   });
+  // Allow active sales requests to finish first. Abandon old views.
+  setTimeout(reveal, 650);
 }
 
 function bindCardmarketGuide(details, reference) {
@@ -3581,7 +3812,7 @@ function renderEntryPoints(item, currentPrice = item.price) {
 }
 
 function historyRangeControls(id, label, ranges, selected) {
-  const expanded = { all: "All time", "1d": "1 day", "1m": "1 month", "6m": "6 months", "1y": "1 year", ytd: "Year to date" };
+  const expanded = { all: "All time", "1d": "1 day", "1m": "1 month", "6m": "6 months", "1y": "1 year", "3y": "3 years", "5y": "5 years", ytd: "Year to date" };
   const buttons = ranges.map(([value, text]) => {
     const name = value === "all" ? expanded.all : `${text}, ${expanded[value]}`;
     return `<button type="button" data-range="${value}" aria-label="${name}" aria-pressed="${value === selected}">${text}</button>`;
@@ -3624,7 +3855,9 @@ function bindHistoryRange(root, id, change) {
 }
 
 function renderInteractiveHistory(item, currentPrice = item.price, history = historyForItem(item)) {
-  const model = displayHistoryCurrency(cardPriceHistoryWindow(item, history, state.chartRange), displayCurrency(), lastValidatedFxRate);
+  const periods = historyPeriods(history);
+  const range = periods.some(([id]) => state.chartRange === id) ? state.chartRange : "all";
+  const model = displayHistoryCurrency(cardPriceHistoryWindow(item, history, range), displayCurrency(), lastValidatedFxRate);
   const supportedCurrency = ["USD", "EUR"].includes(model.nativeCurrency);
   if (model.conversionUnavailable && supportedCurrency && state.displayFxStatus === "ready" && !usableFxRate(lastValidatedFxRate)) state.displayFxStatus = "idle";
   if (model.conversionUnavailable && supportedCurrency && state.displayFxStatus === "idle") void loadDisplayFx();
@@ -3632,7 +3865,7 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
   const itemKey = String(item.uid || item.id || "");
   const { summary, points, currency } = model;
   const insufficientHistory = points.length < 2 && !model.observations.length;
-  const controls = historyRangeControls("cardHistoryRange", "Price history timeframe", [["1m", "1M"], ["6m", "6M"], ["1y", "1Y"], ["all", "All"]], model.range);
+  const controls = historyRangeControls("cardHistoryRange", "Price history timeframe", periods, model.range);
   const context =
     item.cardState === "sealed"
       ? "Unopened"
@@ -3974,7 +4207,7 @@ async function mountPriceChart(item, history = historyForItem(item)) {
   });
   const canvas = $("#positionChart", root);
   const collapsedPrices = canvas?.closest('[data-detail-tool="prices"]');
-  if (!canvas || (collapsedPrices && !collapsedPrices.open)) return;
+  if (!canvas || canvas.closest("#selectedHistory[hidden]") || (collapsedPrices && !collapsedPrices.open)) return;
   historyChartContext.set(canvas, { item, history });
   const model = displayHistoryCurrency(cardPriceHistoryWindow(item, history, state.chartRange), displayCurrency(), lastValidatedFxRate);
   const styles = getComputedStyle(document.body);
@@ -4322,15 +4555,18 @@ function freshSaleEvidence(item, context, evidence) {
   return !evidence?.summaryOnly && age >= 0 && age < 86_400_000 && matchingSaleEvidence(item, context, evidence);
 }
 
-function completedSaleHistory(item, context, sales) {
+function completedSaleHistory(item, context, sales, includeSaved = false) {
   if (!sales?.validatedContext) return [];
-  const result = latestEbaySoldValuation(sales.sales || [], exactSaleContext(item, context), { validatedContext: sales.validatedContext, retrievedAt: sales.retrievedAt, hasMore: sales.hasMore });
-  sales.chartHistory = completedSalePriceHistory(result, sales.chartHistory);
+  const exact = exactSaleContext(item, context);
+  const rows = includeSaved ? chartSaleRows(sales, item.gradedValuations, exact) : sales.sales || [];
+  const result = latestEbaySoldValuation(rows, exact, { validatedContext: sales.validatedContext, retrievedAt: sales.retrievedAt, hasMore: sales.hasMore });
+  const chartHistory = completedSalePriceHistory(result, sales.chartHistory);
+  if (rows === sales.sales) sales.chartHistory = chartHistory;
   const saved = savedSaleEvidenceForContext(item, context);
-  if (saved?.sales === sales.sales) saved.chartHistory = sales.chartHistory;
+  if (saved && saved.sales === rows) saved.chartHistory = chartHistory;
   // Reattach the underlying sales for weekly medians and the dated sales table.
   const observations = new Map(result.evidence.map(sale => [sale.transactionKey, { amount: sale.amount, currency: sale.currency, recordedAt: sale.soldAt, provider: sale.saleType || sale.evidenceKind === "completed_sale" ? "eBay completed sale" : "eBay reported comp", providerVariantId: sale.transactionKey, gradingCompany: context.gradingCompany, grade: context.grade, sourceUrl: sale.sourceUrl, granularity: "transaction" }]));
-  return sales.chartHistory.points.map(point => ({ ...point, observations: point.saleIds.map(id => observations.get(id)).filter(Boolean) }));
+  return chartHistory.points.map(point => ({ ...point, observations: point.saleIds.map(id => observations.get(id)).filter(Boolean) }));
 }
 
 function renderExactSoldValue(item, context, sales, confirmSaved = false) {
@@ -10536,7 +10772,7 @@ function renderDetail() {
       context.cardState === "graded" ? context.gradeQualifier : null,
     currency: context.currency || baseItem.currency || "USD",
   };
-  const recordedSalesHistory = context.cardState === "graded" ? completedSaleHistory(baseItem, context, sales || savedSaleEvidenceForContext(baseItem, context)) : [];
+  const recordedSalesHistory = context.cardState === "graded" ? completedSaleHistory(baseItem, context, sales || savedSaleEvidenceForContext(baseItem, context), true) : [];
   let detailHistory = context.cardState !== "graded" ? historyForItem(valuationItem)
     : recordedSalesHistory.length ? recordedSalesHistory
     : detailContextKey(valuationContextForItem(baseItem)) === detailContextKey(context)
@@ -10803,6 +11039,13 @@ function renderDetail() {
     ["PSA", "BGS", "CGC", "SGC"].includes(context.gradingCompany);
   const guideAvailable = !sealed && !item.catalogMatchPending && guideReference(item, printing);
   const productReference = !sealed && !confirmWatch && !confirmSaved && productGuideReference(item, printing, guideAvailable);
+  const chartKey = productReference && JSON.stringify([detailKey, detailIdentityKey(item), detailContextKey(context)]);
+  const activeHistory = historySources.get(detailRoot.querySelector(".detail-chart"));
+  if (productReference?.key && ["en","ja"].includes(canonicalLanguage(productReference.selection.language)) &&
+      !guidePrintings(productReference.selection)[0].endsWith("-ball"))
+    productReference.track = trendLabel(context);
+  const historyView = activeHistory?.key === chartKey ? activeHistory :
+    { key:chartKey, source:"selection", range:"all", trend:{range:"all"} };
   const guide = guideAvailable ? `<details class="cardmarket-guide" data-detail-tool="cardmarket-guide"><summary>Cardmarket ungraded guide</summary><div data-guide-body>Loading guide…</div><a href="https://www.cardmarket.com/en/Pokemon/Data/Price-Guide" target="_blank" rel="noopener noreferrer">Cardmarket price guide</a></details>` : "";
   const listingTitle = sealed ? item.name : cardListingTitle(item, printing, context);
   const nameAt = listingTitle.indexOf(item.name);
@@ -10827,15 +11070,28 @@ function renderDetail() {
   $("#detailContent").innerHTML =
     `<div class="detail-navigation"><button class="detail-back" id="detailBack" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>${backLabel}</button>${photo || physicalCopy ? '<button type="button" class="detail-back" id="scanNextFromResult"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M3 12h18"/></svg>Scan next</button>' : ""}${primaryActions}</div>
     <div class="detail-identity"><div class="detail-image"><img${privatePhoto ? " data-private-photo" : ""} ${photo ? "" : `src="${esc(privatePhoto || cover.image)}"`} data-fallback="${esc(cover.thumb)}" alt="${esc(item.name)} from ${esc(item.set)}"><span aria-hidden="true">Image unavailable</span><button type="button" id="inspectArtwork" aria-label="Enlarge card image" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></button></div><div class="detail-identity-content"><p class="eyebrow">${esc(sealed ? "Unopened product" : item.rarity || "Pokémon card")}</p><div class="detail-title-block"><h1 id="detailTitle">${titleMarkup}</h1><button class="detail-copy-title" id="copyCardTitle" type="button" aria-label="Copy full card title"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span class="sr-only" aria-live="polite">Copy title</span></button></div>${sealed ? `<p class="detail-set">${esc(item.set || "Set unknown")}</p>` : ""}${context.cardState === "graded" ? (confirmWatch ? watchVersionPrompt(watched, proposedCopy) : renderExactSoldValue(baseItem, context, sales, confirmSaved)) : marketHero}</div></div>
-    <section class="detail-section detail-chart"${confirmWatch ? " hidden" : ""}>${confirmWatch ? "" : savedHistoryOnly
+    <section class="detail-section detail-chart"${confirmWatch ? " hidden" : ""}>
+      ${productReference ? `<div role="group" aria-label="Price history source" class="history-source">
+        <button type="button" data-history-source="selection" aria-controls="selectedHistory" aria-pressed="true">${gradeLabel ? esc(gradeLabel) + " sales" : "Card prices"}</button>
+        ${productReference.track ? '<button type="button" data-history-source="trend" aria-controls="trendHistory" aria-pressed="false">Market trend</button>' : ""}
+        <button type="button" data-history-source="raw" aria-controls="guideHistory" aria-pressed="false">Raw market</button>
+      </div>` : ""}
+      <div id="selectedHistory">${confirmWatch ? "" : savedHistoryOnly
       ? `<div id="cardPriceHistory" class="saved-history-note" role="status">${historyFailed ? 'Saved price · History offline<button type="button" id="retrySavedHistory">Retry history</button>' : "Loading price history…"}</div>`
       : renderInteractiveHistory(valuationItem, displayPrice, detailHistory)}
       <div class="direct-sale-slot" hidden></div>
+      </div>
+      ${productReference?.track ? `<div class="market-references trend-history" id="trendHistory" hidden>
+        <h2 class="sr-only">Market trend</h2>
+        <div class="market-guide-toolbar"><label hidden><select aria-label="Compare market grades"></select></label></div>
+        <div data-trend-plot></div>
+        <p class="guide-sources" hidden><a href="https://www.pokeinvest.io" target="_blank" rel="noopener noreferrer">Prices by PokeInvest</a> · Rolling median or last sale when data is sparse. Dates show estimate updates. Sales windows overlap.</p>
+      </div>` : ""}
+      ${productReference ? '<div class="market-references product-guide" id="guideHistory" hidden><h2>Raw price history</h2><div data-product-guide></div></div>' : ""}
     </section>
     ${showPopulation ? '<section class="detail-section slab-population" aria-label="Graded population">Checking population…</section>' : ""}
     ${auctionReferenceMarkup(baseItem, context, printing)}
     <div class="market-reference-slot" hidden></div>
-    ${productReference ? '<details class="detail-section market-references product-guide" data-detail-tool="market-guide"><summary>Ungraded market history</summary><div data-product-guide>Loading market history…</div></details>' : ""}
     ${performanceSummary}
     ${(item.currency || context.currency || "USD") !== displayCurrency() ? `<p class="detail-currency-note">Display preference ${esc(displayCurrency())}. ${esc(usableFxRate(lastValidatedFxRate) ? `ECB rate dated ${lastValidatedFxRate.effectiveDate} · indicative conversion.` : "Currency conversion unavailable; values retain their original currencies.")} Purchase and sale records retain their original currencies.</p>` : ""}
     ${context.cardState === "graded" ? `<details class="provider-index-details" data-detail-tool="provider-index"><summary>Market reference</summary>${marketHero}</details>` : ""}
@@ -10856,7 +11112,8 @@ function renderDetail() {
 
     ${owned ? collectionAttachmentMarkup(item) : ""}</div>
     <p class="legal-copy">Prices are estimates.</p>`;
-  if (productReference) bindProductGuide(detailRoot.querySelector(".product-guide"), productReference);
+  if (productReference) bindProductGuide(detailRoot.querySelector(".detail-chart"), productReference, historyView,
+    () => void mountPriceChart(valuationItem, detailHistory), () => detailHistory);
   if (guideAvailable) bindCardmarketGuide(detailRoot.querySelector(".cardmarket-guide"), guideAvailable);
   const populationSlot = detailRoot.querySelector(".slab-population");
   if (populationSlot) void showGradedPopulation(populationSlot, saleLookupForItem(valuationItem), openTools.has("population"), context.gradeQualifier != null);

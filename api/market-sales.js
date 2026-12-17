@@ -1,4 +1,6 @@
-import { SALES_BUCKET, SEALED_REFERENCE, TOKYO_REFERENCE } from "../lib/market-sales.js";
+import { chartHistory } from "../lib/trend-cache.js";
+import { trendTarget } from "../lib/trend-source.js";
+import { validTrendLabel, SALES_BUCKET, SEALED_REFERENCE, TOKYO_REFERENCE } from "../lib/market-sales.js";
 import { withNativeCors } from "../lib/native-cors.js";
 import { responseCache } from "../lib/response-cache.js";
 import { GUIDE_PRODUCT, publicCardHistory } from "../lib/cardcorpus-guide.js";
@@ -13,6 +15,25 @@ async function archivedSales(request, response) {
     return response.status(405).json({ error: "Method not allowed" });
   }
   const query = request.query || {};
+  if (Object.hasOwn(query, "trend")) {
+    if (Object.keys(query).length !== 3 || typeof query.trend !== "string" ||
+        !GUIDE_PRODUCT.test(query.trend) || typeof query.print !== "string" || !validTrendLabel(query.track))
+      return response.status(400).json({ error:"Invalid chart request" });
+    const target = trendTarget(query.trend, query.print);
+    const missing = () => response.status(404).json({ error:"No chart for this printing" });
+    if (!target) return missing();
+    try {
+      const body = await chartHistory(target, query.track, request.headers?.authorization);
+      if (body === null) return missing();
+      if (body) {
+        if (!request.headers?.authorization && !request.headers?.cookie)
+          response.setHeader("Cache-Control","public, max-age=300");
+        return response.status(200).json(body);
+      }
+    } catch { /* Keep details of the archive and authentication private. */ }
+    response.setHeader("Retry-After","300");
+    return response.status(503).json({ error:"Chart temporarily unavailable" });
+  }
   if (Object.hasOwn(query,"guide")) {
     if (typeof query.guide !== "string" || !GUIDE_PRODUCT.test(query.guide) || Object.keys(query).length !== 1)
       return response.status(400).json({ error:"Invalid guide product" });

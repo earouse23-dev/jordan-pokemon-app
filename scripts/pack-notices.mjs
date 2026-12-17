@@ -44,6 +44,8 @@ export async function packageNotices(metafile, native) {
   }
   sections.push(section("Cardmarket trend snapshots adapted from ZyzyThePizi/pokemon-price-data\nhttps://github.com/ZyzyThePizi/pokemon-price-data/tree/7fe24f246be6f43f0623ffa62ed388d1f6bcb141",
     await read(join(root, "scripts/pokemon-price-data.LICENSE"))));
+  sections.push(section("Ungraded TCGplayer daily averages adapted from TCGdex/price-history\nhttps://github.com/tcgdex/price-history/tree/a1edbb96a4d5eac727bf77ab6bd2a28fadc919b5",
+    await read(join(root, "scripts/tcgdex-price-history.LICENSE"))));
   if (native) {
     sections.push(section("Capacitor Swift Package Manager", await read(join(root, "ios/CapacitorSwift.LICENSE"))));
     sections.push("Capacitor includes Apache Cordova components under the Apache License, Version 2.0. See assets/ocr/CORE-LICENSE.txt.");

@@ -622,6 +622,13 @@ def ingest(db, net, limit, backfill=0):
     counts["queued"] = discover(db, net, backfill, queue_target=2 * limit)
     work = db.execute("select signature, sold_at from signatures where status='pending' and retry_at<=? "
                       "order by sold_at desc limit ?", (now, limit)).fetchall()
+    counts.update(verify_transactions(db, net, work, now))
+    return counts
+
+
+def verify_transactions(db, net, work, now):
+    """Settle a bounded queue using exactly the same proof for live and older events."""
+    counts = Counter()
     for signature, timestamp in work:
         try:
             tx = net.rpc("getTransaction", [signature, {"encoding": "jsonParsed",
