@@ -1,5 +1,5 @@
 import { SCAN_PERMISSION, cloudPermission, withoutPhotoMetadata } from "./lib/cloud-scan.js";
-import { marketBucket, matchingMarketSales, combineSaleHistory, marketName, marketReferenceKey, matchingReferences, guidePrintings, matchedGuideTracks, matchedRawStart, trendLabel, matchedTrend } from "./lib/market-sales.js";
+import { marketBucket, matchingMarketSales, combineSaleHistory, marketName, marketReferenceKey, matchingReferences, guidePrintings, matchedGuideTracks, matchedRawStart, trendLabel, matchedTrend, saleCalendar } from "./lib/market-sales.js";
 import auctionReferences from "./lib/auction-references.json" with { type: "json" };
 import { readGuideHistory, guideTrend } from "./lib/guide-history.js";
 import { savedPsaCopy, legacyDeckPrinting, standardLegacyHolo } from "./lib/psa-label.js";
@@ -2472,7 +2472,7 @@ function marketReceiptMarkup(matches, raw) {
   </details>`;
 }
 
-function showMarketSales(slot, item, context, sales, recorded, previousHistory, chart, wasOpen) {
+function showMarketSales(slot, item, context, sales, recorded, previousHistory, chart, wasOpen, onReceipts) {
   const exact = marketContext(item, context);
   const key = marketBucket(exact);
   if (!key || !slot || scanNeedsPrintingReview(item, context)) return;
@@ -2538,6 +2538,7 @@ function showMarketSales(slot, item, context, sales, recorded, previousHistory, 
     // The device stores just one sale for immediate display. Only the
     // complete server response may affect the estimate and graph.
     if (!rows) return;
+    onReceipts?.(matches);
     const estimate = price?.querySelector("[data-detail-tool=mica-estimate]");
     const enhanced = marketEstimateMarkup(exact, sales, rows);
     if (enhanced && price && !estimate?.contains(document.activeElement)) {
@@ -2815,7 +2816,7 @@ function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend) {
   const mixed = archive && (!last.archive || snapshot);
   const date = p => formatDay.format(Date.parse(p.recordedAt));
   const price = p => moneyFormat(p.amount);
-  const kind = p => daily ? (p.count === 1 ? "1 sale" : "Median · " + p.count + " sales")
+  const kind = p => daily ? (p.count === 1 ? "1 sale" : "Median · " + p.count + " sales") + (p.venue ? " · " + p.venue : "")
     : trend ? (p.basis === "last" ? "Last sale" : "Median") +
     " · " + p.count + (p.count === 1 ? " sale" : " sales") + " in " + p.windowDays.toLocaleString("en-US") + " days"
     : p.snapshot ? "2021 market price" : p.archive ? "Historical average" : label + " market";
@@ -2934,7 +2935,7 @@ function drawGuideTracks(body, tracks, view, trend = false) {
     function nextPage() {
       const chunk = dated.slice(offset,offset+40);
       list.insertAdjacentHTML("beforeend",chunk.map(p =>
-        `<dt>${esc(formatDay.format(Date.parse(p.recordedAt)))}</dt><dd>${daily ? `<small>${p.count} ${p.count === 1 ? "sale" : "sales"}</small> ` :
+        `<dt>${esc(formatDay.format(Date.parse(p.recordedAt)))}</dt><dd>${daily ? `<small>${p.venue ? esc(p.venue) + " · " : ""}${p.count} ${p.count === 1 ? "sale" : "sales"}</small> ` :
           trend ? `<small>${p.basis === "last" ? "Last sale" : "Median"} · ${p.windowDays}d</small> ` : ""}${esc(moneyFormat(p.amount))}</dd>`).join(""));
       if (offset) {
         list.scrollTop = list.children[offset*2].offsetTop - list.firstElementChild.offsetTop;
@@ -3012,6 +3013,10 @@ async function readTrend(ref, track, preview = false) {
   return entry.promise;
 }
 
+function trendSaleDays(ref, track, series) {
+  return track === ref.track && track !== "RAW" ? saleCalendar(series.daily, ref.receipts) : series.daily;
+}
+
 function bindMarketTrend(panel, ref, view) {
   const plot = panel.querySelector("[data-trend-plot]");
   const select = panel.querySelector("select");
@@ -3024,6 +3029,7 @@ function bindMarketTrend(panel, ref, view) {
     view.track = track;
     view.first = null;
     const flight = ++attempt;
+    ref.syncDaily = null;
     mode.hidden = true;
     credit.hidden = true;
     plot.textContent = "Loading " + name(track) + " history…";
@@ -3057,11 +3063,12 @@ function bindMarketTrend(panel, ref, view) {
     mode.hidden = !hasDays;
     credit.hidden = false;
     function render(daily) {
-      const points = daily ? result.daily : result.points;
+      const points = daily ? trendSaleDays(ref, track, result) : result.points;
       for (const b of mode.querySelectorAll("button"))
         b.setAttribute("aria-pressed",String((b.dataset.kind === "daily") === daily));
       caption.textContent = daily ? "Mica daily median of matching sales. May overlap your comps." +
-        (track === "RAW" ? " Ungraded, across conditions." : "") :
+        (track === "RAW" ? " Ungraded, across conditions." : points !== result.daily ?
+          " Mica adds dated receipts on missing days only. Converted amounts are approximate." : "") :
         "Rolling median or last sale when data is sparse. Dates show estimate updates. Sales windows overlap.";
       drawGuideTracks(plot, [{ label:name(track), currency:"USD", points }], view, true);
     }
@@ -3072,6 +3079,13 @@ function bindMarketTrend(panel, ref, view) {
       render(view.daily);
     };
     render(hasDays && !!view.daily);
+    if (hasDays && track === ref.track && !ref.receipts) {
+      ref.syncDaily = () => {
+        if (view.daily && !panel.hidden && (plot.contains(document.activeElement) || plot.querySelector("details[open]"))) return;
+        ref.syncDaily = null;
+        if (view.daily) render(true);
+      };
+    }
   }
   select.onchange = () => draw(select.value);
   void draw(view.track || ref.track);
@@ -3152,6 +3166,7 @@ function bindProductGuide(chart, ref, view, onReturn, currentHistory) {
     else if (source === "trend" && !redrawTrend) {
       redrawTrend = bindMarketTrend(trend, ref, view.trend);
     } else if (returnToSales) onReturn();
+    if (source === "trend" && ref.receipts) ref.syncDaily?.();
     dates();
   }
   for (const button of buttons) button.onclick = () => show(button.dataset.historySource);
@@ -3170,7 +3185,8 @@ function bindProductGuide(chart, ref, view, onReturn, currentHistory) {
     const series = matchedTrend(ref.selection, data, ref.track);
     view.rawStart = rawStart;
     if (!series) return dates();
-    const {points, daily} = series;
+    const {points} = series;
+    const daily = trendSaleDays(ref, ref.track, series);
     const moreDays = daily.length >= 2 && daily.length > new Set(existing.map(r => r.recordedAt.slice(0,10))).size;
     const preferDaily = daily.length >= 2 && (points.length < 2 || daily[0].recordedAt <= points[0].recordedAt ||
       (moreDays && Date.parse(points[0].recordedAt) >= first));
@@ -3205,6 +3221,17 @@ function bindProductGuide(chart, ref, view, onReturn, currentHistory) {
   });
   // Allow active sales requests to finish first. Abandon old views.
   setTimeout(reveal, 650);
+  return receipts => {
+    ref.receipts = receipts;
+    ref.syncDaily?.();
+    // Update the preview if it arrived before the settlement archive.
+    const hint = sales.querySelector(".history-earlier");
+    if (hint && !hint.contains(document.activeElement)) {
+      hint.remove();
+      void reveal();
+    }
+    dates();
+  };
 }
 
 function bindCardmarketGuide(details, reference) {
@@ -11212,7 +11239,7 @@ function renderDetail() {
 
     ${owned ? collectionAttachmentMarkup(item) : ""}</div>
     <p class="legal-copy">Prices are estimates.</p>`;
-  if (productReference) bindProductGuide(detailRoot.querySelector(".detail-chart"), productReference, historyView,
+  const onReceipts = productReference && bindProductGuide(detailRoot.querySelector(".detail-chart"), productReference, historyView,
     () => void mountPriceChart(valuationItem, detailHistory), () => detailHistory);
   if (guideAvailable) bindCardmarketGuide(detailRoot.querySelector(".cardmarket-guide"), guideAvailable);
   const populationSlot = detailRoot.querySelector(".slab-population");
@@ -11614,7 +11641,7 @@ function renderDetail() {
       if (rangeFocus) detailRoot.querySelector(`#cardHistoryRange [aria-label="${CSS.escape(rangeFocus)}"]`)?.focus({ preventScroll: true });
       mountedWithMarket = true;
       void mountPriceChart(valuationItem, history);
-    }, openTools.has("direct-sales"));
+    }, openTools.has("direct-sales"), onReceipts || undefined);
   if (!mountedWithMarket) void mountPriceChart(valuationItem, detailHistory);
   $('[data-detail-tool="prices"]')?.addEventListener("toggle", () => {
     void mountPriceChart(valuationItem, detailHistory);

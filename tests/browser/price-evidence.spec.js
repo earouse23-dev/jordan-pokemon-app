@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=133";
+const appUrl = "/app.js?v=134";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -34,7 +34,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=133", (route) =>
+  await page.route("**/app.js?v=134", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -181,7 +181,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=133");
+        const { chartInstance } = await import("/app.js?v=134");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -1480,4 +1480,51 @@ test("a nearly expired CDN hit never freezes newly ingested receipts for another
   },key);
   expect(proof).toEqual([[],[],["new"],["new"]]);
   expect(reads).toBe(2);
+});
+
+test("late settlement receipts fill only missing days on the same slab's calendar", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-16T12:00:00Z"));
+  let proceed;
+  const paused = new Promise(resolve => { proceed = resolve; });
+  const sales = ["2026-11-11","2026-11-10","2026-11-09"].map((d,i) => ({
+    id:"abc"[i].repeat(87)+":0", mint:"abc"[i].repeat(44), soldAt:d+"T05:00:00Z",
+    name:"Umbreon VMAX", set:"Evolving Skies", year:2021, number:"215",
+    language:"en", finish:"holofoil", edition:"unlimited", special:"",
+    grade:i===2?"9":"10", qualifier:"", grader:"PSA",saleType:"purchase",
+    venue:"collectorcrypt",currency:"USDC",micros:(3001+i)*1000000,usdRate:1,
+  }));
+  await page.route("**/api/market-sales?keys=*",async route=>{
+    await paused;
+    return route.fulfill({json:{sales}});
+  });
+  await page.route("**/api/market-sales?trend=*",route=>{
+    const track=new URL(route.request().url()).searchParams.get("track");
+    return route.fulfill({json:{
+      product:{language:"en",number:"215/203",names:["Umbreon VMAX"],sets:["Evolving Skies"]},
+      currency:"USD",variant:"holo",track,available:["PSA 10","PSA 9","RAW"],
+      points:[["2026-12-01",110111,3,90,"median"]],
+      daily:[["2026-09-10",102000,2],["2026-11-10",184000,4]],
+    }});
+  });
+  await openDetail(page,{id:"swsh7-215",name:"Umbreon VMAX",set:"Evolving Skies",number:"215/203",release:"2021-08-27",
+    externalIds:{tcgplayer:246723},cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""});
+  const trend=page.locator("#trendHistory"), summary=trend.locator("summary"), select=trend.locator("select").first();
+  try {
+    await page.getByRole("button",{name:"Market trend",exact:true}).click();
+    await trend.getByRole("button",{name:"Daily sales"}).click();
+    await expect(summary).toHaveText("6 sales · 2 days");
+  } finally { proceed(); }
+  await expect(summary).toHaveText("7 sales · 3 days");
+  await summary.click();
+  await expect(trend.locator("dl")).toContainText("Collector Crypt");
+  await expect(trend.locator("dl")).toContainText("$1,840.00");
+  await expect(trend.locator("dl")).not.toContainText("$3,002.00");
+  await assertFits(page);
+  for(const track of ["PSA 9","RAW"]) {
+    await select.selectOption(track);
+    await expect(summary).toHaveText("6 sales · 2 days");
+    await expect(trend).not.toContainText("Collector Crypt");
+  }
+  await select.selectOption("PSA 10");
+  await expect(summary).toHaveText("7 sales · 3 days");
 });

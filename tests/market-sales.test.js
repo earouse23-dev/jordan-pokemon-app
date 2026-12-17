@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import archive from "../api/market-sales.js";
 import { responseCache } from "../lib/response-cache.js";
-import { marketBucket, matchingMarketSales, combineSaleHistory, settlementUrl, matchingReferences, marketReferenceKey } from "../lib/market-sales.js";
+import { marketBucket, matchingMarketSales, combineSaleHistory, saleCalendar, settlementUrl, matchingReferences, marketReferenceKey } from "../lib/market-sales.js";
 import { micaSlabPrice, safeMarketSourceUrl } from "../lib/pricing.js";
 
 const now = Date.parse("2026-12-12T21:00:00Z");
@@ -333,4 +333,55 @@ test("historical catalog transliterations and abbreviated LV.X titles are local 
       {name:"Unrelated"}, {printingSource:""}])
       assert.deepEqual(matchingMarketSales(card, [{...row, ...patch}], now), [], dexId + JSON.stringify(patch));
   }
+});
+
+test("abbreviated titles are pinned to an exact slot, year and catalog release", () => {
+  const check = (row, card, conflicts) => {
+    const matches = (sale, item) => matchingMarketSales(item,[sale],now).length;
+    assert.equal(matches(row,card),1,row.dexId);
+    for (const bad of [{grade:"7"}, {finish:"non_holo"}, {edition:"shadowless"},
+      {dexId:row.dexId+"a"}, {printingSource:""}, ...conflicts]) {
+      assert.equal(matches({...row,...bad},card),0,row.dexId+" "+JSON.stringify(bad));
+    }
+    assert.equal(matches(row,{...card,canonicalId:"other"}),0);
+    assert.equal(matches(row,{...card,number:"1/100"}),0);
+    assert.equal(matches(row,{...card,set:"Other"}),0);
+    assert.equal(matches({...row,year:2004},{...card,year:2004}),0);
+  };
+  for (const [release,set,first,names] of [
+    ["dp6","Legends Awakened",140,["Azelf","Gliscor","Magnezone","Mesprit","Mewtwo","Rhyperior","Uxie"]],
+    ["dp7","Stormfront",96,["Dusknoir","Heatran","Machamp","Raichu","Regigigas"]],
+  ]) {
+    for (const [i,name] of names.entries()) {
+      const dexId = release+"-"+(first+i);
+      const shared = {number:(first+i)+"/"+(first+names.length-1),year:2008,language:"en",set};
+      check({...trade,...shared,dexId,printingSource:"cardcorpus",name:name+" LV.X"},
+        {...exact,...shared,name,canonicalId:"tcgdex:en:"+dexId},[{name:name+" ex"}, {name:"Machoke LV.X"}]);
+    }
+  }
+  const row = {...trade,name:"Togetic",set:"The Town on No Map",year:2002,number:"062/092",edition:"first_edition",
+    dexId:"E2-062",nativeName:"トゲチック",nativeSet:"地図にない町",printingSource:"cardcorpus"};
+  check(row,{...exact,name:"togetic -062/092",set:"地図にない町",edition:"first_edition",year:2002,
+    number:"062/92",canonicalId:"tcgdex:ja:E2-062"},[{nativeName:"トゲピー"}, {nativeSet:"基本拡張パック"}]);
+});
+
+test("daily market calendar adds missing USD dates without mixing or recounting overlapping medians", () => {
+  const days = Object.freeze([Object.freeze({recordedAt:"2026-04-12",amount:218,count:3,basis:"daily"})]);
+  const receipt = (id, day, amount, sourceMarket="collectorcrypt") => ({
+    transactionKey:id, sourceMarket, amount, currency:"USD", soldAt:day+"T02:22:00Z"
+  });
+  const extra = receipt("c","2026-05-15",83);
+  const timeline = saleCalendar(days, [
+    receipt("a","2026-04-12",931),receipt("b","2026-05-15",29), extra, extra,
+    receipt("d","2026-02-02",96,"magiceden"),receipt("e","2026-02-01",5,"ebay"),
+    receipt("f","2026-03-03",null),
+  ]);
+  assert.deepEqual(timeline,[
+    {recordedAt:"2026-02-02",amount:96,count:1,basis:"daily",venue:"Magic Eden"},
+    days[0],
+    {recordedAt:"2026-05-15",amount:56,count:2,basis:"daily",venue:"Collector Crypt"},
+  ]);
+  assert.equal(days.length,1);
+  assert.equal(saleCalendar(days,[receipt("a","2026-04-12",931)]),days);
+  assert.deepEqual(saleCalendar([], [extra]),[]);
 });
