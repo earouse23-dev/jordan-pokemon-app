@@ -38,6 +38,34 @@ class RawArchive(unittest.TestCase):
         card["variants"].append({**finish, "id": "holo"})
         self.assertIsNone(match(item, ids, {key: (card, "2016-02-22")}))
 
+    def test_two_finish_product_requires_a_number_and_never_picks_a_printing(self):
+        key = ("english/evolving-skies", "106")
+        ids = {"246906": {"$kind": "card", "set": key[0], "id": key[1]}}
+        item = {"PRODUCT": "Altaria", "pack": "swsh07-evolving-skies",
+                "card_urls": "https://shop.tcgplayer.com/pokemon/swsh07-evolving-skies/altaria",
+                "img_urls": "https://product-images.tcgplayer.com/246906.jpg"}
+        card = {"set": key[0], "name": "Altaria", "number": {"printed": "106/203"}, "variants": [
+            {"id": "non-holo", "role": "standard", "finish": "non_holo"},
+            {"id": "reverse-holo", "role": "parallel", "finish": "reverse_holo"}]}
+        match = archive["snapshot_target"]
+        cards = {key: (card, "2021-08-27")}
+        self.assertIsNone(match(item, ids, cards))
+        self.assertEqual(match(item, ids, cards, include_product=True), ("english/evolving-skies/106", None))
+        for changed in [{"number": {}}, {"variants": card["variants"] + [{"id": "promo"}]},
+                        {"variants": [card["variants"][0], {**card["variants"][1], "role": "standard"}]}]:
+            self.assertIsNone(match(item, ids, {key: ({**card, **changed}, "2021-08-27")}, include_product=True))
+        self.assertIsNone(match({**item, "PRODUCT": "Altaria 107"}, ids, cards, include_product=True))
+
+    def test_legends_and_unown_cannot_cross_halves_or_letters(self):
+        match = archive["title_matches"]
+        legend = {"name": "Ho-Oh LEGEND", "set": "english/heartgold-soulsilver",
+                  "rarity": "LEGEND", "number": {"short": "111"}}
+        self.assertTrue(match("Ho-Oh LEGEND (Top)", legend))
+        self.assertFalse(match("Ho-Oh LEGEND (Bottom)", legend))
+        letter = {"name": "Unown", "set": "english/ex-unseen-forces", "number": {"short": "Q"}}
+        self.assertTrue(match("Unown (Q)", letter))
+        self.assertFalse(match("Unown (O)", letter))
+
     def test_may_only_uses_issued_same_sku_printings(self):
         check = archive["matches_may"]
         url = "https://shop.tcgplayer.com/pokemon/base-set/blastoise"

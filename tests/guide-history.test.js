@@ -229,3 +229,28 @@ test("numbered 25th anniversary raw charts separate confetti, plain, metal and c
     {...mew,variant:"Reverse Holofoil"},{...mew,variant:"Holofoil · Staff"}])
     assert.deepEqual(matchedGuideTracks(context,cel,now),[]);
 });
+
+test("ungraded SKU guides never change a finish chart, the start date or EUR", async t => {
+  t.mock.method(globalThis, "fetch", async () => { throw new TypeError("offline"); });
+  const {body} = await publicCardHistory("t246906");
+  const card = {...blastoise, name:"Altaria", set:"Evolving Skies", number:"106/203", finish:"non_holo", variant:"non-holo"};
+  assert.deepEqual(body.productGuide.values[0],["2021-08-31",24]);
+  assert.ok(body.days[0] > "2021-09-11");
+  assert.equal(rawHistoryStart("t246906","non-holo").first,"2022-12-06");
+  for (const selection of [card,{...card, finish:"reverse_holofoil", variant:"reverse-holo"}]) {
+    const [usd] = matchedGuideTracks(selection,body,now);
+    assert.equal(usd.productPrices.length,11);
+    assert.equal(usd.productPrices[0].amount,0.24);
+    assert.equal(usd.snapshotCount,0);
+    assert.ok(usd.points.every(p=>p.recordedAt > "2021-09-11"));
+    assert.deepEqual(usd.points, matchedGuideTracks(selection,{...body,productGuide:null},now)[0].points);
+  }
+  const copies = {"non-holo":{cardmarket:[20],tcgplayer:[25]}};
+  const current = {...body,days:["2026-12-10"],copies};
+  assert.equal(matchedGuideTracks(card,current,now)[1].productPrices,undefined);
+  assert.deepEqual(matchedGuideTracks(card,{...current,copies:{"non-holo":{tcgplayer:[null]}}},now),[]);
+  for (const patch of [{currency:"EUR"},{unit:"dollars"},{values:[["2021-09-03",10]]},{credit:"other"}])
+    assert.equal(matchedGuideTracks(card,{...current,productGuide:{...body.productGuide,...patch}},now)[0].productPrices,undefined);
+  for (const patch of [{number:"105/203"},{edition:"first_edition"},{name:"Altaria ex"},{set:"Base Set"}])
+    assert.equal(matchedGuideTracks({...card,...patch},body,now).length,0);
+});

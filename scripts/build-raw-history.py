@@ -232,7 +232,79 @@ def records(path, kind):
         yield from csv.DictReader(handle)
 
 
+# A title can distinguish two forms with the same printed name. Keep these
+# reviewed Sutton aliases local to the pinned export, set and collector number.
+SNAPSHOT_TITLES = {
+    "base-set-2/82": ("Nidoran F", "Nidoran ♀"),
+    "base-set-2/83": ("Nidoran M", "Nidoran ♂"),
+    "base-set/55": ("Nidoran M", "Nidoran ♂"),
+    "base-set/73": ("Imposter Professor Oak", "Impostor Professor Oak"),
+    "breakthrough/163": ("Mewtwo EX (163 Secret Full Art)", "Mewtwo-EX"),
+    "breakthrough/164": ("Mewtwo EX (164 Secret Full Art)", "Mewtwo-EX"),
+    "cosmic-eclipse/215": ("Blastoise & Piplup GX (Alternate Art)", "Blastoise & Piplup-GX"),
+    "cosmic-eclipse/221": ("Arceus & Dialga & Palkia GX (Alternate Art)", "Arceus & Dialga & Palkia-GX"),
+    "cosmic-eclipse/224": ("Naganadel & Guzzlord GX (Alternate Art)", "Naganadel & Guzzlord-GX"),
+    "cosmic-eclipse/226": ("Mega Lopunny & Jigglypuff GX (Alternate Art)", "Mega Lopunny & Jigglypuff-GX"),
+    "dark-explorers/111": ("Pokemon Catcher (Gold)", "Pokémon Catcher"),
+    "evolving-skies/175": ("Glaceon V (Alternate Art Full)", "Glaceon V"),
+    "ex-deoxys/97": ("Deoxys ex (Normal Forme)", "Deoxys ex"),
+    "ex-deoxys/98": ("Deoxys ex (Attack Forme)", "Deoxys ex"),
+    "ex-deoxys/99": ("Deoxys ex (Defense Forme)", "Deoxys ex"),
+    "ex-dragon-frontiers/100": ("Charizard Star (Delta Species)", "Charizard ☆ δ"),
+    "ex-dragon-frontiers/101": ("Mew Star (Delta Species)", "Mew ☆ δ"),
+    "ex-emerald/93": ("Deoxys ex (Speed Forme)", "Deoxys ex"),
+    "ex-holon-phantoms/102": ("Gyarados Star (Delta Species)", "Gyarados ☆ δ"),
+    "flashfire/107": ("M Charizard EX (Y) (Secret)", "M Charizard-EX"),
+    "flashfire/108": ("M Charizard EX (X) (Secret)", "M Charizard-EX"),
+    "flashfire/69": ("M Charizard EX (X)", "M Charizard-EX"),
+    "legendary-treasures/102": ("Lugia EX (Team Plasma)", "Lugia-EX"),
+    "legendary-treasures/114": ("Reshiram (114 Full Art Secret Rare)", "Reshiram"),
+    "legendary-treasures/115": ("Zekrom (115 Full Art Secret Rare)", "Zekrom"),
+    "noble-victories/101": ("N (Supporter) (Full Art)", "N"),
+    "plasma-blast/100": ("Palkia EX (Team Plasma) (100 Full Art)", "Palkia-EX"),
+    "plasma-blast/97": ("Genesect EX (Team Plasma) (97 Full Art)", "Genesect-EX"),
+    "plasma-blast/99": ("Dialga EX (Team Plasma) (99 Full Art)", "Dialga-EX"),
+    "plasma-freeze/109": ("Heatran EX (Team Plasma) (Full Art)", "Heatran-EX"),
+    "plasma-freeze/110": ("Thundurus EX (Team Plasma) (110 Full Art)", "Thundurus-EX"),
+    "plasma-freeze/111": ("Deoxys EX (Team Plasma) (Full Art)", "Deoxys-EX"),
+    "plasma-freeze/114": ("Tornadus EX (Team Plasma) (114 Full Art)", "Tornadus-EX"),
+    "plasma-freeze/115": ("Ghetsis (Team Plasma) (Full Art)", "Ghetsis"),
+    "plasma-storm/132": ("Articuno EX (Team Plasma) (132 Full Art)", "Articuno-EX"),
+    "plasma-storm/134": ("Lugia EX (Team Plasma) (134 Full Art)", "Lugia-EX"),
+    "plasma-storm/135": ("Colress (Team Plasma) (135 Full Art)", "Colress"),
+    "platinum/126": ("Shaymin Lv.X (Land Forme)", "Shaymin LV.X"),
+    "platinum/127": ("Shaymin Lv.X (Sky Forme)", "Shaymin LV.X"),
+    "primal-clash/149": ("Primal Kyogre EX (Alpha - 149 Full Art)", "Primal Kyogre-EX"),
+    "primal-clash/151": ("Primal Groudon EX (Omega - 151 Full Art)", "Primal Groudon-EX"),
+    "shining-legends/78": ("Mewtwo GX (Secret Shining)", "Mewtwo-GX"),
+    "unbroken-bonds/192": ("Pheromosa & Buzzwole GX (192) (Alternate Full Art)", "Pheromosa & Buzzwole-GX"),
+    "unified-minds/226": ("Mega Sableye & Tyranitar GX (Alternate Art)", "Mega Sableye & Tyranitar-GX"),
+}
+
+
+def printed_alias(text, card):
+    name = card["name"]
+    group = card["set"].removeprefix("english/")
+    number = card.get("number", {}).get("short", "")
+    if group == "ex-unseen-forces" and name == "Unown" and re.fullmatch(r"[A-Z]", number):
+        return text == f"Unown ({number})"
+    if name in ("Darkness Energy", "Metal Energy") and card.get("rarity") == "Common":
+        return text == name + " (Basic)"
+    if name.endswith(" LEGEND") and card.get("rarity") == "LEGEND":
+        # Match both the Pokémon pair and the position in the pair.
+        tops = {"unleashed": (90, 92, 94), "undaunted": (87, 89),
+                "heartgold-soulsilver": (111, 113), "triumphant": (99, 101)}
+        for top in tops.get(group, ()):
+            for n, side in ((top, "Top"), (top + 1, "Bottom")):
+                if number == str(n):
+                    return text.casefold() == f"{name} ({side})".casefold()
+        return False
+    return SNAPSHOT_TITLES.get(group + "/" + number) == (text, name)
+
+
 def title_matches(text, card):
+    if printed_alias(text, card):
+        return True
     # Prefer rejection over fuzzy matching. Only drop known art descriptors,
     # and corroborate any printed number, even when the SKU agrees.
     def letters(value):
@@ -259,7 +331,7 @@ def title_matches(text, card):
     return not match[4] or card["number"].get("printed", "").endswith("/" + match[4])
 
 
-def snapshot_target(row, ids, cards):
+def snapshot_target(row, ids, cards, *, include_product=False):
     pack = row["pack"]
     if not row["card_urls"].startswith(f"https://shop.tcgplayer.com/pokemon/{pack}/"):
         return None
@@ -280,6 +352,14 @@ def snapshot_target(row, ids, cards):
     variants = card["variants"]
     if ref["$kind"] == "variant":
         variants = [v for v in variants if v["id"] == ref["id"]]
+    elif include_product and len(variants) == 2 and card.get("number", {}).get("printed"):
+        # A card SKU with only a regular and a reverse finish can be
+        # identified to the product, never to an individual printing.
+        options = {(v["id"], v["role"], v.get("finish")) for v in variants}
+        for standard in ("holo", "non-holo"):
+            if options == {(standard, "standard", standard.replace("-", "_")),
+                           ("reverse-holo", "parallel", "reverse_holo")}:
+                return "/".join(key), None
     if len(variants) != 1 or variants[0]["role"] != "standard":
         return None
     variant = variants[0]["id"]
@@ -290,7 +370,7 @@ def snapshot_target(row, ids, cards):
 
 def matches_may(row, metadata, card, released):
     # The May export has a different layout. Check both images, product URL,
-    # printed number and set against the already reviewed single-finish SKU.
+    # printed number and set against the reviewed product SKU.
     sku = metadata["img_urls"].rsplit("/", 1)[1].split(".")[0]
     cdn = f"https://tcgplayer-cdn.tcgplayer.com/product/{sku}"
     number, slash, total = row["Number"].partition("/")
@@ -307,7 +387,7 @@ def snapshots(meta, prices, snapshot, may):
     ids, cards = products(snapshot, "tcgplayer")
     metadata, matches, seen = {}, {}, set()
     for row in records(meta, "metadata"):
-        dest = snapshot_target(row, ids, cards)
+        dest = snapshot_target(row, ids, cards, include_product=True)
         if row["card_urls"] in matches or dest in seen:
             raise ValueError("Ambiguous 2021 product")
         metadata[row["card_urls"]] = row
@@ -315,6 +395,7 @@ def snapshots(meta, prices, snapshot, may):
         if dest:
             seen.add(dest)
     blocks = defaultdict(dict)
+    products_only = defaultdict(dict)
     counts = Counter()
     for row in records(prices, "prices"):
         target = matches.get(row["card_urls"])
@@ -331,11 +412,11 @@ def snapshots(meta, prices, snapshot, may):
             raise ValueError("Invalid 2021 price")
         cents = int(Decimal(val) * 100)
         key, variant = target
-        rows = blocks[key].setdefault(variant, {})
+        rows = products_only[key] if variant is None else blocks[key].setdefault(variant, {})
         if not 0 < cents <= 10**10 or stamp in rows:
             raise ValueError("Invalid or duplicate quote")
         rows[stamp] = cents
-        counts["points"] += 1
+        counts["productPoints" if variant is None else "points"] += 1
     for row in records(may, "may"):
         url = row["card_url"]
         target = matches.get(url)
@@ -349,13 +430,17 @@ def snapshots(meta, prices, snapshot, may):
             continue
         stamp = row["last_updated"]
         cents = int(Decimal(val) * 100)
-        rows = blocks[key].setdefault(variant, {})
+        rows = products_only[key] if variant is None else blocks[key].setdefault(variant, {})
         if not 0 < cents <= 10**10 or stamp in rows:
             raise ValueError("Invalid or duplicate May quote")
         rows[stamp] = cents
-        counts["mayPoints"] += 1
-        counts["points"] += 1
+        counts["mayProductPoints" if variant is None else "mayPoints"] += 1
+        counts["productPoints" if variant is None else "points"] += 1
+    if products_only.keys() & blocks.keys():
+        raise ValueError("Conflicting product and printing snapshots")
+    days = sorted({day for track in products_only.values() for day in track})
     return {"revision": REV21, "mayRevision": MAY_REV, "cards": len(blocks), "counts": dict(counts),
+            "productDays": days, "productPrices": {k: [t.get(d) for d in days] for k, t in products_only.items()},
             "credit": "Will Sutton (MIT). Product mapping adapted from CardCorpus (CC BY 4.0).",
             "blocks": {k: {v: sorted(x.items()) for v, x in tracks.items()} for k, tracks in blocks.items()}}
 

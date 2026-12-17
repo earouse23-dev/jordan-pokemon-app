@@ -2980,6 +2980,16 @@ function drawGuideTracks(body, tracks, view, trend = false) {
     }
     nextPage();
     more.onclick = nextPage;
+    const product = tracks[selected].productPrices;
+    if (!trend && view.range === "all" && currency === "USD" && product?.length) {
+      plot.insertAdjacentHTML("beforeend", `<details class="reference-dates">
+        <summary>2021 guide · Finish unspecified</summary>
+        <p class="guide-sources">These ungraded TCGplayer prices stay off the chart because the source didn’t distinguish regular and reverse holo.
+          <a href="https://github.com/wjsutton/pokemon_tcg_stockmarket" target="_blank" rel="noopener noreferrer">Will Sutton</a>${product[0].recordedAt === "2021-05-21" ? ' · <a href="https://github.com/wjsutton/top_pkmn_tcg" target="_blank" rel="noopener noreferrer">May snapshot</a>' : ""}</p>
+        <dl tabindex="0" aria-label="Guide prices with unspecified finish">${product.slice().reverse().map(p =>
+          `<dt>${esc(formatDay.format(Date.parse(p.recordedAt)))}</dt><dd>${esc(moneyFormat(p.amount))}</dd>`).join("")}</dl>
+      </details>`);
+    }
   }
   function bindRanges() {
     bindHistoryRange(body, id, next => {

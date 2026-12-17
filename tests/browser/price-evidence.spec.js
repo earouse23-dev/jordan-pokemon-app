@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=143";
+const appUrl = "/app.js?v=144";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -34,7 +34,7 @@ async function openSecondaryTools(page) {
 }
 
 async function openDetail(page, overrides = {}, signedIn = false) {
-  await page.route("**/app.js?v=143", (route) =>
+  await page.route("**/app.js?v=144", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -182,7 +182,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=143");
+        const { chartInstance } = await import("/app.js?v=144");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -1767,4 +1767,35 @@ test("an earlier raw guide can be opened directly from All when there is no grad
   await page.locator('[data-history-source="selection"]').click();
   await expect(earlier).toHaveCount(0);
   expect(requests).toBe(1);
+});
+
+test("an unspecified finish is optional context only in the USD all-time raw guide", async ({page})=>{
+  await page.clock.setFixedTime(new Date("2026-12-16T12:00:00Z"));
+  await page.route("**/api/market-sales?guide=*",route => route.fulfill({json:{
+    product:{language:"en",number:"106/203",names:["Altaria"],sets:["Evolving Skies"]},
+    productGuide:{credit:"Will Sutton",currency:"USD",unit:"cents",values:[["2021-08-31",24],["2021-09-01",22]]},
+    days:["2024-02-08","2026-12-15","2026-12-16"],through:"2026-12-16",
+    copies:{"non-holo":{tcgplayer:[0.65,0.33,0.31],cardmarket:[0.51,0.28,0.25]}}
+  }}));
+  await openDetail(page,{id:"swsh7-106",name:"Altaria",set:"Evolving Skies",number:"106/203",
+    externalIds:{tcgplayer:246906},variant:"Non-Holo",finish:"non_holo"});
+  const guide=page.locator("#guideHistory");
+  const price=page.getByRole("status").filter({hasText:"Older matching price"}).getByText("$125.00",{exact:true});
+  await expect(price).toHaveText("$125.00");
+  await page.getByRole("button",{name:"Raw market",exact:true}).click();
+  await guide.locator('[data-range="all"]').click();
+  const extra=guide.getByText("2021 guide · Finish unspecified");
+  await expect(guide.locator("figcaption")).not.toContainText("2021");
+  await expect(guide.getByText("3 daily prices")).toBeVisible();
+  const list=guide.getByLabel("Guide prices with unspecified finish");
+  await expect(list).toBeHidden();
+  await extra.click();
+  await expect(list.locator("dd")).toHaveText(["$0.22","$0.24"]);
+  await expect(price).toHaveText("$125.00");
+  await guide.locator('[data-range="1y"]').click();
+  await expect(extra).toHaveCount(0);
+  await guide.locator('[data-range="all"]').click();
+  await expect(extra).toBeVisible();
+  await guide.getByLabel("Guide market").selectOption("1");
+  await expect(extra).toHaveCount(0);
 });
