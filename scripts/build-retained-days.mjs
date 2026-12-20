@@ -220,10 +220,10 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   // Every marketplace page participates in the cross-source listing check.
   // A partial or different replay can turn a duplicate into another date.
   const evidence=await readFile(p);
-  if (createHash("sha256").update(evidence).digest("hex")!=="f89af4033acc4081cf6e09c9ac141daec287c875c41d678adb4c8c10c8031b27")
+  if (createHash("sha256").update(evidence).digest("hex")!=="d170f694dd0c3c6768e61889fad66e2bb3f4f44b5c74931f7f7be92cfea952af")
     throw new Error("Unreviewed daily sources");
   const broad=await read(b),tier=await read(t),pages=JSON.parse(evidence);
-  if (broad.length!==12 || tier.length!==38 || pages.length!==928 ||
+  if (broad.length!==12 || tier.length!==38 || pages.length!==995 ||
       broad.reduce((n,r)=>n+r.snapshot.sales.length,0)!==4884 ||
       tier.reduce((n,r)=>n+(r.brief.sales?.length||0),0)!==1280)
     throw new Error("Review source coverage");

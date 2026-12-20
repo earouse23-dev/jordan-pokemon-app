@@ -168,7 +168,7 @@ test("sale-day archives require the exact release, labels and edition despite pr
   assert.equal(accepts(base+" 120HP PSA 10"),true);
   facts["english/base-set"].cards[4].name="Blastoise";
   assert.equal(accepts(base+" 120HP PSA 10"),false);
-  assert.equal(datedKey,"market-days:v9:english/evolving-skies/215/holo");
+  assert.equal(datedKey,"market-days:v10:english/evolving-skies/215/holo");
 });
 
 test("retail descriptors do not erase mismatched numbers, grades or prints",()=>{
@@ -190,7 +190,7 @@ test("earlier receipts extend the exact grade without moving the estimate floor 
     variant:"Holofoil",identityStatus:"exact",promoType:"none",edition:"unlimited",finish:"holofoil"};
   assert.deepEqual(archive.series["PSA 10"],[[first,10011,1]]);
   const read = (source, grade = "PSA 10") => trendProjection(target,approved,grade,source);
-  assert.equal(read({...archive,key:archive.key.replace(":v9:",":v8:")}).daily,undefined);
+  assert.equal(read({...archive,key:archive.key.replace(":v10:",":v9:")}).daily,undefined);
   const view = read(archive);
   assert.deepEqual(view.starts,[first,"2022-10-09"]);
   const other = read(archive,"CGC 10");

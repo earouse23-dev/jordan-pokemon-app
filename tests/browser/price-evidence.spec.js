@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=148";
+const appUrl = "/app.js?v=149";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -40,7 +40,7 @@ function openCatalog(page, overrides, signedIn) {
 }
 
 async function openDetail(page, overrides = {}, signedIn = false, saved = true) {
-  await page.route("**/app.js?v=148", (route) =>
+  await page.route("**/app.js?v=149", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -198,7 +198,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=148");
+        const { chartInstance } = await import("/app.js?v=149");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -1335,7 +1335,12 @@ test("a raw archive is a different chart, survives a refresh and keeps multi-yea
   await expect(three).toHaveAttribute("aria-pressed","true");
   await expect(raw).toHaveAttribute("aria-pressed","true");
   await guide.locator('[data-range="all"]').click();
-  for(const plot of [usd,eur]) await expect(plot.locator("figcaption")).toContainText("Nov 12, 2022");
+  await expect(usd.locator("figcaption")).toContainText("Nov 2022");
+  await expect(eur.locator("figcaption")).toContainText("Feb 2024");
+  for (const plot of [usd,eur]) {
+    await expect(plot.locator(".price-ticks span").first()).toBeVisible();
+    await expect(plot.locator(".date-ticks")).toContainText("Dec 2026");
+  }
   await expect(three).toHaveCount(1);
   await page.getByRole("button",{name:"PSA 10 sales",exact:true}).click();
   await expect(guide).toBeHidden();
@@ -1955,6 +1960,17 @@ test("raw collection preserves existing condition-specific dates without any pre
   await expect.poll(() => page.evaluate(() => fixtureApp.chartInstance?.data.datasets[0].data.map(p => p.y))).toEqual([92,125]);
   await expect(page.locator('[data-history-source="selection"]')).toHaveText("Card prices");
   expect(requests).toEqual([]);
+  const toggle = page.locator(".raw-history-switch button");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed","true");
+  await expect(page.locator("#cardPriceHistory canvas")).toHaveAccessibleName(/Ungraded sales across all conditions/);
+  const plotted = () => page.evaluate(() => fixtureApp.chartInstance?.data.datasets[0].data.filter(p=>p.y!=null).map(p=>p.y));
+  await expect.poll(plotted).toEqual([60.8,121.6]);
+  await toggle.click();
+  await expect.poll(plotted).toEqual([92,125]);
+  await expect(toggle).toHaveAttribute("aria-pressed","false");
+  await expect(page.locator('[data-history-source="selection"]')).toHaveText("Card prices");
+  expect(requests).toEqual([[{trend:"t246723",print:"unlimited-holo",track:"RAW"},false]]);
   expect(paid).toEqual([]);
 });
 
@@ -1968,4 +1984,66 @@ test("raw collection rejects public dates for a different finish", async ({page}
   await expect(page.locator("#cardPriceHistory canvas")).toHaveCount(0);
   await expect(page.locator(".collection-price > strong")).toHaveText("$125.00");
   expect(paid).toEqual([]);
+});
+
+test("a saved exact grade exposes dated auction history without changing its value", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-20T05:00:00Z"));
+  await page.route("**/api/**", route=>route.fulfill({json:{sales:[]}}));
+  await openDetail(page,{cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:"",
+    variant:"1st Edition Holofoil",edition:"first_edition",
+    variantOptions:[{label:"1st Edition Holofoil",finish:"holofoil",edition:"first_edition",promoType:"none",language:"en",status:"exact"}]});
+  const auction = page.locator("#selectedHistory .archived-auctions");
+  const price = page.locator(".collection-price > strong");
+  const before = await price.textContent();
+  await expect(auction.locator("summary")).toHaveText("Auction results · 2017–2026");
+  await auction.locator("summary").click();
+  const chart=auction.getByRole("slider",{name:/PSA 10 auctions/});
+  await chart.press("Home");
+  await expect(chart).toHaveAttribute("aria-valuetext",/Jul 23, 2017.*18,900.*PWCC/);
+  await chart.press("End");
+  await expect(chart).toHaveAttribute("aria-valuetext",/2026/);
+  await expect(price).toHaveText(before);
+  await page.evaluate(()=>{fixtureApp.state.detailValuationContext.grade="9";fixtureApp.renderDetail();});
+  await expect(auction).toHaveCount(0);
+});
+
+test("All keeps actual dates and prices when a years-long gap is shortened", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-19T15:00:00Z"));
+  const daily = Array.from({length:11},(_,i)=>["2026-12-"+(i+1).toString().padStart(2,"0"),12300+i*10,2]);
+  const older = [["2023-12-22",8000,2],["2023-12-23",8200,1]];
+  await page.route("**/api/market-sales?*",route=>route.fulfill({json:{
+    product:{language:"en",number:"215/203",names:["Umbreon VMAX"],sets:["Evolving Skies"]},
+    currency:"USD",variant:"holo",track:"PSA 10",available:["PSA 10"],daily,older,
+    points:[["2026-06-01",32000,3,90,"median"]],
+  }}));
+  await openDetail(page,{...savedRawCard,cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""});
+  const chart = page.locator("#cardPriceHistory");
+  const canvas=chart.locator("canvas");
+  await expect(canvas).toHaveAttribute("aria-description",/shortened gaps/);
+  const read = () => page.evaluate(() => {
+    const c=fixtureApp.chartInstance;
+    const x=c.scales.x;
+    const values=c.data.datasets[0].data.filter(p=>p.y!=null);
+    const pixels=values.map(v=>x.getPixelForValue(v.x));
+    return {values:values.map(p=>p.y),dates:values.map(p=>new Date(p.x).toISOString().slice(0,10)),
+      pixels,roundTrip:pixels.every((p,i)=>Math.abs(x.getValueForPixel(p)-values[i].x)<1),
+      rail:c.scales.y.ticks.map(t=>t.label),labels:x.ticks.map(t=>t.label)};
+  });
+  const state=await read();
+  expect(state.roundTrip).toBe(true);
+  expect(state.dates).toEqual([...older,...daily].map(r=>r[0]));
+  expect(state.values).toEqual([...older,...daily].map(r=>r[1]/100));
+  expect(state.pixels[2]-state.pixels[1]).toBeLessThan((state.pixels.at(-1)-state.pixels[0])*.2);
+  expect(new Set(state.rail).size).toBeGreaterThanOrEqual(3);
+  expect(state.labels[0]).toContain("2023");
+  expect(state.labels.at(-1)).toContain("2026");
+  await canvas.press("Home");
+  await expect.poll(()=>page.evaluate(()=>fixtureApp.chartInstance.tooltip?.title?.[0])).toBe("$80.00");
+  await canvas.press("End");
+  await expect.poll(()=>page.evaluate(()=>fixtureApp.chartInstance.tooltip?.title?.[0])).toBe("$124.00");
+  await chart.locator('[data-range="1m"]').click();
+  await expect.poll(async ()=>(await read()).dates).toEqual(daily.map(v=>v[0]));
+  await chart.locator('[data-range="all"]').click();
+  await expect.poll(async ()=>(await read()).dates).toEqual(state.dates);
+  await expect(page.locator(".collection-price > strong")).not.toHaveText("$80.00");
 });

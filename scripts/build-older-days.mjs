@@ -1,0 +1,166 @@
+// Private replay only. There is deliberately no provider client or scheduled
+// fetch. The pinned review includes completed US pages, an exclusion index of
+// previously seen listings, exact catalog identities and prior chart starts.
+import {createHash} from "node:crypto";
+import {readFile, writeFile} from "node:fs/promises";
+import {resolve, sep} from "node:path";
+import {pathToFileURL} from "node:url";
+import {confirmedGrade, matches} from "./build-sale-days.mjs";
+import {identifyTrend, daySeriesKey} from "../lib/trend-source.js";
+
+const DAY = 86_400_000;
+const normalize = value => value.normalize("NFKD").toLowerCase().replace(/\p{Mark}/gu,"").replace(/[^a-z0-9]/g,"");
+const unsafe = /\.{3}|…|\b(?:fake|custom|edit|replica|reprint|proxy|orica|bundle|playmat|jumbo|autographed?|signature|signed|altered|gold plated|lot|code|crack(?:ed)?|booster|sealed|wants?|offers?|reads?|printing line|flaw|sleeve|damaged|oc|miscut|label error|crease|repack|qualifier|cut|misprint|error|heavy play|HP|heavily played|collection box|two cards)\b|\b\d+\s*(?:pcs?|cards)\b|(?:^|\s)x\d+\b|\b[2-9]x\b|[?？]|\bP[.\s-]+S[.\s-]+A\b|\s\+\s/i;
+
+function slabIdentity(title) {
+  const issuers = [...title.matchAll(/\b(PSA|SGC|BGS|CGC|TAG|HGA|ACE|BECKETT)(?=$|[^a-z])/gi)];
+  if (issuers.length > 1) return;
+  if (!issuers.length) {
+    if (/\b(?:b[vcs]g|cert|acegrading|CCG|csg|PCG|B[LGS]S|graded?|grading|slab|ready|s[aeg]c|GMA|PCA|AGS|dot|company|pristine|mint[ -]?10|gem|certified|B[e3]ckett|authenticated)\b|(?:^|\s)\d(?:[.,]5|\s*½)\b/i.test(title)) return;
+    return {grade:null, grader:null};
+  }
+  const [mark] = issuers;
+  const grader = mark[1].toUpperCase().replace("BECKETT","BGS");
+  const suffix = title.slice(mark.index + mark[1].length);
+  const number = suffix.match(/^[\s:-]*(?:(?:grading|grade|mint|near|gem|gemmt|gemmint|mt|nm|pristine|black|label|vg|ex|pr|good|nmmt|exmt|vgex)[ -]+)*(10|[1-9](?:\.5)?)(?![\d.]|[.,]\d|[a-z]|\s*\/)/i)?.[1];
+  if (!number) return;
+  const prefix = /\bpristine\b/i.test(title) ? "Pristine " : /\bblack label\b/i.test(title) ? "Black Label " : "";
+  return {grade:prefix + number, grader};
+}
+
+// Collector numbers can be grades. Demand the printed fraction or a
+// separate number beside an explicit set, then run the existing full
+// issuer, label, edition, language and canonical card checks.
+function dictionary(targets) {
+  return targets.map(raw => {
+    const t = identifyTrend(raw);
+    if (!t || !/^[a-z0-9]+(?:\/[a-z0-9]+)?$/i.test(t.product.number)) throw new Error("Unreviewed product");
+    const [n, total] = t.product.number.split("/");
+    const num = "\\b0*" + n.replace(/^0+/,"") + "\\b";
+    return {id:raw.pokeinvest_id, t, names:t.product.names.map(normalize), sets:t.product.sets.map(normalize),
+      full:total && new RegExp(num + "\\s*[/⁄]\\s*" + total + "\\b","i"),
+      number:new RegExp(num,"i")};
+  });
+}
+
+function identify(sale, date, cards, facts) {
+  const title = sale.title.normalize("NFKC").trim();
+  if (!title || title.length > 220 || unsafe.test(title)) return;
+  const slab = slabIdentity(title);
+  if (!slab) return;
+  const text = normalize(title), row = {...slab, title, platform:"eBay", url:sale.url};
+  const withoutGrade = title.replace(/\b(?:PSA|SGC|BGS|CGC|TAG|HGA|ACE|BECKETT)[\s:-]*(?:(?:grade|gem|mt|mint|pristine|black|label|nm)[ -]+)*\d+(?:\.5)?(?![\d/])/gi," ");
+  let found;
+  for (const {id,t,names,sets,number,full} of cards) {
+    if (t.released > date || !names.some(v => v.length >= 3 && text.includes(v))) continue;
+    if (!full?.test(title) && !(sets.some(n => n.length >= 4 && text.includes(n)) && number.test(withoutGrade))) continue;
+    const label = confirmedGrade(row,t.product.number);
+    if (!label || !facts[t.product.set] || !matches(t,row,label,facts[t.product.set])) continue;
+    if (found) return;
+    found = {key:t.key,id,label};
+  }
+  return found;
+}
+
+function uniqueItems(files, excluded, counts) {
+  const items = new Map(), conflicts = new Set();
+  for (const {params:p,j} of files) {
+    if (p.completed !== "only" || p.best_offer !== 1 || p.item_price !== 1 || p.site !== "US" ||
+        j.ok !== true || j.site !== p.site || j.source !== "ebay" || j.item_price_info?.applied !== true ||
+        j.query !== p.q || j.page !== p.page || j.count !== j.items.length ||
+        j.window.start < p.start || j.window.end > p.end || p.start < "2023-12-22" || p.end > "2024-06-01")
+      throw new Error("Unexpected completed-sales source");
+    for (const s of j.items) {
+      const id = s.item_id, date = s.last_sold?.slice(0,10);
+      if (typeof id !== "string" || !/^[1-9]\d{11}$/.test(id) ||
+          s.url !== "https://www.ebay.com/itm/" + id + "?nordt=true" ||
+          date < j.window.start || date > j.window.end) { conflicts.add(id); continue; }
+      if (excluded.has(id)) { counts.seen++; continue; }
+      const prior = items.get(id);
+      if (prior) {
+        counts.repeats++;
+        if (["title","price","format","last_sold","completed","best_offer","us_sale"].some(k=>s[k]!==prior[k]) ||
+            ["units_sold","total_sales"].some(k=>s[k]!=null && prior[k]!=null && s[k]!==prior[k])) conflicts.add(id);
+        if (prior.units_sold != null) continue;
+      }
+      items.set(id,s);
+    }
+  }
+  counts.conflicts = conflicts.size;
+  for (const id of conflicts) items.delete(id);
+  return items.values();
+}
+
+function amountInCents(s) {
+  if (s.completed !== true || s.us_sale !== true || !["AUCTION","FIXED_PRICE"].includes(s.format) ||
+      s.units_sold !== 1 || s.total_sales !== s.price || s.best_offer !== false || !Number.isFinite(s.price) ||
+      s.price < 1 || s.price > 100000 || Math.abs(s.price*100-Math.round(s.price*100)) > .00001 ||
+      typeof s.title !== "string" || !/^202[34]-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s.last_sold) ||
+      !Number.isFinite(Date.parse(s.last_sold)) || new Date(s.last_sold).toISOString().slice(0,19) !== s.last_sold.slice(0,19)) return;
+  return Math.round(s.price*100);
+}
+
+function median(values) {
+  const n = values.sort((a,b)=>a-b).length;
+  return Math.round((values[(n-1)>>1] + values[n>>1])/2);
+}
+
+export function olderDays({files,blocked,targets,facts,prior}, calendars, curves) {
+  const counts = {seen:0,repeats:0,conflicts:0,amount:0,identity:0,unsupported:0,later:0,extreme:0,isolated:0,tracks:0,dates:0,sales:0};
+  const cards = dictionary(targets);
+  const rows = new Map(calendars.map(r=>[r.key,{...r}]));
+  const active = new Map(curves.map(c=>[c.key,c]));
+  const starts = new Map(prior.map(([key,label,date])=>[key+" "+label,date]));
+  const groups = new Map();
+  for (const sale of uniqueItems(files,new Set(blocked),counts)) {
+    const cents = amountInCents(sale);
+    if (!cents) { counts.amount++; continue; }
+    const date = sale.last_sold.slice(0,10);
+    const hit = identify(sale,date,cards,facts);
+    if (!hit) { counts.identity++; continue; }
+    const {key,id,label} = hit, row = rows.get(daySeriesKey(key)), market = active.get(key);
+    if (row?.id !== id || market?.id !== id || !market.series[label]?.length) { counts.unsupported++; continue; }
+    const track = key+" "+label;
+    const first = [starts.get(track),row.series[label]?.[0]?.[0]].filter(Boolean).sort()[0];
+    if (first && Date.parse(first) - Date.parse(date) < 45*DAY) { counts.later++; continue; }
+    if (!groups.has(track)) groups.set(track,{first,row,label,entries:[]});
+    groups.get(track).entries.push({date,cents});
+  }
+  for (const {first,row,label,entries} of groups.values()) {
+    const byDay = new Map();
+    for (const entry of entries) {
+      const {date,cents} = entry;
+      const peers = entries.filter(e=>e !== entry && Math.abs(Date.parse(e.date)-Date.parse(date)) <= 90*DAY);
+      if (peers.length >= 4) {
+        const mid = median(peers.map(e=>e.cents));
+        if (cents > mid*1.9 || cents*1.9 < mid) { counts.extreme++; continue; }
+      }
+      if (!byDay.has(date)) byDay.set(date,[]);
+      byDay.get(date).push(cents);
+    }
+    if (!byDay.size || !first && byDay.size < 2) { counts.isolated+=byDay.size; continue; }
+    const points = [...byDay].sort(([a],[b])=>a.localeCompare(b)).map(([d,v])=>[d,median(v),v.length]);
+    (row.older ??= {})[label] = points;
+    counts.tracks++;
+    counts.dates += points.length;
+    counts.sales += points.reduce((n,p)=>n+p[2],0);
+  }
+  return {output:[...rows.values()],counts};
+}
+
+async function reviewed(path, expected) {
+  const bytes = await readFile(path);
+  if (createHash("sha256").update(bytes).digest("hex") !== expected) throw new Error("Unreviewed source");
+  return JSON.parse(bytes);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const args = process.argv.slice(2);
+  if (args.length !== 4 || args.some(p=>resolve(p).startsWith(resolve(".")+sep))) throw new Error("Use four private paths outside the checkout");
+  const source = await reviewed(args[0],"a0ba90105df8e6fe5ac0b666a98b33cfac2fd9798b51d0fce6b07fc61c1fc969");
+  const calendars = await reviewed(args[1],"7621ccc22a92e0eaa570aa7e54097a27635e0c57fd8116e7159b78dde8151306");
+  const curves = await reviewed(args[2],"23ac97213ee64ed9f460918f818c14adbaffe98ca48dfe9efe761bb24388b5c1");
+  const {output,counts} = olderDays(source,calendars,curves);
+  await writeFile(args[3],JSON.stringify(output),{flag:"wx",mode:0o600});
+  console.log(counts);
+}

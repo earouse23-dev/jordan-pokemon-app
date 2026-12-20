@@ -10546,7 +10546,7 @@ body[data-ui-theme="mica"] #appShell #detailContent.collection-card .slab-popula
 #detailContent.collection-card .estimate-label { grid-area: 1 / 1; font-size: 20px; font-weight: 590; letter-spacing: -.02em; }
 #detailContent.collection-card .trend-history > :is([data-trend-plot],.guide-sources) { grid-column: 1 / -1; min-width: 0; }
 #detailContent.collection-card .trend-history select { width: auto; max-width: min(50vw,240px); min-height: 44px; }
-#detailContent.collection-card .raw-comparison { display: grid; gap: 18px; }
+#detailContent.collection-card .raw-comparison { display: grid; }
 #detailContent.collection-card [data-guide="EUR"] { --history-stroke: var(--market-alt); }
 #detailContent.collection-card .raw-comparison h3 {
   display: flex;
@@ -10559,8 +10559,110 @@ body[data-ui-theme="mica"] #appShell #detailContent.collection-card .slab-popula
 }
 #detailContent.collection-card .raw-comparison h3 span { color: var(--muted); font-size: 13px; font-weight: 500; }
 #detailContent.collection-card .raw-comparison .market-guide-plot { min-width: 0; }
-#detailContent.collection-card .raw-comparison .reference-chart svg { height: clamp(124px,19vh,205px); }
 #detailContent.collection-card .raw-comparison .reference-chart { margin: 0; }
+/* A separate price rail keeps the plot and the scrubber clear at any width.
+   It sizes to the rendered currency, including increased browser text sizes. */
+#detailContent.collection-card .price-plot {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) max-content;
+  column-gap: .65rem;
+  color: var(--history-stroke);
+  padding-top: .45rem;
+}
+#detailContent.collection-card .price-plot .guide-scale {
+  margin: 0 0 0 4px;
+  container-type: inline-size;
+}
+#detailContent.collection-card .price-plot svg {
+  height: clamp(190px,27svh,294px);
+  overflow: visible;
+}
+#detailContent.collection-card .raw-comparison .price-plot svg {
+  height: clamp(154px,21svh,245px);
+}
+#detailContent.collection-card .price-plot .early-guide { color: inherit; }
+.price-plot .price-ticks, .price-plot .date-ticks {
+  color: var(--muted);
+  font-size: .75rem;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  position: relative;
+  pointer-events: none;
+}
+.price-ticks {
+  display: grid;
+  align-items: start;
+}
+.price-ticks span {
+  grid-area: 1 / 1;
+  position: relative;
+  text-align: right;
+  transform: translateY(-50%);
+}
+#detailContent.collection-card .price-plot .date-ticks {
+  display: block;
+  margin: 0 0 0 4px;
+  border-top: 1px solid var(--line);
+  height: 1.9rem;
+  padding: 0;
+  container-type: inline-size;
+}
+.date-ticks span {
+  position: absolute;
+  top: .55rem;
+  transform: translateX(-50%);
+}
+.date-ticks span:first-of-type:not(:only-of-type) { transform: none; }
+.date-ticks span:last-of-type:not(:only-of-type) { transform: translateX(-100%); }
+.date-ticks i {
+  position: absolute;
+  top: -4px;
+  height: 7px;
+  width: 5px;
+  transform: translateX(-50%) skew(-23deg);
+  border-inline: 1px solid var(--muted);
+  background: var(--paper);
+}
+.date-ticks .wide-tick { display: none; }
+@container (min-width: 35rem) {
+  .date-ticks .wide-tick { display: block; }
+}
+@container (max-width: 14.5rem) {
+  .date-ticks span:not(:first-of-type,:last-of-type) { display: none; }
+}
+.price-plot .guide-scale > i {
+  z-index: 1;
+  background: none;
+  pointer-events: none;
+  border-left: 1px dashed transparent;
+}
+.price-plot .guide-scale > i::after {
+  top: var(--cursor-y);
+  left: -1px;
+  width: 10px;
+  height: 10px;
+}
+.price-plot .guide-scale[data-inspect] > i {
+  border-color: color-mix(in srgb, var(--muted) 68%, transparent);
+}
+.price-plot .guide-scale[data-inspect] > i::after {
+  width: 12px;
+  height: 12px;
+  box-shadow: 0 0 0 4px color-mix(in srgb,currentColor 14%,transparent);
+}
+.price-plot .guide-scale[data-inspect]::before {
+  content: "";
+  position: absolute;
+  inset: var(--cursor-y) 0 auto;
+  border-top: 1px dashed color-mix(in srgb, currentColor 55%, transparent);
+  pointer-events: none;
+}
+#detailContent.collection-card .price-plot .guide-scale:focus-visible {
+  outline-offset: 4px;
+}
+#detailContent.collection-card .raw-comparison { gap: 1.4rem; }
+
 #detailContent.collection-card .raw-comparison .market-guide-value { margin: 4px 0 0; }
 #detailContent.collection-card .market-guide-value b { font-size: 26px; line-height: 1.16; font-weight: 590; }
 
@@ -10759,4 +10861,39 @@ body[data-ui-theme="mica"] #bottomSheet .entry-tools .danger-text {
   }
   body[data-ui-theme="mica"] #appShell #detailContent.collection-card .history-source { margin-bottom: 4px; }
   body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-price .sold-summary { margin: 0; font-size: 12px; }
+}
+
+#detailContent.collection-card .raw-history-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem;
+  margin-block: .75rem;
+  color: var(--muted);
+  font-size: .875rem;
+}
+.raw-history-switch button {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  padding: .5rem .875rem;
+  min-height: 44px;
+  border-radius: 12px;
+}
+.raw-history-switch button[aria-pressed="true"] {
+  border-color: var(--history-stroke);
+  background: color-mix(in srgb, var(--history-stroke) 12%, transparent);
+}
+#detailContent.collection-card .archived-auctions {
+  margin-top: .8rem;
+  border-top: 1px solid var(--line);
+}
+#detailContent.collection-card .archived-auctions summary {
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+  padding-block: .85rem;
+}
+#detailContent.collection-card .archived-auctions small {
+  color: var(--muted);
 }

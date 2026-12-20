@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { auctionHistoryDays, saleDayView, cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath, guideChart, closestGuideDay, historyPeriods, historyCutoff } from "../lib/price-history.js";
+import { historyPriceAxis, historyTimeLabels, historyTimeScale, auctionHistoryDays, saleDayView, cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath, guideChart, closestGuideDay, historyPeriods, historyCutoff } from "../lib/price-history.js";
 
 test("auction days use dated lots, exclude uncertain dates and roll one median per day", () => {
   const lot = {venue:"North",date:"2021-01-14",amount:300000};
@@ -340,4 +340,30 @@ test("raw guides share time positions without manufacturing prices on empty date
   assert.equal(first.high,125);
   assert.equal(second.high,39);
   assert.deepEqual(guideChart(eur.slice(0,1), false, domain).positions, [{x:70,y:20}]);
+});
+
+test("independent archive scales keep bounds, dates and exact prices at every zoom", () => {
+  for(const [a,b] of [[.01,.01],[.07,.09],[2400,2400],[33.12,217.55],[1001001,1001003],[1010,5000]]) {
+    const {min,max,ticks,labels}=historyPriceAxis(a,b,"USD");
+    assert(min<=a && max>b && min>=0);
+    assert(ticks.length >= 3 && ticks.length<=6);
+    assert(ticks.every((v,i)=>v>=min-1e-8 && v<=max+1e-8 && (i===0 || ticks[i-1]<v)));
+    assert.equal(new Set(labels).size,ticks.length);
+  }
+  const days=["2021-01-14","2021-01-15","2025-06-10","2025-06-11","2025-06-20"].map(Date.parse);
+  const {x,breaks,compressed}=historyTimeScale(days);
+  assert.deepEqual(breaks,[2]);
+  assert(compressed && x[0]===0 && x.at(-1)===100 && x[2]-x[1]<10);
+  const ticks=historyTimeLabels(days,x);
+  assert.equal(ticks[0].text,"Jan 2021");
+  assert.equal(ticks.at(-1).text,"Jun 2025");
+  assert.equal(historyTimeScale(days.slice(0,2)).compressed,false);
+  assert.deepEqual(historyTimeScale([]).x,[]);
+  assert.deepEqual(historyTimeScale([days[0]]).x,[50]);
+  const chart=guideChart(days.map((day,i)=>({recordedAt:new Date(day).toISOString().slice(0,10),amount:100+i})),false,null,"USD");
+  assert.equal(chart.positions.length,days.length);
+  assert.equal(chart.paths.length,2);
+  assert.equal(chart.time.compressed,true);
+  assert.equal(chart.positions[0].x,0);
+  assert.equal(chart.positions.at(-1).x,100);
 });

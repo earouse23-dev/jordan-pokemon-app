@@ -22,7 +22,7 @@ import {
   replaceRequiredCapture,
 } from "./lib/grading-capture.js";
 import { normalizeCardImageSource } from "./lib/image-source.js";
-import { auctionHistoryDays, saleDayView, cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath, MAX_SALE_CHART_GAP, guideChart, closestGuideDay, historyPeriods, historyCutoff } from "./lib/price-history.js";
+import { auctionHistoryDays, saleDayView, cardPriceHistoryWindow, displayHistoryCurrency, completedSalePriceHistory, priceTrendPreview, priceTrendPath, MAX_SALE_CHART_GAP, historyPriceAxis, historyTimeScale, historyTimeLabels, guideChart, closestGuideDay, historyPeriods, historyCutoff } from "./lib/price-history.js";
 import {
   money,
   calculateTotals,
@@ -285,6 +285,42 @@ let chartInstance = null;
 // Keep the selected grade and merged history tied to their chart. The base
 // card may represent another copy, especially when reviewing a watch.
 const historyChartContext = new WeakMap();
+// Use a reversible display axis for long, interrupted collections.
+// The chart, pointer selection, tooltips and keyboard use the same sale
+// timestamps. No point is generated in a period without observations.
+const calendarScales = new WeakMap();
+function salesTimeAxis(Chart, canvas, plot, breaks) {
+  if (!breaks.size || plot.length < 3 || !canvas.closest(".collection-card")) return;
+  const days = plot.map(p=>p.x);
+  const scale = historyTimeScale(days,MAX_SALE_CHART_GAP,breaks);
+  if (!scale.compressed) return;
+  if (!Chart.registry.scales.get("saleDates")) {
+    const Linear = Chart.registry.getScale("linear");
+    Chart.register(class SaleDates extends Linear {
+      static id = "saleDates";
+      getPixelForValue(value) {
+        if (value == null) return NaN;
+        const {days,x} = calendarScales.get(this.chart.canvas);
+        return this.getPixelForDecimal(remapDate(value,days,x) / 100);
+      }
+      getValueForPixel(pixel) {
+        const {days,x} = calendarScales.get(this.chart.canvas);
+        return remapDate(this.getDecimalForPixel(pixel)*100,x,days);
+      }
+    });
+  }
+  const {x} = scale;
+  calendarScales.set(canvas,{days,x});
+  const ticks = historyTimeLabels(days,x);
+  return {first:days[0],last:days.at(-1),ticks:new Map(ticks.map(t=>[days[t.i],t]))};
+}
+
+function remapDate(value,from,to) {
+  const i = closestGuideDay(from,value);
+  if (from[i] === value) return to[i];
+  const j = Math.min(from.length-2,Math.max(0,i - (from[i] > value ? 1 : 0)));
+  return to[j] + (value-from[j]) / (from[j+1]-from[j]) * (to[j+1]-to[j]);
+}
 let chartMountVersion = 0;
 let portfolioChartInstance = null;
 let portfolioChartMountVersion = 0;
@@ -2838,9 +2874,9 @@ function readProductGuide(key) {
   return entry.promise;
 }
 
-function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend, {compact, domain, onDate} = {}) {
+function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend, {compact, currency, onDate} = {}) {
   const daily = shown[0].basis === "daily";
-  const { paths, bridges, positions, high, low, gapDays } = guideChart(shown, trend && !daily, domain);
+  const { paths, bridges, positions, high, low, gapDays, axis, time } = guideChart(shown, trend && !daily, null, compact ? currency : null);
   const auction = plot.hasAttribute("data-auction-plot");
   const fill = auction ? "auctionFill" : trend ? "trendFill" : compact ? "guideFill" + label : "guideFill";
   const first = shown[0], last = shown.at(-1);
@@ -2848,8 +2884,7 @@ function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend, {comp
   const snapshot = !!first.snapshot;
   const mixed = archive && (!last.archive || snapshot);
   const date = p => formatDay.format(Date.parse(p.recordedAt));
-  const leftDate = domain ? formatDay.format(domain.start) : date(first);
-  const rightDate = domain ? domain.start !== domain.end ? formatDay.format(domain.end) : "" : first === last ? "" : date(last);
+  const leftDate = date(first), rightDate = first === last ? "" : date(last);
   const price = p => moneyFormat(p.amount);
   const kind = p => daily ? (p.count === 1 ? "1 sale" : "Median · " + p.count + " sales") + (p.venue ? " · " + p.venue : "")
     : trend ? (p.basis === "last" ? "Last sale" : "Median") +
@@ -2866,22 +2901,39 @@ function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend, {comp
     : `<line x1="${p.x}" y1="${p.y}" x2="${p.x}" y2="${p.y+.02}" stroke="currentColor" stroke-width="5" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`).join("");
   const caption = auction ? shown.length + " sale dates" : !mixed && gapDays < 365 && shown.length > 1 ?
     new Intl.NumberFormat("en-US", {style:"percent",signDisplay:"exceptZero",maximumFractionDigits:1}).format(last.amount / first.amount - 1) : "";
+  const scaleMarkup = () => {
+    const y = amount => (axis.max - amount) / (axis.max - axis.min);
+    const labels = historyTimeLabels(shown.map(p => Date.parse(p.recordedAt)),time.x);
+    const dates = labels.map(({text, x, extra}) =>
+      `<span${extra ? ' class="wide-tick"' : ""} style="left:${x}%">${esc(text)}</span>`).join("");
+    const seam = time.breaks.map(i => {
+      const left = positions[i-1].x, width = positions[i].x - left;
+      return width < 3 ? "" : `<i aria-hidden="true" style="left:${left + width / 2}%"></i>`;
+    }).join("");
+    const values = axis.ticks.map((v,i) =>
+      `<span style="top:${100*y(v)}%">${esc(axis.labels[i])}</span>`).join("");
+    const rules = axis.ticks.map(v => "M0," + (40*y(v)).toFixed(3) + "H100").join("");
+    return { values, rules, dates, seam };
+  };
+  const scale = compact && scaleMarkup();
   plot.insertAdjacentHTML("afterbegin", `<div class="market-guide-value"><b></b><span></span></div>
-    <figure class="reference-chart">
-      <div class="guide-scale" role="slider" tabindex="0" aria-label="${esc(label)} ${daily ? "daily sale medians" : trend ? "market estimates" : "daily raw prices"}" aria-valuemin="0" aria-valuemax="${shown.length-1}">
+    <figure class="reference-chart${compact ? " price-plot" : ""}">
+      <div class="guide-scale" role="slider"${compact && time.compressed ? ' aria-description="Long gaps in reporting are shortened. Use arrow keys for exact dates."' : ""} tabindex="0" aria-label="${esc(label)} ${daily ? "daily sale medians" : trend ? "market estimates" : "daily raw prices"}" aria-valuemin="0" aria-valuemax="${shown.length-1}">
         <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
           <defs><linearGradient id="${fill}" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".16"/><stop offset="1" stop-color="currentColor" stop-opacity=".02"/></linearGradient></defs>
-          <path d="M0,3H100M0,20H100M0,37H100" stroke="var(--line)" vector-effect="non-scaling-stroke" fill="none"/>
-          ${!auction && bridges ? `<path d="${bridges}" data-reporting-gaps fill="none" stroke="currentColor" stroke-opacity=".62" stroke-width="1.35" vector-effect="non-scaling-stroke"/>` : ""}
+          <path d="${compact ? scale.rules : "M0,3H100M0,20H100M0,37H100"}" stroke="var(--line)" vector-effect="non-scaling-stroke" fill="none"/>
+          ${!auction && bridges ? `<path d="${bridges}" data-reporting-gaps fill="none" stroke="currentColor" stroke-opacity=".52" ${compact ? 'stroke-dasharray="3 4" stroke-linecap="round"' : ""} stroke-width="1.35" vector-effect="non-scaling-stroke"/>` : ""}
           ${lines}
         </svg>
         <i aria-hidden="true"></i>
-        <span aria-hidden="true">${esc(moneyFormat(high))}</span>
-        ${high === low ? "" : `<span aria-hidden="true">${esc(moneyFormat(low))}</span>`}
+        ${compact ? "" : `<span aria-hidden="true">${esc(moneyFormat(high))}</span>
+        ${high === low ? "" : `<span aria-hidden="true">${esc(moneyFormat(low))}</span>`}`}
       </div>
-      <figcaption><span>${esc(leftDate)}</span>
-        ${mixed && !compact ? '<span class="guide-key"><span>Historical average</span><span>Market price</span></span>' : `<strong>${compact ? "" : esc(caption)}</strong>`}
-        <span>${esc(rightDate)}</span></figcaption>
+      ${compact ? `<div class="price-ticks" aria-hidden="true">${scale.values}</div>
+      <figcaption class="date-ticks">${scale.dates}${scale.seam}</figcaption>` :
+      `<figcaption><span>${esc(leftDate)}</span>
+        ${mixed ? '<span class="guide-key"><span>Historical average</span><span>Market price</span></span>' : `<strong>${esc(caption)}</strong>`}
+        <span>${esc(rightDate)}</span></figcaption>`}
     </figure>
     ${!compact && gapDays ? `<small>Longest gap · ${gapDays.toLocaleString("en-US")} days without a ${auction ? "recorded auction" : daily ? "recorded sale" : "published price"}.${!auction && bridges ? " Lighter lines connect gaps." : ""}</small>` : ""}
     ${trend || compact ? "" : `<p class="guide-sources">Ungraded prices across conditions.
@@ -2893,19 +2945,20 @@ function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend, {comp
   const slider = plot.querySelector(".guide-scale");
   // Reserve enough space for six-figure amounts without shortening the price.
   const digits = Math.max(moneyFormat(high).length, moneyFormat(low).length);
-  if (digits > 8) slider.style.marginRight = (digits * .51 + .75) + "rem";
+  if (!compact && digits > 8) slider.style.marginRight = (digits * .51 + .75) + "rem";
   const cursor = slider.querySelector("i");
   const value = plot.querySelector(".market-guide-value");
   let index;
   function show(i, notify = true) {
     const next = Math.max(0, Math.min(i, shown.length-1));
-    if (index === next && !cursor.hidden && !notify) return;
+    if (index === next && !cursor.hidden && !notify && !slider.hasAttribute("data-inspect")) return;
     index = next;
     cursor.hidden = false;
     const point = shown[index];
     if (notify) onDate?.(point.recordedAt);
     cursor.style.left = positions[index].x + "%";
-    cursor.style.setProperty("--cursor-y", positions[index].y * 2.5 + "%");
+    slider.style.setProperty("--cursor-y", positions[index].y * 2.5 + "%");
+    slider.toggleAttribute("data-inspect", notify);
     value.firstElementChild.textContent = price(point);
     value.lastElementChild.textContent = compact ? date(point) : date(point) + " · " + kind(point);
     slider.setAttribute("aria-valuenow", String(index));
@@ -2949,6 +3002,7 @@ function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend, {comp
     if (byDay.has(day)) return show(byDay.get(day), false);
     // Don't suggest a sale or convert one market's price into the other.
     cursor.hidden = true;
+    slider.removeAttribute("data-inspect");
     value.firstElementChild.textContent = "—";
     value.lastElementChild.textContent = formatDay.format(Date.parse(day));
     slider.setAttribute("aria-valuetext", value.lastElementChild.textContent + ", no recorded price");
@@ -2968,9 +3022,8 @@ function drawRawComparison(body, tracks, view) {
     const cutoff = historyCutoff(view.range);
     const groups = tracks.map(track => ({ ...track,
       points:track.points.filter(p => Date.parse(p.recordedAt) >= cutoff) }));
-    const starts = groups.filter(t => t.points.length).map(t => Date.parse(t.points[0].recordedAt));
-    const ends = groups.filter(t => t.points.length).map(t => Date.parse(t.points.at(-1).recordedAt));
-    const domain = {start:Math.min(...starts), end:Math.max(...ends)};
+    // Each market fits its own published observations. Synchronize the
+    // readout by UTC date only. The same x position may represent different days.
     grid.replaceChildren();
     const cursors = new Map();
     for (const {label, currency, points:shown} of groups) {
@@ -2982,7 +3035,7 @@ function drawRawComparison(body, tracks, view) {
       if (shown.length) {
         const format = new Intl.NumberFormat("en-US", {style:"currency", currency}).format;
         cursors.set(currency, drawGuideChart(section, shown, label, format, day, false, {
-          compact:true, domain, onDate:date => {
+          compact:true, currency, onDate:date => {
             for (const [other, update] of cursors) if (other !== currency) update(date);
           },
         }));
@@ -3038,7 +3091,7 @@ function drawGuideTracks(body, tracks, view, trend = false) {
     }
     if (compact) {
       plot.replaceChildren();
-      drawGuideChart(plot, shown, label, moneyFormat, formatDay, true, { compact:true });
+      drawGuideChart(plot, shown, label, moneyFormat, formatDay, true, { compact:true, currency });
       body.closest("#trendHistory").querySelector(".guide-sources").hidden = false;
       return;
     }
@@ -3254,8 +3307,8 @@ function bindMarketTrend(panel, ref, view) {
       const withArchive = daily && points.some(p=>p.venue === "eBay · PkmnPrices");
       const withIndex = !daily || points.some(p=>!p.venue);
       const link = credit.querySelector("a");
-      link.href = withIndex ? "https://www.pokeinvest.io" : "https://www.pkmnprices.com";
-      link.textContent = withIndex ? "Prices by PokeInvest" : "eBay via PkmnPrices";
+      link.href = withIndex ? "https://www.pokeinvest.io" : withArchive ? "https://www.pkmnprices.com" : "https://compsapi.com";
+      link.textContent = withIndex ? "Prices by PokeInvest" : withArchive ? "eBay via PkmnPrices" : "eBay via CompsAPI";
       caption.textContent = daily ? "Mica daily median of matching sales. May overlap your comps." +
         (withArchive && withIndex ? " Includes archived eBay sales via PkmnPrices." : "") +
         (track === "RAW" ? " Ungraded, across conditions." : points !== result.daily ?
@@ -3433,7 +3486,8 @@ function bindProductGuide(chart, ref, view, onReturn, currentHistory, onDays) {
     sales.insertAdjacentHTML("beforeend", `<div class="history-earlier">
       <button type="button"><span>${esc(hint)}</span>
       <span>View market trend <span aria-hidden="true">→</span></span></button>
-      ${preferDaily && daily.every(p=>p.venue) ? '<a href="https://www.pkmnprices.com" target="_blank" rel="noopener noreferrer">eBay via PkmnPrices</a>' :
+      ${preferDaily && daily.every(p=>p.venue === "eBay · CompsAPI") ? '<a href="https://compsapi.com" target="_blank" rel="noopener noreferrer">eBay via CompsAPI</a>' :
+        preferDaily && daily.every(p=>p.venue) ? '<a href="https://www.pkmnprices.com" target="_blank" rel="noopener noreferrer">eBay via PkmnPrices</a>' :
         '<a href="https://www.pokeinvest.io" target="_blank" rel="noopener noreferrer">Prices by PokeInvest</a>'}</div>`);
     sales.querySelector(".history-earlier button").onclick = () => {
       view.trend.track = ref.track;
@@ -4247,7 +4301,7 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
   const { summary, points, currency } = model;
   const insufficientHistory = points.length < 2 && !model.observations.length;
   const controls = historyRangeControls("cardHistoryRange", "Price history timeframe", periods, model.range);
-  const marketWide = item.cardState === "raw" && history[0]?.summarySource === "pokeinvest";
+  const marketWide = item.cardState === "raw" && ["pokeinvest","compsapi"].includes(history[0]?.summarySource);
   const context = marketWide ? "Ungraded sales across all conditions" :
     item.cardState === "sealed"
       ? "Unopened"
@@ -4280,9 +4334,10 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
   const saleCount = dailySales ? points.reduce((sum, point) => sum + (point.saleCount || 1), 0) : 0;
   const trendLabel = model.rollingPoints ? "14-day median" : model.weeklyPoints ? "Weekly median" : "";
   const historyIncomplete = dailySales ? item.hasMore === true : ["partial", "unavailable", "error"].includes(item.historyStatus);
-  const extraDays = points.filter(point => point.summarySource === "pokeinvest" || point.summarySource === "pkmnprices");
+  const extraDays = points.filter(point => ["pokeinvest","pkmnprices","compsapi"].includes(point.summarySource));
   const attribution = [
     extraDays.some(p=>p.summarySource === "pokeinvest") && '<a href="https://www.pokeinvest.io" target="_blank" rel="noopener noreferrer">Prices by PokeInvest</a>',
+    !compact && extraDays.some(p=>p.summarySource === "compsapi") && '<a href="https://compsapi.com" target="_blank" rel="noopener noreferrer">eBay via CompsAPI</a>',
     !compact && extraDays.some(p=>p.summarySource === "pkmnprices") && '<a href="https://www.pkmnprices.com" target="_blank" rel="noopener noreferrer">eBay via PkmnPrices</a>',
   ].filter(Boolean).join(" · ");
   const salesCoverage = extraDays.length ? `${model.dailyAverage ? "7-day average" : "Daily median"} · ${points.length} sale dates` : saleCount ? `${trendLabel ? trendLabel + " · " : ""}${saleCount} recorded ${saleCount === 1 ? "sale" : "sales"}` : "";
@@ -4301,7 +4356,7 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
     const time = dayOnly ? "" : ` <small>${esc(timeLabel.format(point.x))}</small>`;
     const settlement = point.settledAmount ? ` <small>· ${esc(point.settledAmount)} ${esc(point.settledCurrency)}</small>` : "";
     const native = point.nativeCurrency !== currency ? ` <small>· original ${money(point.nativeAmount, point.nativeCurrency)}</small>` : "";
-    const source = point.summarySource === "pokeinvest" || point.summarySource === "pkmnprices" ?
+    const source = ["pokeinvest","pkmnprices","compsapi"].includes(point.summarySource) ?
       `${point.provider} · daily median · ${point.saleCount} ${point.saleCount === 1 ? "sale" : "sales"}` : point.provider || "Recorded source";
     return `<tr><td>${esc(date)}${time}</td><td>${esc(source)}</td><td><strong>${money(point.amount, currency)}</strong>${settlement}${native}</td></tr>`;
   }).join("");
@@ -4401,7 +4456,8 @@ const historyChartCursor = {
     status.setAttribute("role", "status");
     canvas.after(status);
     canvas.tabIndex = 0;
-    canvas.setAttribute("aria-description", "Use the left and right arrows to inspect dates. Home and End jump to the first and last values.");
+    canvas.setAttribute("aria-description", (calendarScales.has(canvas) ? "Breaks mark shortened gaps without recorded sales. " : "") +
+      "Use the left and right arrows to inspect dates. Home and End jump to the first and last values.");
     const dismiss = event => {
       if ((event.type === "keydown" && event.key !== "Escape") ||
           (event.type === "pointerdown" && event.target === canvas)) return;
@@ -4622,6 +4678,8 @@ async function mountPriceChart(item, history = historyForItem(item)) {
   const trendLabel = model.dailyAverage ? "7-day average" : model.rollingPoints ? "14-day median" : "Weekly median";
   const data = [];
   const breaks = new Set(model.intervals.map(interval => interval.rightIndex));
+  const compact = !!canvas.closest(".collection-card");
+  let calendar;
   for (const [index, point] of plot.entries()) {
     const previous = plot[index - 1], next = plot[index + 1];
     const gapBefore = breaks.has(index);
@@ -4639,6 +4697,7 @@ async function mountPriceChart(item, history = historyForItem(item)) {
       ctx.lineWidth = 1.75;
       ctx.strokeStyle = accent;
       ctx.globalAlpha = 0.55;
+      if (compact && model.intervals.some(gap => gap.days >= 180)) ctx.setLineDash([3,4]);
       ctx.beginPath();
       for (const i of breaks) {
         const a = plot[i - 1], b = plot[i];
@@ -4646,6 +4705,23 @@ async function mountPriceChart(item, history = historyForItem(item)) {
         ctx.lineTo(scales.x.getPixelForValue(b.x), scales.y.getPixelForValue(b.amount));
       }
       ctx.stroke();
+      if (calendar) {
+        ctx.setLineDash([]);
+        ctx.strokeStyle = muted;
+        ctx.lineWidth = 1.25;
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        for (const i of breaks) {
+          const left = scales.x.getPixelForValue(plot[i-1].x), right = scales.x.getPixelForValue(plot[i].x);
+          if (right-left < 9) continue;
+          for (const shift of [-2,2]) {
+            const x = (left+right)/2+shift, y = scales.y.bottom;
+            ctx.moveTo(x-1.5,y+3);
+            ctx.lineTo(x+1.5,y-3);
+          }
+        }
+        ctx.stroke();
+      }
       ctx.restore();
     },
   };
@@ -4696,6 +4772,9 @@ async function mountPriceChart(item, history = historyForItem(item)) {
     return;
   }
   if (version !== chartMountVersion || !canvas.isConnected) return;
+  calendarScales.delete(canvas);
+  calendar = dailySales && model.range === "all" && salesTimeAxis(Chart,canvas,plot,breaks);
+  const rail = compact ? historyPriceAxis(low,high,model.currency) : null;
   const dateLabel = (value, detailed = false) =>
     new Date(Number(value)).toLocaleString("en-US", {
       timeZone: "UTC",
@@ -4751,10 +4830,13 @@ async function mountPriceChart(item, history = historyForItem(item)) {
       },
       scales: {
         x: {
-          type: "linear",
-          min: model.start,
-          max: model.end,
-          afterBuildTicks: historyDateTicks,
+          type: calendar ? "saleDates" : "linear",
+          min: calendar ? calendar.first : model.start,
+          max: calendar ? calendar.last : model.end,
+          afterBuildTicks: calendar ? scale => {
+            scale.ticks = [...calendar.ticks].filter(([,tick]) =>
+              !tick.extra || scale.chart.width >= 680).map(([value])=>({value}));
+          } : historyDateTicks,
           grid: { display: false },
           border: { display: false },
           ticks: {
@@ -4763,24 +4845,24 @@ async function mountPriceChart(item, history = historyForItem(item)) {
             padding: 6,
             align: "inner",
             maxRotation: 0,
-            callback: (value) => dateLabel(value),
+            callback: value => calendar ? calendar.ticks.get(value)?.text : dateLabel(value),
             font: { size: 12, family: "-apple-system, BlinkMacSystemFont, system-ui, sans-serif" },
           },
         },
         y: {
           position: "right",
-          afterBuildTicks: historyPriceTicks,
-          min: Math.max(0, low - padding),
-          max: high + padding,
+          afterBuildTicks: rail ? scale => { scale.ticks = rail.ticks.map(value=>({value})); } : historyPriceTicks,
+          min: rail ? rail.min : Math.max(0, low - padding),
+          max: rail ? rail.max : high + padding,
           border: { display: false },
           ticks: {
             maxTicksLimit: 4,
             autoSkip: false,
             includeBounds: false,
-            display: ({ chart }) => chart.width >= 650,
+            display: ({ chart }) => compact || chart.width >= 650,
             color: muted,
             padding: 4,
-            callback: value => new Intl.NumberFormat("en-US", { style: "currency", currency: model.currency, notation: "compact", maximumFractionDigits: 2 }).format(value),
+            callback: value => rail ? rail.labels[rail.ticks.indexOf(value)] : new Intl.NumberFormat("en-US", { style: "currency", currency: model.currency, notation: "compact", maximumFractionDigits: 2 }).format(value),
             font: { size: 12, family: "-apple-system, BlinkMacSystemFont, system-ui, sans-serif" },
           },
           grid: { color: line, drawTicks: false, lineWidth: 0.5 },
@@ -11558,8 +11640,12 @@ function renderDetail() {
   const historyView = activeHistory?.key === chartKey ? activeHistory :
     { key:chartKey, source:"selection", range:"all", trend:{range:"all"} };
   const guide = guideAvailable ? `<details class="cardmarket-guide" data-detail-tool="cardmarket-guide"><summary>Cardmarket ungraded guide</summary><div data-guide-body>Loading guide…</div><a href="https://www.cardmarket.com/en/Pokemon/Data/Price-Guide" target="_blank" rel="noopener noreferrer">Cardmarket price guide</a></details>` : "";
-  const auctions = !collectionCard && !sealed && !confirmWatch && !confirmSaved && auctionReference(baseItem, context, printing);
+  const auctions = !sealed && !confirmWatch && !confirmSaved && auctionReference(baseItem, context, printing);
   const auctionDays = auctions ? auctionHistoryDays(auctions.results) : [];
+  const longAuctions = collectionCard && auctionDays.length >= 2 &&
+    Date.parse(auctionDays.at(-1).recordedAt) - Date.parse(auctionDays[0].recordedAt) >= 365 * guideDay;
+  const rawSwitch = collectionCard && productReference?.track === "RAW" &&
+    valuationItem.currency === "USD" && context.cardState === "raw" && detailHistory.length >= 2;
   const listingTitle = sealed ? item.name : cardListingTitle(item, printing, context);
   const nameAt = listingTitle.indexOf(item.name);
   const scan = state.detailScanDraft;
@@ -11641,6 +11727,13 @@ function renderDetail() {
       <div id="selectedHistory">${confirmWatch ? "" : savedHistoryOnly
       ? `<div id="cardPriceHistory" class="saved-history-note" role="status">${historyFailed ? 'Saved price · History offline<button type="button" id="retrySavedHistory">Retry history</button>' : "Loading price history…"}</div>`
       : renderInteractiveHistory(valuationItem, displayPrice, detailHistory, collectionCard)}
+      ${rawSwitch ? `<div class="raw-history-switch">
+        <button type="button" aria-controls="cardPriceHistory" aria-pressed="false">All raw sales</button>
+        <span role="status"></span></div>` : ""}
+      ${longAuctions ? `<details class="archived-auctions" data-detail-tool="auction-references">
+        <summary>Auction results · ${auctionDays[0].recordedAt.slice(0,4)}–${auctionDays.at(-1).recordedAt.slice(0,4)}</summary>
+        <div class="market-references market-guide-plot" data-auction-plot></div>
+        <small>USD · May include buyer premiums</small></details>` : ""}
       <div class="direct-sale-slot" hidden></div>
       </div>
       ${productReference?.track ? `<div class="market-references trend-history" id="trendHistory" hidden>
@@ -11678,15 +11771,44 @@ function renderDetail() {
     <p class="legal-copy">Prices are estimates.</p>`}`;
   let receiptHistory = detailHistory;
   let archiveDays;
+  let showAllRaw = productReference?.previewRaw;
+  const toggleRaw = detailRoot.querySelector(".raw-history-switch button");
+  if (toggleRaw) toggleRaw.onclick = async () => {
+    if (toggleRaw.getAttribute("aria-busy") === "true") return;
+    const status = toggleRaw.nextElementSibling;
+    if (!archiveDays) {
+      toggleRaw.setAttribute("aria-busy","true");
+      status.textContent = "Loading…";
+      try {
+        const {series} = await historySeries(productReference,"RAW",true,true);
+        if (!toggleRaw.isConnected) return;
+        if (!series || series.daily.length < 2) {
+          status.textContent = series ? "No other history" : "Unavailable · Try again";
+          return;
+        }
+        archiveDays = series.daily;
+      } catch {
+        status.textContent = "Unavailable · Try again";
+        return;
+      } finally {
+        toggleRaw.removeAttribute("aria-busy");
+      }
+    }
+    showAllRaw = !showAllRaw;
+    toggleRaw.setAttribute("aria-pressed",String(showAllRaw));
+    status.textContent = showAllRaw ? "All conditions" : "";
+    state.chartRange = "all";
+    redrawHistory();
+  };
   let mountedWithMarket = false;
   // Both archives arrive independently. Always rebuild from the original
   // transactions so late receipts take precedence on their actual day.
   function redrawHistory() {
-    const raw = productReference?.previewRaw;
-    const next = extendGradedHistory(raw ? [] : receiptHistory, archiveDays);
+    const raw = showAllRaw;
+    const next = !raw && rawSwitch ? receiptHistory : extendGradedHistory(raw ? [] : receiptHistory, archiveDays);
     const root = detailRoot.querySelector("#cardPriceHistory");
     if (!root || next === detailHistory || (raw && next.length < 2)) return;
-    if (raw) detailRoot.querySelector('[data-history-source="selection"]').textContent = "All raw sales";
+    if (raw || rawSwitch) detailRoot.querySelector('[data-history-source="selection"]').textContent = raw ? "All raw sales" : "Card prices";
     detailHistory = next;
     const current = document.activeElement;
     const rangeFocus = root.contains(current) && current.closest("#cardHistoryRange") && current.getAttribute("aria-label");
@@ -11770,7 +11892,7 @@ function renderDetail() {
       if (!section.open || auctionPlot.firstChild) return;
       const date = new Intl.DateTimeFormat("en-US",{month:"short",day:"numeric",year:"numeric",timeZone:"UTC"});
       drawGuideChart(auctionPlot, auctionDays, `${auctionGrade(auctions, context)} auctions`,
-        amount => money(amount, "USD"), date, true);
+        amount => money(amount, "USD"), date, true, { compact:collectionCard, currency:"USD" });
     });
   }
   detailRoot.querySelectorAll("details[data-detail-tool]").forEach((tool) => {
@@ -19189,11 +19311,14 @@ function openInfo(kind) {
   }[kind];
   const credits = kind === "sources" ? `<div class="market-credits">
     <a href="https://www.cardcorpus.com/docs/prices" target="_blank" rel="noopener noreferrer">CardCorpus · Card data and price guides</a>
-    <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">Adapted under CC BY 4.0</a>
     <a href="https://github.com/tcgdex/price-history" target="_blank" rel="noopener noreferrer">TCGdex · Daily prices</a>
     <a href="https://github.com/wjsutton/pokemon_tcg_stockmarket" target="_blank" rel="noopener noreferrer">Will Sutton · 2021 prices</a>
     <a href="https://github.com/wjsutton/top_pkmn_tcg" target="_blank" rel="noopener noreferrer">Will Sutton · May 2021 prices</a>
     <a href="https://www.pkmnprices.com" target="_blank" rel="noopener noreferrer">PkmnPrices · eBay sales</a>
+    <a href="https://compsapi.com" target="_blank" rel="noopener noreferrer">CompsAPI · Historical eBay sales</a>
+    <a href="https://cardtrack.com/data/top-100" target="_blank" rel="noopener noreferrer">CardTrack · Selected auction results</a>
+    <a href="https://cardtrack.com/data/record-sales" target="_blank" rel="noopener noreferrer">CardTrack · Record sales</a>
+    <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">Guides and auctions adapted under CC BY 4.0</a>
     <a href="https://www.pokeinvest.io" target="_blank" rel="noopener noreferrer">Prices by PokeInvest</a>
   </div>` : "";
   openSheet(
