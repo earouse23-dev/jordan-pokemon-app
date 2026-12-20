@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=144";
+const appUrl = "/app.js?v=145";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -30,7 +30,7 @@ test.beforeAll(async () => {
 });
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=144", (route) =>
+  await page.route("**/app.js?v=145", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -120,14 +120,10 @@ test("card details preserve uncertainty and keyboard-open tools across refreshes
     "Older matching price",
   );
   await expect(page.locator(".market-hero")).toContainText("$125");
-  await expect(page.locator(".owned-banner")).toContainText(
-    "Current price unavailable",
-  );
-  await expect(page.locator('[data-detail-tool="grading"]')).toHaveCount(0);
-  for (const tool of ["prices", "purchases", "attachments"]) {
-    await expect(
-      page.locator(`[data-detail-tool="${tool}"]`),
-    ).not.toHaveAttribute("open", "");
+  await expect(page.locator(".detail-performance strong")).toHaveText("—");
+  await expect(page.locator(".owned-banner,#detailMoreToolsButton,.identity-details")).toHaveCount(0);
+  for (const tool of ["grading", "prices", "purchases", "attachments"]) {
+    await expect(page.locator(`[data-detail-tool="${tool}"]`)).toHaveCount(0);
   }
   const screenshotPath = testInfo.outputPath("card-detail-collapsed.png");
   await page.screenshot({ fullPage: true, path: screenshotPath });
@@ -135,29 +131,21 @@ test("card details preserve uncertainty and keyboard-open tools across refreshes
     path: screenshotPath,
     contentType: "image/png",
   });
-  await page.getByRole("button", {name:"More options",exact:true}).click();
-  const prices = page.locator('[data-detail-tool="prices"]');
+  const prices = page.locator('[data-detail-tool="valuation-context"]');
   await prices.locator(":scope > summary").focus();
   await page.keyboard.press("Enter");
   await expect(prices).toHaveAttribute("open", "");
-  await expect(
-    page.getByRole("heading", { name: "Matching prices", exact: true }),
-  ).toBeVisible();
+  await expect(page.locator("#detailValuationState")).toBeVisible();
   await page.evaluate(
     async (url) => (await import(url)).renderDetail(),
     appUrl,
   );
   await expect(prices).toHaveAttribute("open", "");
-  const purchases = page.locator('[data-detail-tool="purchases"]');
-  await purchases.locator("summary").click();
+  await page.locator("#editCopyButton").press("Enter");
   await expect(page.locator("#recordSaleButton")).toBeVisible();
-  await expect(purchases).toContainText(
-    "excluded from current value and profit",
-  );
-  await expect(purchases).toContainText(
-    "Needs the amount you paid and a current market price",
-  );
+  await expect(page.locator("#editNotes")).toBeVisible();
   await assertFits(page);
+  await page.locator("#editCancel").click();
   // A different card must not inherit the previous card's expanded tools.
   await page.evaluate(async (url) => {
     const { state, renderDetail } = await import(url);
@@ -166,7 +154,7 @@ test("card details preserve uncertainty and keyboard-open tools across refreshes
     renderDetail();
   }, appUrl);
   await expect(prices).not.toHaveAttribute("open", "");
-  await expect(purchases).not.toHaveAttribute("open", "");
+  await expect(page.locator("#positionEditForm")).toBeHidden();
 });
 
 test("price retry and active grading controls stay reachable outside collapsed tools", async ({
@@ -210,9 +198,9 @@ test("price retry and active grading controls stay reachable outside collapsed t
   await expect(page.locator("#detailContent")).not.toContainText(
     "provider-secret-diagnostic",
   );
-  await page.locator('[data-detail-tool="purchases"] > summary').click();
+  await page.locator("#editCopyButton").click();
   await expect(page.locator("#recordSaleButton")).toHaveCount(0);
-  await expect(page.locator("#recordPurchaseButton")).toBeDisabled();
+  await expect(page.locator("#recordPurchaseButton")).toHaveCount(0);
   await expect(page.locator("#gradingInventoryLock")).toBeVisible();
   await assertFits(page);
 });
@@ -263,7 +251,7 @@ test("attachment upload recovers from an asynchronous failure and accepts the sa
         ),
       }),
   );
-  await page.getByRole("button", {name:"More options",exact:true}).click();
+  await page.locator("#editCopyButton").click();
   const attachments = page.locator('[data-detail-tool="attachments"]');
   await attachments.locator("summary").click();
   const input = page.locator("#collectionAttachmentInput");

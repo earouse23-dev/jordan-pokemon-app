@@ -127,7 +127,7 @@ test("MICA Price requires three independent recent exact sales and never counts 
   const mica = micaSlabPrice([],exact,options);
   assert.equal(mica.sales,3);
   assert.equal(mica.markets,2);
-  assert.equal(mica.amount,15.99);
+  assert.equal(mica.amount,15.66); // ($9.99 + $21.00 + $15.99) / 3
   assert.equal(micaSlabPrice([],{...exact,qualifier:"OC"},options),null);
   assert.equal(micaSlabPrice([],{...exact,currency:"EUR"},options),null);
   assert.equal(micaSlabPrice([],exact,{...options,now:now+32*86400000}),null);
@@ -323,7 +323,7 @@ test("an exact PkmnPrices eBay comp and two independent graded receipts can form
   const estimate = micaSlabPrice([ebay],card,options);
   assert.equal(estimate?.sales,3);
   assert.equal(estimate.markets,3);
-  assert.equal(estimate.amount,17);
+  assert.equal(estimate.amount,16); // ($9.99 + $21.00 + $17.00) / 3
   assert.equal(micaSlabPrice([],card,options),null);
   assert.equal(micaSlabPrice([ebay],{...card,grade:"10"},options),null);
   assert.equal(micaSlabPrice([ebay],card,{...options,marketSales:[marketSales[0],marketSales[0]]}),null);

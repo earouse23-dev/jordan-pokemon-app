@@ -190,3 +190,11 @@ The [PokeInvest MCP service](https://www.pokeinvest.io/pokemon-card-mcp-server) 
 4. Verify the reviewed daily output (`a446c05d66506857b1b9f13fc128bd1b25823e2e416390bf9cac54ba0b9b963d`) and signed supplement (`89b578616359edbe5e9d3070b562455dc5650b7052bed86ec7ef500d7a7d5476`) before insertion. Validate every track, conflicting offers in both orders, stale keys and private access. Replaying either insert must add zero rows.
 
 Of 5,398 graded series in the daily source, 1,762 span a year, 571 span three years and 94 span five years. None of those 94 yet has sales in 30 separate months. The earliest individual sale was December 13, 2020. The 562 raw series have 61, seven and zero respectively. Longer raw guide coverage is a separate measure. Market estimates, historical sales, public receipts and auction references can overlap and must remain distinct.
+
+## Saved card results · 2026-12-19
+
+On an owned single, Mica Price uses the arithmetic mean of up to seven distinct, verified, exact-grade sales. Match the printing, language, grading company, grade, qualifier and currency before sorting newest first. Ties use a stable transaction ID. Keep the existing minimum of three eligible sales in 90 days, including one in the last 30. Round once after averaging integer cents. A reported sale, a raw market quote and a grade estimate retain their own labels. None substitutes for seven individual transactions.
+
+The selected holding's return uses that value when available. Selecting another condition, grade or currency for research preserves the saved copy. This change does not rewrite the collection ledger, portfolio snapshots, watchers or costs. Management actions are in Edit. Single-day records, estimates and the two raw guide histories use separate series. TCGplayer is USD and Cardmarket is EUR, with a shared date scale and separate value scales. Keep required provider credits only on views that use those data.
+
+The collector view omits evidence dumps and purchase tables. Confirm that a matching sold search opens on eBay, that the grade table distinguishes zero from missing and that the chart remains operable by keyboard. See the collection scenarios in tests/browser/price-evidence.spec.js and tests/browser/physical-copies.spec.js.

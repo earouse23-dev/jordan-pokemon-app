@@ -534,16 +534,21 @@ test("same-time sales select the same observation for current value and chronolo
   }
 });
 
-test("MICA Price needs recent exact transactions and keeps all ties on the seventh sale day", async () => {
+test("MICA Price needs recent exact transactions and breaks ties deterministically at seven sales", async () => {
   const { micaSlabPrice } = await import("../lib/pricing.js");
   const rows = Array.from({length: 8}, (_, index) => sale(5000 + index, 100 + index, "2026-09-20", { saleType: "auction" }));
   const rowsWithNoise = [...rows, rows[0], sale(5010, 5000, "2026-09-01", {saleType: "fixed_price"}),
     sale(5011, 9000), sale(5012, 10000, "2026-09-22", { grade: "9", saleType: "auction" })];
   const result = micaSlabPrice(rowsWithNoise, context, options);
-  assert.equal(result.sales, 8);
-  assert.deepEqual(result.supportingSales.map(row => row.amount), rows.map(row => row.amount));
+  assert.equal(result.sales, 7);
+  assert.deepEqual(result.supportingSales.map(row => row.amount), rows.slice(0, 7).map(row => row.amount));
   assert.ok(result.supportingSales.every(row => row.soldAt.startsWith("2026-09-20") && row.currency === "USD"));
-  assert.ok(result.amount >= 103 && result.amount <= 104);
+  assert.equal(result.amount, 103);
+  const newer = sale(5013, 174.44, "2026-09-21", {saleType: "auction"});
+  const mean = micaSlabPrice([...rowsWithNoise, newer], context, options);
+  assert.equal(mean.sales, 7);
+  assert.equal(mean.amount, 112.78);
+  assert.equal(mean.supportingSales[0].amount, 174.44);
   assert.deepEqual(result, micaSlabPrice(rowsWithNoise.reverse(), context, options));
   assert.equal(micaSlabPrice([rows[0], rows[0], rows[1]], context, options), null);
   assert.equal(micaSlabPrice(rows, context, { ...options, now: Date.parse("2026-11-05") }), null);

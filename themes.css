@@ -10303,3 +10303,449 @@ body[data-ui-theme="mica"][data-motion="reduce"] :is(#bottomSheet,.auth-dialog,.
 body[data-ui-theme="mica"][data-motion="reduce"] :is(#appShell,#authGate,#bottomSheet,#onboardingDialog,.auth-dialog) :is(button,a,input,select,textarea,summary) {
   transition: none;
 }
+
+/* Saved singles. Value, return and grade count stay together above the chart. */
+#detailContent.collection-card {
+  --metric-gap: clamp(10px, 1.4vw, 18px);
+  --market-alt: #4266af;
+  font-variant-numeric: tabular-nums;
+}
+body[data-appearance="dark"] #detailContent.collection-card { --market-alt: #97bde9; }
+#detailContent.collection-card .detail-identity-content > :is(.collection-results,.copy-navigation) {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+#detailContent.collection-card .detail-title-block [data-detail-tool="valuation-context"] {
+  border: 0;
+  padding: 0;
+  margin: 6px 0 0;
+  min-width: 0;
+}
+#detailContent.collection-card .detail-title-block summary {
+  color: var(--pine);
+  width: fit-content;
+  display: inline-flex;
+  gap: 10px;
+  align-items: center;
+  background: var(--mint);
+  border-radius: 9px;
+  padding: 6px 11px;
+  line-height: 20px;
+  font-size: 14px;
+  font-weight: 600;
+}
+#detailContent.collection-card .detail-title-block summary::after { margin: 0 2px; }
+#detailContent.collection-card .detail-title-block .valuation-context { color: var(--ink); background: var(--paper); padding: 14px; border-radius: 12px; }
+#detailContent.collection-card .detail-title-block .valuation-context-controls { grid-template-columns: repeat(auto-fit,minmax(min(135px,100%),1fr)); }
+
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-identity-content > .collection-price {
+  display: grid;
+  gap: 2px 12px;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  padding: 0;
+  margin: 20px 0 0;
+  min-width: 0;
+  color: var(--ink);
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-price > span:first-child,
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results span:first-child {
+  font-size: 14px;
+  font-weight: 530;
+  color: var(--muted);
+  line-height: 1.35;
+}
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-price > strong {
+  display: block;
+  grid-column: 1;
+  color: var(--ink);
+  margin: 0;
+  font-size: clamp(32px, 4.1vw, 56px);
+  line-height: 1.1;
+  font-weight: 620;
+  letter-spacing: -.047em;
+  white-space: nowrap;
+}
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-price:not([data-price-state="ready"]) > strong {
+  font-size: clamp(21px,2vw,26px);
+  white-space: normal;
+}
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-identity-content .collection-price .sold-actions {
+  grid-area: 1 / 2 / 3 / 3;
+  align-self: center;
+  display: flex;
+  flex-wrap: wrap;
+  padding: 0;
+  margin: 0;
+  gap: 8px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-identity-content .collection-price .sold-actions:has(button),
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-price[data-wide="true"] .sold-actions { grid-area: auto / 1 / auto / -1; margin-top: 8px; }
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-identity .collection-price .sold-actions .inline-source-link {
+  min-height: 50px;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 600;
+  border-radius: 14px;
+  padding: 10px 18px;
+  background: var(--mint);
+  color: var(--pine);
+  margin: 0;
+}
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-price .sold-actions .inline-source-link svg { width: 20px; height: 20px; }
+
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results {
+  display: grid;
+  grid-auto-flow: row;
+  grid-template-columns: repeat(auto-fit,minmax(0,1fr));
+  gap: var(--metric-gap);
+  margin-top: 19px;
+}
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results:has(.slab-population) { grid-template-columns: repeat(2,minmax(0,1fr)); }
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results > :is(.detail-performance,.slab-population) {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border-radius: 16px;
+  color: var(--ink);
+  box-shadow: var(--surface-shadow);
+}
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results .detail-performance,
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results .slab-population > button,
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results .slab-population:not(:has(> button)) {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+  justify-content: center;
+  padding: clamp(14px,1.4vw,23px);
+  font: inherit;
+  line-height: 1.25;
+  min-height: 106px;
+  text-align: left;
+}
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results .slab-population > button {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  border: none;
+  color: inherit;
+  background: transparent;
+}
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .slab-population .detail-section-head { width: 100%; flex-wrap: wrap; gap: 4px; margin: 0; }
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .slab-population .detail-section-head h2 { font-size: 14px; color: var(--muted); }
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results strong {
+  display: block;
+  font-size: clamp(27px,2.75vw,40px);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -.035em;
+}
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-performance strong[data-wide="true"] {
+  font-size: clamp(17px,4.9vw,26px);
+  overflow-wrap: anywhere;
+}
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-performance span:last-child { overflow-wrap: anywhere; }
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-performance[data-direction="up"] strong { color: var(--gain); }
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-performance[data-direction="down"] strong { color: var(--loss); }
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results span:last-child { font-size: 14px; font-weight: 480; line-height: 1.4; }
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .slab-population button > span:last-child {
+  color: var(--pine);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 570;
+}
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .slab-population button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.65; }
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .slab-population button[aria-expanded="true"] svg { transform: rotate(180deg); }
+#populationGrades { grid-column: 1 / -1; }
+#populationGrades table, #populationGrades tbody { display: block; width: 100%; }
+#populationGrades tbody { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 3px 10px; }
+#populationGrades tr { display: flex; justify-content: space-between; gap: 6px; padding: 10px; border-bottom: 1px solid var(--line); }
+#populationGrades th { font-size: 14px; font-weight: 460; text-align: left; color: var(--muted); overflow-wrap: anywhere; }
+#populationGrades tr[aria-current] { color: var(--pine); background: var(--mint); border-color: transparent; border-radius: 7px; }
+#populationGrades tr[aria-current] th { color: inherit; }
+#populationGrades td { font-size: 15px; font-weight: 590; }
+
+
+#detailContent.collection-card .history-source {
+  gap: 0;
+  justify-content: flex-start;
+  margin-bottom: 14px;
+}
+#detailContent.collection-card .history-source button {
+  padding-inline: clamp(8px,2vw,24px);
+  min-height: 44px;
+  font-size: 15px;
+  white-space: normal;
+  font-weight: 560;
+}
+#detailContent.collection-card .history-source button[aria-pressed="true"] {
+  color: var(--ink);
+  border-color: var(--pine);
+}
+#detailContent.collection-card .chart-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+#detailContent.collection-card [data-history-daily] {
+  padding: 0 4px;
+  border: none;
+  font-size: 14px;
+  min-height: 44px;
+  color: var(--pine);
+  font-weight: 560;
+  background: none;
+}
+#detailContent.collection-card :is(.source-credit,.guide-sources):not([hidden]) {
+  display: block;
+  margin: 8px 0 8px auto;
+  text-align: right;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+#detailContent.collection-card :is(.source-credit,.guide-sources) a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: .17em;
+  text-decoration-color: var(--line-dark);
+  padding-block: 5px;
+}
+#detailContent.collection-card :is(.product-guide,.trend-history) {
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+#detailContent.collection-card .trend-history:not([hidden]) {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+#detailContent.collection-card .trend-history > .market-guide-toolbar { grid-area: 1 / 2; margin: 0; }
+#detailContent.collection-card .estimate-label { grid-area: 1 / 1; font-size: 20px; font-weight: 590; letter-spacing: -.02em; }
+#detailContent.collection-card .trend-history > :is([data-trend-plot],.guide-sources) { grid-column: 1 / -1; min-width: 0; }
+#detailContent.collection-card .trend-history select { width: auto; max-width: min(50vw,240px); min-height: 44px; }
+#detailContent.collection-card .raw-comparison { display: grid; gap: 18px; }
+#detailContent.collection-card [data-guide="EUR"] { --history-stroke: var(--market-alt); }
+#detailContent.collection-card .raw-comparison h3 {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  color: var(--history-stroke);
+  font-weight: 600;
+  font-size: 16px;
+  margin: 0;
+}
+#detailContent.collection-card .raw-comparison h3 span { color: var(--muted); font-size: 13px; font-weight: 500; }
+#detailContent.collection-card .raw-comparison .market-guide-plot { min-width: 0; }
+#detailContent.collection-card .raw-comparison .reference-chart svg { height: clamp(124px,19vh,205px); }
+#detailContent.collection-card .raw-comparison .reference-chart { margin: 0; }
+#detailContent.collection-card .raw-comparison .market-guide-value { margin: 4px 0 0; }
+#detailContent.collection-card .market-guide-value b { font-size: 26px; line-height: 1.16; font-weight: 590; }
+
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .copy-navigation {
+  display: grid;
+  grid-template-columns: 44px minmax(0,1fr) 44px;
+  padding: 0;
+  border: 0;
+  align-items: stretch;
+  gap: 6px;
+  margin: 14px 0 0;
+  background: none;
+}
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .copy-navigation .copy-facts {
+  display: flex;
+  overflow-x: auto;
+  gap: 6px;
+  margin: 0;
+  padding: 3px;
+  text-align: left;
+}
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .copy-navigation button {
+  padding: 6px 9px;
+  font-size: 14px;
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .copy-navigation > button { font-size: 22px; }
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .copy-navigation [aria-current="true"] { background: var(--mint); color: var(--pine); border-color: var(--pine); }
+body[data-ui-theme="mica"] #appShell #detailContent.collection-card .copy-navigation [data-copy-id] span { display: block; font-size: 12px; }
+body[data-ui-theme="mica"] #bottomSheet .entry-tools {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+body[data-ui-theme="mica"] #bottomSheet :is(.entry-tools,.entry-operations) { display: grid; gap: 10px; min-width: 0; }
+body[data-ui-theme="mica"] #bottomSheet .entry-tools summary { cursor: pointer; min-height: 44px; padding-block: 12px; color: var(--ink); }
+body[data-ui-theme="mica"] #bottomSheet .entry-tools details > button { width: 100%; margin-bottom: 8px; }
+body[data-ui-theme="mica"] #bottomSheet .entry-tools .transaction-list > * { color: var(--ink); background: var(--paper); border-color: var(--line); }
+
+@media (max-width: 759px) {
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-identity { --art-offset: calc(clamp(84px,26vw,150px) + clamp(12px,3.8vw,24px)); row-gap: 14px; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-title-block [data-detail-tool="valuation-context"] { margin-top: 6px; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-title-block summary {
+    color: var(--scene-text,#edf9f3);
+    background: var(--badge-fill,#315647);
+    padding: 6px 9px;
+    font-size: 13px;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-identity:has([data-detail-tool="valuation-context"][open]) .detail-image { align-self: start; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-title-block .valuation-context {
+    margin: 14px 0 0 calc(14px - var(--art-offset));
+    width: auto;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-identity-content > .collection-price { margin: 0; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-price > strong { font-size: clamp(28px,8.8vw,44px); }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-identity .collection-price .sold-actions .inline-source-link {
+    padding: 10px clamp(10px,3vw,16px);
+    font-size: 15px;
+    height: 48px;
+    min-height: 48px;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results, body[data-ui-theme="mica"] #appShell #detailContent.collection-card .copy-navigation { margin-top: 0; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results strong { font-size: clamp(25px,7.35vw,32px); }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .history-source { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; margin-bottom: 10px; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .history-source button { padding-inline: 1px; font-size: clamp(12px,3.55vw,15px); }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .chart-wrap { height: clamp(184px,28dvh,266px); min-height: 180px; }
+}
+@media (min-width: 365px) and (max-width: 540px) {
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .history-chart-head > div:first-child { display: block; min-width: 0; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .history-chart-head .history-period-change, body[data-ui-theme="mica"] #appShell #detailContent.collection-card .history-chart-head .history-period-change strong { font-size: 13px; margin-top: 3px; line-height: 1.4; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .history-chart-head h2 { font-size: 18px; }
+}
+@media (max-width: 370px) {
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-price > span:first-child,
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results span { font-size: 13px; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results .detail-performance, body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results .slab-population > button { padding: 9px; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results span:first-child,
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results span:last-child { font-size: clamp(12px,3.65vw,13px); }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .slab-population button > span:last-child { gap: 2px; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-identity .collection-price .sold-actions .inline-source-link { font-size: 14px; padding: 10px; gap: 5px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) #populationGrades:not([hidden]) { animation: grades-in .18s var(--settle); }
+  body[data-ui-theme="mica"]:not([data-motion="reduce"]) .slab-population button svg { transition: transform .18s var(--settle); }
+}
+@keyframes grades-in { from { opacity: 0; transform: translateY(-4px); } }
+
+
+#detailContent.collection-card .trend-history > [data-trend-plot] { display: block; }
+#detailContent.collection-card .trend-history .market-guide-toolbar { min-width: 0; }
+#detailContent.collection-card .trend-history .market-guide-toolbar:has(#trendHistoryRange) { justify-content: start; }
+#detailContent.collection-card .trend-history .market-guide-toolbar label { width: auto; }
+#detailContent.collection-card .valuation-context :is(select,input) {
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line-dark);
+  border-radius: 10px;
+  height: 46px;
+  width: 100%;
+  min-width: 0;
+  padding-inline: 10px;
+  font-size: 16px;
+}
+#detailContent.collection-card .valuation-context > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+#detailContent.collection-card .valuation-context > div:first-child span { font-size: 16px; color: var(--ink); font-weight: 570; }
+body[data-ui-theme="mica"] #bottomSheet .entry-tools .danger-text {
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 550;
+  text-align: left;
+  border: none;
+  padding: 8px 0;
+  background: none;
+  color: var(--loss);
+}
+@media (max-width:1023px) {
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-navigation {
+    gap: 8px;
+    margin: 0 0 12px;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-navigation .owned-actions {
+    display: flex;
+    position: static;
+    margin: 0 0 0 auto;
+    flex-flow: row nowrap;
+    width: auto;
+    max-width: none;
+    flex: 0 0 auto;
+    gap: 8px;
+    padding: 0;
+    background: none;
+    border: 0;
+    box-shadow: none;
+    backdrop-filter: none;
+    transform: none;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-navigation .owned-actions button:not(.favorite-heart) {
+    flex: 0 0 auto;
+    width: auto;
+    padding: 0 12px;
+    min-height: 44px;
+    border-radius: 12px;
+    font-size: 14px;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-navigation .owned-actions #editCopyButton { min-width: 54px; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-navigation .detail-back { min-width: 44px; justify-content: center; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-navigation .detail-back svg { width: 21px; height: 21px; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-navigation #scanNextFromResult { margin-left: 0; }
+}
+@media (max-width:530px) {
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-navigation #scanNextFromResult span,
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-navigation #detailBack span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-navigation #detailBack { justify-content: start; }
+}
+@media (max-width:365px) {
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-navigation, body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-navigation .owned-actions { gap: 4px; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-navigation .owned-actions button:not(.favorite-heart) { padding: 0 8px; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-navigation #scanNextFromResult { padding-inline: 0; width: 44px; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-navigation .owned-actions #editCopyButton { min-width: 46px; }
+}
+
+@media (max-width: 759px) {
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card:has(.market-hero) .chart-wrap { min-height: 260px; }
+}
+#detailContent.collection-card .quote-conversion:empty { display: none; }
+
+@media (max-width: 759px) and (max-height: 720px) {
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-navigation { margin-bottom: 6px; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-identity { --art-offset: 102px; row-gap: 6px; margin-bottom: 4px; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-identity .detail-image, body[data-ui-theme="mica"] #appShell #detailContent.collection-card .detail-identity .detail-title-block { padding-block: 8px; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results .detail-performance,
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results .slab-population > button,
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-results .slab-population:not(:has(> button)) {
+    min-height: 88px;
+    padding-block: 8px;
+    gap: 2px;
+  }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .history-source { margin-bottom: 4px; }
+  body[data-ui-theme="mica"] #appShell #detailContent.collection-card .collection-price .sold-summary { margin: 0; font-size: 12px; }
+}

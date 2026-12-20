@@ -3,7 +3,7 @@ import { build } from "esbuild";
 import { readFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
-const appUrl = "/app.js?v=144";
+const appUrl = "/app.js?v=145";
 const ownerA = "11111111-1111-4111-8111-111111111111";
 const ownerB = "22222222-2222-4222-8222-222222222222";
 const copyId = "44444444-4444-4444-8444-444444444444";
@@ -422,13 +422,17 @@ test("native manual collector loop: secure login, interrupted graded form, save,
     const app = await import(url);
     app.openCardDetail(app.state.items[0], true);
   }, appUrl);
-  await expect(page.locator("#view-detail")).toContainText("000007");
+  await page.locator("#editCopyButton").click();
+  await expect(page.locator("#editCertification")).toHaveValue("000007");
+  await page.locator("#editCancel").click();
   await page.evaluate(async (url) => {
     const app = await import(url);
     await app.applySession({ ...app.state.session, access_token: `${app.state.session.access_token}x` });
   }, appUrl);
   await expect(page.locator("#view-detail")).toHaveClass(/active/);
-  await expect(page.locator("#view-detail")).toContainText("000007");
+  await page.locator("#editCopyButton").click();
+  await expect(page.locator("#editCertification")).toHaveValue("000007");
+  await page.locator("#editCancel").click();
   await expect
     .poll(() =>
       page.evaluate(
@@ -441,7 +445,7 @@ test("native manual collector loop: secure login, interrupted graded form, save,
   await page.screenshot({
     path: `${evidence}/${info.project.name}-synthetic-native-reopen.png`,
   });
-  await page.locator('details[data-detail-tool="purchases"] > summary').click();
+  await page.locator("#editCopyButton").click();
   await page.locator("#recordSaleButton").click();
   await page.locator("#saleDate").fill("2026-09-25");
   await page.locator("#salePrice").fill("150");

@@ -329,3 +329,15 @@ test("a dense mixed chart averages observed daily medians over seven UTC days, r
   const sparse = {...model,points:model.points.map((point,i)=>({...point,x:start+i*10*86400000}))};
   assert.equal(saleDayView(sparse),sparse);
 });
+
+test("raw guides share time positions without manufacturing prices on empty dates", () => {
+  const domain = {start: Date.parse("2022-02-01"), end: Date.parse("2022-02-11")};
+  const usd = [{recordedAt:"2022-02-01",amount:100}, {recordedAt:"2022-02-08",amount:125}];
+  const eur = [{recordedAt:"2022-02-08",amount:39}, {recordedAt:"2022-02-11",amount:13}];
+  const first = guideChart(usd, false, domain), second = guideChart(eur, false, domain);
+  assert.deepEqual(first.positions.map(p => p.x), [0, 70]);
+  assert.deepEqual(second.positions.map(p => p.x), [70, 100]);
+  assert.equal(first.high,125);
+  assert.equal(second.high,39);
+  assert.deepEqual(guideChart(eur.slice(0,1), false, domain).positions, [{x:70,y:20}]);
+});

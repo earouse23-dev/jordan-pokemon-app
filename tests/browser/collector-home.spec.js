@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=144";
+const appUrl = "/app.js?v=145";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -31,12 +31,12 @@ test.beforeAll(async () => {
   instrumentedApp = result.outputFiles[0].text;
 });
 
-async function openSecondaryTools(page) {
-  if (await page.locator("#detailMoreTools").isHidden()) await page.locator("#detailMoreToolsButton").click();
+async function openEntryEditor(page) {
+  if (await page.locator("#positionEditForm").isHidden()) await page.locator("#editCopyButton").click();
 }
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=144", (route) =>
+  await page.route("**/app.js?v=145", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -131,7 +131,7 @@ test("polished detail preserves the complete copyable identity and ranks holding
   await page.getByRole("button", { name: "Copy full card title" }).click();
   const copied = await page.evaluate(() => globalThis.__copiedTitle);
   expect(copied).toContain("Charizard"); expect(copied).toContain("Base Set"); expect(copied).toContain("4/102"); expect(copied).toContain("Holofoil"); expect(copied).toContain("PSA 9");
-  await expect(page.locator(".detail-grade-badge")).toHaveText("PSA 9");
+  await expect(page.locator('[data-detail-tool="valuation-context"] summary')).toHaveAccessibleName(/PSA 9/);
   await expect(page.locator("#copyCardTitle")).toContainText("Copied");
   for (const [width, height] of [[375,667],[1440,900]]) {
     await page.setViewportSize({ width, height });
@@ -207,14 +207,15 @@ test("saved digital estimates stay private while raw condition and professional 
   await expect(page.locator("[data-digital-grade], #gradingActivity, #gradingPilotReviewButton")).toHaveCount(0);
   await raw.locator(".ledger-open-overlay").click();
   await expect(page.locator('[data-detail-tool="grading"], #detailDigitalGradeButton')).toHaveCount(0);
+  await expect(page.locator('[data-detail-tool="valuation-context"] summary')).toContainText(/Near Mint|Like new/);
+  await openEntryEditor(page);
   await page.locator('[data-detail-tool="submission"] > summary').click();
   await expect(page.locator(".grading-status-history li span")).toHaveText(["Sent to grader", "Cancelled"]);
-  await page.locator('[data-detail-tool="purchases"] > summary').click();
-  await expect(page.locator("#view-detail .copy-row")).toContainText("Like new");
-  await expect(page.locator("#view-detail")).not.toContainText(/DG\b|digital grad|pregrade|grading report/i);
+  await expect(page.locator("#view-detail, #positionEditForm").filter({hasText:/DG\b|digital grad|pregrade|grading report/i})).toHaveCount(0);
   await page.locator("#startGradingSubmissionButton").click();
   await expect(page.locator("#gradingSubmissionForm")).toBeVisible();
   await page.locator("#gradingSubmissionCancel").click();
+  await openEntryEditor(page);
   await page.locator("#recordGradingResultButton").click();
   await expect(page.locator("#gradingResultGrade")).toBeVisible();
   await expect(page.locator("#gradingResultProof")).toHaveCount(0);
@@ -445,22 +446,17 @@ test("graded detail shows recorded sold-derived chart without using a provider i
   ],priceHistory:[{recordedAt:new Date().toISOString(),amount:777,finish:"holofoil",currency:"USD",gradingCompany:"PSA",grade:"10"}]});
   await expect(page.locator("#positionChart")).toBeVisible();
   await expect(page.locator("#detailValuationGrade")).not.toBeVisible();
-  if (await page.locator('[data-detail-tool="prices"]').getAttribute('open') === null) await page.locator('[data-detail-tool="prices"] > summary').click();
   await page.locator('[data-detail-tool="valuation-context"] > summary').click();
   await expect(page.locator("#detailValuationGrade")).toBeVisible();
   await expect(page.locator("#detailValuationGrade")).toHaveValue("10");
-  if (await page.locator('[data-detail-tool="prices"]').getAttribute('open') === null) await page.locator('[data-detail-tool="prices"] > summary').click();
   await page.locator('[data-detail-tool="valuation-context"] > summary').click();
   await expect(page.locator("#cardPriceHistory")).not.toContainText("could not be loaded");
   expect(await page.locator("#cardPriceHistory").evaluate((el) => Boolean(el.compareDocumentPosition(document.querySelector(".exact-sold-value")) & Node.DOCUMENT_POSITION_PRECEDING))).toBe(true);
   await expect(page.locator('#cardHistoryRange [aria-pressed="true"]')).toBeVisible();
   await page.locator(`#cardHistoryRange [data-range="${"6m"}"]`).click();
   await expect(page.locator(".market-hero")).not.toBeVisible();
-  await page.locator(".history-values > summary").click();
-  await expect(page.locator(".history-values tbody tr")).toHaveCount(2);
-  await expect(page.locator("#recordedSoldValuations li")).toHaveCount(2);
-  await expect(page.locator(".history-values")).toContainText("$100.00");
-  await expect(page.locator(".history-values")).not.toContainText("$777.00");
+  await expect(page.locator(".history-values, #recordedSoldValuations")).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => fixtureApp.chartInstance?.data.datasets[0].data.map(p=>p.y))).toEqual([100,110]);
   await page.screenshot({path:testInfo.outputPath("graded-detail-fixture.png"),fullPage:true});
 });
 
@@ -682,7 +678,7 @@ for (const scenario of ["same owner", "changed owner"]) test(`signed private pho
   }, appUrl);
   let pending;
   await page.route("https://mica-detail-test.supabase.co/storage/v1/object/sign/**", route => { pending = route; });
-  await openSecondaryTools(page);
+  await openEntryEditor(page);
   await page.locator('[data-detail-tool="attachments"] > summary').click();
   await page.locator('[data-open-collection-attachment="photo"]').click();
   await expect.poll(() => Boolean(pending)).toBe(true);
@@ -710,7 +706,7 @@ for (const scenario of ["same owner", "changed owner", "changed owner failure"])
     if (route.request().method() === "POST") pending = route;
     else return route.fulfill({ contentType: "application/json", body: "[]" });
   });
-  await openSecondaryTools(page);
+  await openEntryEditor(page);
   await page.locator('[data-detail-tool="attachments"] > summary').click();
   await page.locator("#collectionAttachmentInput").setInputFiles({ name: "photo.jpg", mimeType: "image/jpeg", buffer: Buffer.from([255,216,255,217]) });
   await expect.poll(() => Boolean(pending)).toBe(true);
@@ -738,7 +734,7 @@ test("private deletion cannot continue or show success under a switched account"
   let pending, removals = 0;
   await page.route("https://mica-detail-test.supabase.co/rest/v1/collection_item_attachments**", route => { pending = route; });
   await page.route("https://mica-detail-test.supabase.co/storage/v1/object/**", route => { removals++; return route.fulfill({ contentType: "application/json", body: "[]" }); });
-  await openSecondaryTools(page);
+  await openEntryEditor(page);
   await page.locator('[data-detail-tool="attachments"] > summary').click();
   await page.locator('[data-delete-collection-attachment="photo"]').click();
   await expect.poll(() => Boolean(pending)).toBe(true);
@@ -839,7 +835,7 @@ test("missing saved printing requires explicit choices and preserves the copy th
   await page.evaluate(() => { globalThis.fixtureApp.state.session={access_token:"fixture-session",user:{id:"confirmation-owner"}}; });
   let correction;
   await page.route("https://mica-detail-test.supabase.co/rest/v1/rpc/remap_collection_position",async route => { correction=route.request().postDataJSON(); await route.fulfill({contentType:"application/json",body:JSON.stringify("fixture-correction")}); });
-  await page.locator(".identity-details > summary").click();
+  await expect(page.locator(".identity-details")).toHaveCount(0);
   await page.locator("#confirmPrintingButton").click();
   await expect(page.locator("#printingFinish")).toHaveValue("");
   await expect(page.locator("#printingEdition")).toHaveValue("");
@@ -861,14 +857,15 @@ test("missing saved printing requires explicit choices and preserves the copy th
 
 test('primary detail hides extra evidence tools and retains them through an explicit secondary entry', async ({page},testInfo) => {
   await openDetail(page);
-  await expect(page.locator('[data-detail-tool="prices"]')).not.toHaveAttribute('open','');
+  await expect(page.locator('[data-detail-tool="prices"]')).toHaveCount(0);
   await expect(page.locator('[data-detail-tool="attachments"]')).toBeHidden();
   await expect(page.locator('[data-detail-tool="grading"]')).toHaveCount(0);
   await expect(page.locator('[data-detail-tool="grading-comparison"]')).toHaveCount(0);
   expect(await page.locator('#detailTitle').evaluate(node=>getComputedStyle(node).fontFamily)).toMatch(/system-ui|-apple-system/);
   await page.screenshot({path:testInfo.outputPath('compact-detail-fixture.png')});
-  await openSecondaryTools(page);
-  for (const tool of ['prices','attachments']) await expect(page.locator(`[data-detail-tool="${tool}"]`)).toBeVisible();
+  await openEntryEditor(page);
+  await expect(page.locator('#positionEditForm [data-detail-tool="attachments"]')).toBeVisible();
+  await expect(page.locator('[data-detail-tool="prices"],#detailMoreToolsButton')).toHaveCount(0);
   await assertFits(page);
 });
 
@@ -924,7 +921,7 @@ test("recent owned history is reused only for its owner and matching context", a
     await route.fulfill({contentType:"application/json",body:JSON.stringify({cards:[{providerCardId:lookup.clientId,quotes:[{provider:"tcgplayer",currency:"USD",finish:"holofoil",condition:lookup.condition,priceType:"market",amount:lookup.condition === "Near Mint" ? 100 : 80,observedAt:new Date().toISOString(),retrievedAt:new Date().toISOString()}],capabilities:{raw:"live"},historyStatus:"live",history:[1,2].map(day=>({recordedAt:new Date(Date.now()-day*86400000).toISOString(),amount:(lookup.condition === "Near Mint" ? 100 : 80)-day,currency:"USD",finish:"holofoil",condition:lookup.condition,provider:"tcgplayer"}))}]})});
   });
   const reopen=async()=>page.evaluate(()=>{const {state,openCardDetail}=globalThis.fixtureApp;openCardDetail(state.items[0],true);});
-  await reopen(); await expect.poll(()=>calls).toBe(1); await expect(page.locator(".history-summary")).toContainText("Days with prices");
+  await reopen(); await expect.poll(()=>calls).toBe(1); await expect(page.locator("#positionChart")).toBeVisible();
   await reopen(); await expect(page.locator("#positionChart")).toBeVisible(); expect(calls).toBe(1);
   // Wait for the changed condition's response to commit. Observing a request
   // start alone can race the subsequent edit of this same saved row.
@@ -1294,7 +1291,7 @@ for (const theme of ["light", "dark"]) test(`audit corrections keep ${theme} con
     state.detailId = state.items[0].uid; state.detailCard = state.items[0];
     routeTo("detail", { focus: false });
   });
-  for (const row of await contrast(["#detailContent .legal-copy"])) expect(row.ratio, row.selector).toBeGreaterThanOrEqual(4.5);
+  for (const row of await contrast(["#detailContent .collection-price > span","#detailContent .detail-performance > span"])) expect(row.ratio, row.selector).toBeGreaterThanOrEqual(4.5);
   for (const width of [320, 390, 667, 820]) {
     await page.setViewportSize({ width, height: width === 667 ? 375 : 844 });
     await page.locator("#cardHistoryRange").scrollIntoViewIfNeeded();
@@ -1309,9 +1306,8 @@ for (const theme of ["light", "dark"]) test(`audit corrections keep ${theme} con
     await assertFits(page);
   }
   await page.evaluate(() => { const { state, renderDetail } = globalThis.fixtureApp; Object.assign(state.items[0], { cardState: "graded", gradingCompany: "PSA", grade: "10" }); state.detailValuationContext = null; renderDetail(); });
-  await page.locator('[data-detail-tool="prices"]>summary').click();
-  await expect(page.locator('[data-detail-tool="provider-index"]>summary')).toBeVisible();
-  for (const selector of ['[data-detail-tool="provider-index"]>summary', '[data-detail-tool="valuation-context"]>summary', '.owned-actions button']) {
+  await expect(page.locator('[data-detail-tool="prices"],[data-detail-tool="provider-index"]')).toHaveCount(0);
+  for (const selector of ['[data-detail-tool="valuation-context"]>summary', '.owned-actions button', '.collection-price .inline-source-link']) {
     for (const el of await page.locator(selector).all()) {
       const rect = await el.boundingBox();
       if (rect) { expect(rect.height, selector).toBeGreaterThanOrEqual(44); expect(rect.width, selector).toBeGreaterThanOrEqual(44); }
@@ -1393,7 +1389,8 @@ test("audit fixes preserve return destinations, value units and available action
   await page.locator(".ledger-open-overlay").first().click();
   await expect(page.locator("#detailBack")).toHaveText("Collection");
   await expect(page.locator('[data-detail-tool="grading"], .detail-digital-grade')).toHaveCount(0);
-  await expect(page.locator(".identity-details>summary")).toHaveAccessibleName(/Printing details/);
+  await expect(page.locator(".identity-details")).toHaveCount(0);
+  await expect(page.locator("#detailTitle")).toHaveAccessibleName(/Charizard/);
   await page.locator("#detailBack").click();
   await expect(page.locator("#view-collection")).toBeVisible();
 });

@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 import { normalizeTcgdexCard } from "../../lib/providers/tcgdex.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=144";
+const appUrl = "/app.js?v=145";
 const ownerId = "11111111-1111-4111-8111-111111111111";
 const otherOwnerId = "99999999-9999-4999-8999-999999999999";
 const baselineFile = process.env.MICA_CARD_PROFILE_BASELINE_FILE;
@@ -180,7 +180,7 @@ async function setup(
   page,
   { onCards, onSupabase, accountProfiles = null, signedOut = false } = {},
 ) {
-  await page.route("**/app.js?v=144", (route) =>
+  await page.route("**/app.js?v=145", (route) =>
     route.fulfill({ contentType: "application/javascript", body: bundle }),
   );
   if (baselineStyles)
@@ -1581,11 +1581,11 @@ test("owned raw value stays separate through graded loading, failure, and retry"
   await expect(page.locator(".market-hero")).toContainText("$10.00");
   await chooseGraded(page, "PSA", "10");
   await expect.poll(() => gradedRequests.length).toBeGreaterThan(0);
-  await expect(page.locator(".market-hero")).toContainText("Checking…");
-  await expect(page.locator(".market-hero")).not.toContainText("$10.00");
-  await expect(page.locator(".owned-banner")).toContainText(
-    "$10.00 each",
-  );
+  const comparison = page.locator(".collection-price");
+  const savedPrice = () => page.evaluate(async url => (await import(url)).state.items[0].price, appUrl);
+  await expect(comparison).toContainText("Checking…");
+  await expect(comparison).not.toContainText("$10.00");
+  expect(await savedPrice()).toBe(10);
 
   const failedCount = gradedRequests.length;
   await Promise.all(
@@ -1597,20 +1597,10 @@ test("owned raw value stays separate through graded loading, failure, and retry"
       }),
     ),
   );
-  await expect(page.locator(".market-hero")).toContainText("Price unavailable");
-  await expect(page.locator(".market-hero")).toContainText(
-    "Could not check a live price",
-  );
-  await expect(page.locator(".market-hero")).not.toContainText("$10.00");
-  await expect(page.locator(".owned-banner")).toContainText(
-    "$10.00 each",
-  );
-
-  const priceDetails = page.locator('[data-detail-tool="prices"]');
-  if (await priceDetails.count() && !(await priceDetails.evaluate(element => element.open))) await priceDetails.locator(":scope > summary").click();
-  const providerIndex = page.locator('[data-detail-tool="provider-index"]');
-  if (await providerIndex.count() && !(await providerIndex.evaluate(element => element.open)))
-    await providerIndex.locator(":scope > summary").click();
+  await expect(comparison).toContainText("Estimate unavailable");
+  await expect(comparison).not.toContainText("$10.00");
+  await expect(page.locator('[data-detail-tool="prices"],[data-detail-tool="provider-index"]')).toHaveCount(0);
+  expect(await savedPrice()).toBe(10);
   await page.locator("#retryPricingButton").click();
   await expect.poll(() => gradedRequests.length).toBeGreaterThan(failedCount);
   await Promise.all(
@@ -1621,10 +1611,9 @@ test("owned raw value stays separate through graded loading, failure, and retry"
       }),
     ),
   );
-  await expect(page.locator(".market-hero")).toContainText("$200.00");
-  await expect(page.locator(".owned-banner")).toContainText(
-    "$10.00 each",
-  );
+  await expect(comparison).toContainText("$200.00");
+  await expect(comparison).toContainText("Market estimate");
+  await expect(page.locator(".detail-performance")).toContainText("Saved copy");
   const saved = await page.evaluate(async (appUrl) => {
     const { state } = await import(appUrl);
     const item = state.items[0];
@@ -1788,8 +1777,8 @@ test("late raw-condition evidence cannot replace a newer owned research context"
   );
   await expect(page.locator(".market-hero")).toContainText("$3.00");
   // Researching Damaged must not erase the saved Near Mint copy valuation.
-  await expect(page.locator(".owned-banner")).toContainText("$10.00 each");
-  await expect(page.locator(".owned-banner")).not.toContainText("$3.00");
+  await expect(page.locator(".detail-performance")).toContainText("Saved copy");
+  expect(await page.evaluate(async url => (await import(url)).state.items[0].price, appUrl)).toBe(10);
 });
 
 test("add and watch payloads retain the selected canonical identity and unknown raw condition", async ({

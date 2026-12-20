@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=144";
+const appUrl = "/app.js?v=145";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -16,7 +16,7 @@ test.beforeAll(async () => {
   // Exports exist only in this intercepted test bundle, never the shipped app.
   const result = await build({
     stdin: {
-      contents: `${source}\nexport { state, loadMarketBuckets, publicMarketBuckets, renderDetail, chartInstance, detailIdentityKey, previewPricingCache, previewPricingKey, loadCardPreviewPricing, openCardDetail, saveCardAddDraft, reloadPortfolio, supabase as testSupabase };`,
+      contents: `${source}\nexport { state, loadMarketBuckets, publicMarketBuckets, renderDetail, chartInstance, detailIdentityKey, detailContextKey, valuationContextForItem, previewPricingCache, previewPricingKey, loadCardPreviewPricing, openCardDetail, saveCardAddDraft, reloadPortfolio, supabase as testSupabase };`,
       resolveDir: root,
       sourcefile: "app.js",
     },
@@ -33,8 +33,14 @@ async function openSecondaryTools(page) {
   if (await page.locator("#detailMoreTools").isHidden()) await page.locator("#detailMoreToolsButton").click();
 }
 
-async function openDetail(page, overrides = {}, signedIn = false) {
-  await page.route("**/app.js?v=144", (route) =>
+// Expanded sale reports, auction references and guide indexes now belong
+// to the catalog. Exercise those controls on an actual unsaved result.
+function openCatalog(page, overrides, signedIn) {
+  return openDetail(page, overrides, signedIn, false);
+}
+
+async function openDetail(page, overrides = {}, signedIn = false, saved = true) {
+  await page.route("**/app.js?v=145", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -57,7 +63,7 @@ async function openDetail(page, overrides = {}, signedIn = false) {
     return globalThis.fixtureAppImport.then((module) => { globalThis.fixtureApp = module; });
   }, appUrl);
   await page.evaluate(
-    ({ overrides, signedIn }) => {
+    ({ overrides, signedIn, saved }) => {
       const { state, renderDetail } = globalThis.fixtureApp;
       if (signedIn) state.session = {user:{id:"fixture"},access_token:"fixture"};
       const item = {
@@ -90,11 +96,21 @@ async function openDetail(page, overrides = {}, signedIn = false) {
         tags: [],
         ...overrides,
       };
-      state.items = [item];
-      state.detailId = item.uid;
+      if (!saved) {
+        delete item.uid;
+        // The collector has selected a condition or grade on the catalog result.
+        const context = globalThis.fixtureApp.valuationContextForItem(item);
+        state.detailValuationContext = context;
+        state.detailPricing = { ...item,
+          selectionKey:globalThis.fixtureApp.detailIdentityKey(item),
+          contextKey:globalThis.fixtureApp.detailContextKey(context),
+        };
+      }
+      state.items = saved ? [item] : [];
+      state.detailId = saved ? item.uid : item.id;
       state.detailCard = item;
       state.route = "detail";
-      state.detailReturnRoute = "collection";
+      state.detailReturnRoute = saved ? "collection" : "search";
       state.gradingReports.set(item.uid, []);
       state.organization.attachments.set(item.uid, {
         status: "ready",
@@ -114,7 +130,7 @@ async function openDetail(page, overrides = {}, signedIn = false) {
       });
       renderDetail();
     },
-    { appUrl, overrides, signedIn },
+    { appUrl, overrides, signedIn, saved },
   );
   await expect(page.locator("#detailTitle")).toContainText(overrides.name || "Charizard");
 }
@@ -140,7 +156,7 @@ test("sold stalled evidence request returns to retry with the same printing", as
           body: JSON.stringify({ sales: [] }),
         });
     });
-    await openDetail(page);
+    await openCatalog(page);
     await openSecondaryTools(page);
   await page.locator('[data-detail-tool="prices"] > summary').click();
     await page.clock.install({ time: new Date("2026-09-06T12:00:00Z") });
@@ -167,7 +183,7 @@ test("sold stalled evidence request returns to retry with the same printing", as
 test("consecutive daily prices retain their connecting trend line", async ({
   page,
 }) => {
-  await openDetail(page, {
+  await openCatalog(page, {
     priceHistory: [2, 1].map((days) => ({
       recordedAt: new Date(Date.now() - days * 86400000).toISOString(),
       amount: days * 10,
@@ -182,7 +198,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=144");
+        const { chartInstance } = await import("/app.js?v=145");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -203,7 +219,7 @@ test("dated chart uses elapsed time and range-consistent values, including empty
     condition: "Near Mint",
     provider: "tcgplayer",
   });
-  await openDetail(page, {
+  await openCatalog(page, {
     priceHistory: [point(60, 10), point(6, 30), point(2, 50)],
     costBasis: 5,
     transactions: [{ type: "purchase", date: new Date(now - 6 * 86400000).toISOString().slice(0, 10), currency: "USD", totalCost: 5, quantity: 1 }],
@@ -271,7 +287,7 @@ test("dated chart uses elapsed time and range-consistent values, including empty
   await expect(page.locator(".history-values tbody tr")).toHaveCount(3);
   await page.locator(`#cardHistoryRange [data-range="${"all"}"]`).click();
   await expect(page.locator("#positionChart")).toBeVisible();
-  await openDetail(page, { priceHistory: [point(800, 10), point(790, 30)], historyStatus: "live" });
+  await openCatalog(page, { priceHistory: [point(800, 10), point(790, 30)], historyStatus: "live" });
   await page.locator(`#cardHistoryRange [data-range="${"1y"}"]`).click();
   await expect(page.locator("#cardPriceHistory")).toContainText("No prices in this period");
   await page.locator(`#cardHistoryRange [data-range="${"all"}"]`).click();
@@ -311,7 +327,7 @@ test("sold evidence loads on demand, retains printing context and retries withou
       }),
     });
   });
-  await openDetail(page);
+  await openCatalog(page);
   expect(lookups).toHaveLength(0);
   await openSecondaryTools(page);
   await page.locator('[data-detail-tool="prices"] > summary').click();
@@ -343,7 +359,7 @@ test("raw card detail searches sold listings and keeps validated sources on indi
       { title: "Wrong language", amount: 999, currency: "EUR", soldAt: "2026-09-22", sourceUrl: "https://www.ebay.com/itm/123456789012", source: "ebay", printing: "Holofoil", attribution: "exact", language: "German" },
     ] }),
   }));
-  await openDetail(page, { pricingStatus: "live", price: 125, quotes: [{
+  await openCatalog(page, { pricingStatus: "live", price: 125, quotes: [{
     provider: "tcgplayer", aggregator: "pokemon_tcg_api", market: "tcgplayer", currency: "USD", finish: "holofoil", priceType: "market", amount: 125,
     observedAt: "2026-09-28T12:00:00Z", retrievedAt: "2026-09-29T12:00:00Z", providerUrl: "https://www.tcgplayer.com/product/12345/synthetic", attribution: "TCGplayer reference price",
   }] });
@@ -436,7 +452,7 @@ test("sold response survives a price refresh replacing the card object", async (
       }),
     });
   });
-  await openDetail(page);
+  await openCatalog(page);
   await openSecondaryTools(page);
   await page.locator('[data-detail-tool="prices"] > summary').click();
   await page.locator("#marketProofDetails > summary").click();
@@ -445,7 +461,7 @@ test("sold response survives a price refresh replacing the card object", async (
   );
   await page.evaluate(async (url) => {
     const { state, renderDetail } = await import(url);
-    state.items = state.items.map((item) => ({ ...item, price: 100 }));
+    state.detailCard = { ...state.detailCard, price: 100 };
     renderDetail();
   }, appUrl);
   complete();
@@ -457,7 +473,7 @@ test("sold response survives a price refresh replacing the card object", async (
 test("removed grading comparisons cannot trigger paid requests", async ({ page }) => {
   let requests = 0;
   await page.route("**/api/sales?*", route => { requests++; return route.fulfill({contentType:"application/json",body:'{"sales":[]}'}); });
-  await openDetail(page);
+  await openCatalog(page);
   await openSecondaryTools(page);
   await expect(page.locator('[data-detail-tool="grade-prices"]')).toHaveCount(0);
   await expect(page.locator('[data-psa-price]')).toHaveCount(0);
@@ -470,8 +486,9 @@ test("unavailable display conversion keeps native current price and recorded his
   await page.evaluate(() => { const app = globalThis.fixtureApp; app.state.profile = { displayCurrency: "EUR" }; app.state.displayFxStatus = "error"; app.renderDetail(); });
   await expect(page.locator(".market-hero")).toContainText("$10.00");
   await expect(page.locator("#positionChart")).toBeVisible();
-  await expect(page.locator("#cardPriceHistory")).toContainText("Showing original USD records");
-  await expect(page.locator(".detail-currency-note")).toContainText("values retain their original currencies");
+  await expect(page.locator(".market-hero > span")).toContainText("USD");
+  await expect(page.locator(".market-hero")).not.toContainText("€");
+  await expect.poll(() => page.evaluate(() => fixtureApp.chartInstance.data.datasets[0].data.map(p => p.y))).toEqual([10,10]);
 });
 
 test('preview price appears before history and reopens without a duplicate price request', async ({page}) => {
@@ -506,7 +523,7 @@ test('phone card artwork precedes a visible price and gives the chart usable wid
   expect(price.y+price.height).toBeLessThan(547);
   expect(chart.width).toBeGreaterThan(330);
   expect(chart.height).toBeGreaterThanOrEqual(260);
-  await expect(page.locator('.history-values')).not.toHaveAttribute('open','');
+  await expect(page.locator('.history-values')).toHaveCount(0);
   await assertFits(page);
   await page.screenshot({path:'/tmp/mica-se-detail-'+test.info().project.name+'.png',fullPage:true});
 });
@@ -649,7 +666,7 @@ test("raw preview keeps its last checked price through an expired refresh and pr
 });
 
 test("auction references open only for the matched Charizard printing and grade", async ({ page }) => {
-  await openDetail(page, {cardState:"graded", gradingCompany:"PSA", grade:"10", gradeQualifier:"",
+  await openCatalog(page, {cardState:"graded", gradingCompany:"PSA", grade:"10", gradeQualifier:"",
     variant:"1st Edition Holofoil", edition:"first_edition",
     variantOptions:[{label:"1st Edition Holofoil",finish:"holofoil",edition:"first_edition",promoType:"none",language:"en",status:"exact"}]});
   const refs = page.locator('[data-detail-tool="auction-references"]');
@@ -687,7 +704,7 @@ test("auction references open only for the matched Charizard printing and grade"
 });
 
 test("reported CGC sales retain the original grade, edition and exact daily median", async ({page}) => {
-  await openDetail(page, {cardState:"graded", gradingCompany:"CGC", grade:"9", gradeQualifier:"",
+  await openCatalog(page, {cardState:"graded", gradingCompany:"CGC", grade:"9", gradeQualifier:"",
     variant:"1st Edition Holofoil", edition:"first_edition",
     variantOptions:[{label:"1st Edition Holofoil",finish:"holofoil",edition:"first_edition",promoType:"none",language:"en",status:"exact"}]});
   const refs = page.locator('[data-detail-tool="auction-references"]');
@@ -709,7 +726,7 @@ test("reported CGC sales retain the original grade, edition and exact daily medi
 });
 
 test("auction rows never transfer across CGC scales or to a BGS Black Label", async ({page}) => {
-  await openDetail(page, {cardState:"graded", gradingCompany:"CGC", grade:"10", gradeQualifier:"",
+  await openCatalog(page, {cardState:"graded", gradingCompany:"CGC", grade:"10", gradeQualifier:"",
     variant:"1st Edition Holofoil", edition:"first_edition",
     variantOptions:[{label:"1st Edition Holofoil",finish:"holofoil",edition:"first_edition",promoType:"none",language:"en",status:"exact"}]});
   const change = (gradingCompany,grade,gradeQualifier) => page.evaluate(fields => {
@@ -740,7 +757,7 @@ test("auction rows never transfer across CGC scales or to a BGS Black Label", as
 });
 
 test("Alt auction references accept verified catalog aliases and stay separate from the price", async ({page}) => {
-  await openDetail(page, {id:"tcgdex:en:dp5-98", externalIds:{tcgdex:"dp5-98"}, name:"Glaceon", set:"Majestic Dawn",
+  await openCatalog(page, {id:"tcgdex:en:dp5-98", externalIds:{tcgdex:"dp5-98"}, name:"Glaceon", set:"Majestic Dawn",
     number:"98/100", cardState:"graded", gradingCompany:"PSA", grade:"10", gradeQualifier:"",
     variantOptions:[{label:"Holofoil", finish:"holofoil", edition:"unlimited", promoType:"none", language:"en", status:"exact"}]});
   const refs = page.locator('[data-detail-tool="auction-references"]');
@@ -773,7 +790,7 @@ test("Alt auction references accept verified catalog aliases and stay separate f
 });
 
 test("the CGC Pristine Rayquaza lot stays with the matching slab and outside its market estimate", async ({page}) => {
-  await openDetail(page, {id:"tcgdex:en:ex8-107", externalIds:{tcgdex:"ex8-107"}, name:"Rayquaza ☆", set:"Deoxys",
+  await openCatalog(page, {id:"tcgdex:en:ex8-107", externalIds:{tcgdex:"ex8-107"}, name:"Rayquaza ☆", set:"Deoxys",
     number:"107/107", cardState:"graded", gradingCompany:"CGC", grade:"10", gradeQualifier:"pristine",
     variantOptions:[{label:"Holofoil", finish:"holofoil", edition:"unlimited", promoType:"none", language:"en", status:"exact"}]});
   const refs = page.locator('[data-detail-tool="auction-references"]');
@@ -838,7 +855,7 @@ test("Cardmarket guide loads by product ID only when opened and remains separate
       "574273": { trend: 1925.12, avg7: 2377.50 }, "574337": { trend: 52 }
     } } });
   });
-  await openDetail(page, {externalIds:{cardmarket:574273},cardState:"graded",gradingCompany:"PSA",grade:"10"});
+  await openCatalog(page, {externalIds:{cardmarket:574273},cardState:"graded",gradingCompany:"PSA",grade:"10"});
   const guide = page.locator(".cardmarket-guide");
   await expect(guide).toHaveCount(1);
   expect(requests).toBe(0);
@@ -854,7 +871,7 @@ test("Cardmarket guide loads by product ID only when opened and remains separate
   expect(liveRequests).toBe(0);
 });
 
-test("a saved slab missing the product ID resolves its ungraded guide on demand, without changing the slab price", async ({page}) => {
+test("a catalog slab missing the product ID resolves its ungraded guide on demand, without changing the slab price", async ({page}) => {
   await page.clock.setFixedTime(new Date("2026-12-11T12:00:00Z"));
   const links = [];
   let shards = 0;
@@ -866,7 +883,7 @@ test("a saved slab missing the product ID resolves its ungraded guide on demand,
     shards++;
     return route.fulfill({json:{asOf:"2026-12-11T06:00:00Z",currency:"EUR",products:{"574273":{trend:1925.12}}}});
   });
-  await openDetail(page, {name:"Umbreon VMAX", set:"Evolving Skies", number:"215/203", id:"tcgdex:en:swsh7-215",
+  await openCatalog(page, {name:"Umbreon VMAX", set:"Evolving Skies", number:"215/203", id:"tcgdex:en:swsh7-215",
     externalIds:{tcgdex:"swsh7-215"},cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""});
   const before = await page.locator(".exact-sold-value > strong").innerText();
   const guide = page.locator(".cardmarket-guide");
@@ -892,7 +909,7 @@ test("a legacy card without a TCGdex ID retries a failed guide lookup but never 
     return route.fulfill(requests === 1 ? {status:503,json:{}} : {json:{productId:null}});
   });
   await page.route("**/assets/cardmarket/*", route => { shards++; return route.abort(); });
-  await openDetail(page, {externalIds:{pkmnprices:123}, cardState:"graded",gradingCompany:"PSA",grade:"10"});
+  await openCatalog(page, {externalIds:{pkmnprices:123}, cardState:"graded",gradingCompany:"PSA",grade:"10"});
   const guide = page.locator(".cardmarket-guide");
   await page.locator(".sold-price-details > summary").click();
   await guide.locator("summary").click();
@@ -921,7 +938,7 @@ for (const result of ["newer", "older", "missing", "offline"]) {
       completed++;
     });
     try {
-      await openDetail(page, {externalIds:{cardmarket:574273},cardState:"graded",gradingCompany:"PSA",grade:"10"});
+      await openCatalog(page, {externalIds:{cardmarket:574273},cardState:"graded",gradingCompany:"PSA",grade:"10"});
       const guide = page.locator(".cardmarket-guide");
       await page.locator(".sold-price-details > summary").click();
       await guide.locator("summary").click();
@@ -945,7 +962,7 @@ test("dense daily history stays within each pair of actual prices", async ({page
     recordedAt: new Date(now - (amounts.length - i) * 86400000).toISOString(),
     amount, finish:"holofoil", currency:"USD", condition:"Near Mint", provider:"tcgplayer",
   }));
-  await openDetail(page, {priceHistory, historyStatus:"live"});
+  await openCatalog(page, {priceHistory, historyStatus:"live"});
   await openSecondaryTools(page);
   await page.locator('[data-detail-tool="prices"] > summary').click();
   await expect.poll(() => page.evaluate(() => {
@@ -984,7 +1001,7 @@ test("one day of sales shows its median and keeps each receipt without a false t
     paid.push(route.request().url());
     return route.abort();
   });
-  await openDetail(page, { id: "bw6-28", name: "Milotic", number: "28/124", set: "Dragons Exalted",
+  await openCatalog(page, { id: "bw6-28", name: "Milotic", number: "28/124", set: "Dragons Exalted",
     cardState: "graded", grade: "6", gradingCompany: "PSA", gradeQualifier: "", release: "2012-08-15",
     referencePrice: null, condition: null, pricingStatus: "unavailable" });
   const summary = page.locator("#cardPriceHistory .single-sale-day");
@@ -1026,7 +1043,7 @@ test("public receipts fill a graded chart without a provider round trip and stay
     other.push(route.request().url());
     return route.fulfill({json:{ sales:[] }});
   });
-  await openDetail(page, { id:"bw6-28", name:"Milotic", number:"28/124", set:"Dragons Exalted",
+  await openCatalog(page, { id:"bw6-28", name:"Milotic", number:"28/124", set:"Dragons Exalted",
     cardState:"graded", grade:"6", gradingCompany:"PSA", gradeQualifier:"", release:"2012-08-15",
     referencePrice:null, condition:null, pricingStatus:"unavailable" });
   const receipts = page.locator(".direct-sales");
@@ -1034,7 +1051,7 @@ test("public receipts fill a graded chart without a provider round trip and stay
   await expect(page.locator(".exact-sold-value > strong")).toHaveText("≈ $21.00");
   await expect(page.locator(".exact-sold-value > .sold-summary")).toContainText("0.35 SOL");
   await expect(page.locator(".exact-sold-value > span").first()).toContainText("Magic Eden");
-  await expect(page.locator(".slab-market-estimate > summary")).toContainText("$19.00");
+  await expect(page.locator(".slab-market-estimate > summary")).toContainText("$19.33");
   await receipts.locator("summary").click();
   await expect(receipts.locator("li")).toHaveCount(3);
   await expect(receipts.locator("li").first()).toContainText("≈ $21.00 USD");
@@ -1068,7 +1085,7 @@ test("the bundled guide has a separate EUR history with no provider request or s
     shards++;
     return route.fulfill({ path: root + "assets/cardmarket/01.json", contentType:"application/json" });
   });
-  await openDetail(page, { id:"swsh7-215", name:"Umbreon VMAX", number:"215/203", set:"Evolving Skies",
+  await openCatalog(page, { id:"swsh7-215", name:"Umbreon VMAX", number:"215/203", set:"Evolving Skies",
     externalIds:{ cardmarket:574273 }, cardState:"graded", gradingCompany:"PSA", grade:"10", gradeQualifier:"" });
   const guide = page.locator(".cardmarket-guide");
   const primary = page.locator(".exact-sold-value > strong");
@@ -1097,7 +1114,7 @@ test("reported Japanese prices use the shared archive read without changing the 
     reads.push(new URL(route.request().url()).searchParams.get("keys"));
     return route.fulfill({json:{sales:[],references:{"ja.95.psa.10":[row,{...row, grade:"9"}]}}});
   });
-  await openDetail(page, { id:"tcgdex:ja:S6a-095", name:"Umbreon VMAX", set:"Eevee Heroes", language:"ja",
+  await openCatalog(page, { id:"tcgdex:ja:S6a-095", name:"Umbreon VMAX", set:"Eevee Heroes", language:"ja",
     number:"095/069", cardState:"graded", gradingCompany:"PSA", grade:"10", gradeQualifier:"" });
   const details = page.locator('[data-detail-tool="market-references"]');
   await details.locator(":scope > summary").click({ timeout:4000 });
@@ -1135,7 +1152,7 @@ test("a Japanese slab can inspect separate shop asks without a second request or
     reads.push(new URL(route.request().url()).searchParams.get("keys"));
     return route.fulfill({json:{buckets:{"ja.120.psa.10":[],"tokyo.m4.120":[]},references:{"tokyo.m4.120":[tokyo]}}});
   });
-  await openDetail(page, { id:"tcgdex:ja:M4-120", name:tokyo.name, set:"ニンジャスピナー", language:"ja",
+  await openCatalog(page, { id:"tcgdex:ja:M4-120", name:tokyo.name, set:"ニンジャスピナー", language:"ja",
     number:"120/083", cardState:"graded", gradingCompany:"PSA", grade:"10", gradeQualifier:"" });
   const details = page.locator('[data-detail-tool="shop-references"]');
   await details.locator(":scope > summary").click({timeout:4000});
@@ -1166,7 +1183,7 @@ test("multi-year guides are on demand, isolate currencies and keep timeframe cha
     expect(new URL(route.request().url()).search).toBe("?guide=t246723");
     return route.fulfill({json:data});
   });
-  await openDetail(page,{ id:"swsh7-215", name:"Umbreon VMAX", number:"215/203", set:"Evolving Skies",
+  await openCatalog(page,{ id:"swsh7-215", name:"Umbreon VMAX", number:"215/203", set:"Evolving Skies",
     externalIds:{tcgplayer:246723}, cardState:"graded", gradingCompany:"PSA", grade:"10",gradeQualifier:"" });
   const guide = page.locator(".product-guide");
   const primary = page.locator(".exact-sold-value > strong");
@@ -1209,7 +1226,7 @@ test("an exact catalog ID can load an ungraded guide while a matching slab repor
     return route.fulfill({json:{product:{language:"en",number:row.number,names:[row.name],sets:[row.set]},
       days:["2026-12-14","2026-12-15"],through:"2026-12-15",copies:{holo:{tcgplayer:[1288,1411]}}}});
   });
-  await openDetail(page,{id:"tcgdex:en:swsh7-215",name:row.name,set:row.set,number:row.number,
+  await openCatalog(page,{id:"tcgdex:en:swsh7-215",name:row.name,set:row.set,number:row.number,
     externalIds:{tcgdex:"swsh7-215"},cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""});
   const report = page.locator('[data-detail-tool="market-references"]');
   await report.locator(":scope > summary").click({timeout:4000});
@@ -1244,14 +1261,11 @@ test("recovered sales populate the selected promo and keep another product off t
     cardState:"graded", gradingCompany:"PSA", grade:"9", gradeQualifier:"", referencePrice:null,
     condition:null, pricingStatus:"unavailable", release:"2024-03-22", externalIds:{tcgplayer:673358},
     finish:common.finish, variant:"Cosmos Holofoil"});
-  await expect(page.locator(".direct-sales")).toContainText("3 sales");
-  await expect(page.locator(".exact-sold-value > strong")).toHaveText("≈ $16.00");
-  await expect(page.locator(".owned-banner")).toContainText("Last Collector Crypt sale ≈ $16.00");
-  await expect(page.locator(".slab-market-estimate > summary")).toContainText("$17.00");
-  await expect.poll(() => page.evaluate(() => globalThis.fixtureApp.chartInstance?.data.datasets[0]?.data.length)).toBe(3);
-  await page.locator(".direct-sales > summary").click();
-  await expect(page.locator(".direct-sales li")).toHaveCount(3);
-  await expect(page.locator(".direct-sales")).not.toContainText("900");
+  await expect(page.locator(".collection-price")).toContainText("Mica Price");
+  await expect(page.locator(".exact-sold-value > strong")).toHaveText("$17.00");
+  await expect(page.locator(".direct-sales,.owned-banner,.slab-market-estimate")).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => globalThis.fixtureApp.chartInstance?.data.datasets[0]?.data.map(p=>p.y))).toEqual([18,17,16]);
+  await expect(page.locator(".collection-price")).not.toContainText("900");
   expect(requests).toEqual([["en.sku673358.psa.9",undefined]]);
   expect(paid).toEqual([]);
 });
@@ -1283,34 +1297,40 @@ test("a raw archive is a different chart, survives a refresh and keeps multi-yea
   await expect(guide).toBeHidden();
   await raw.click();
   await expect(selected).toBeHidden();
-  const slider=guide.getByRole("slider");
+  const usd=guide.locator('[data-guide="USD"]'), eur=guide.locator('[data-guide="EUR"]');
+  const slider=usd.getByRole("slider");
+  await expect(guide.getByLabel("Guide market")).toHaveCount(0);
   await expect(slider).toHaveAttribute("aria-valuetext",/Dec 16, 2026.*965/);
-  await slider.focus();
+  await expect(eur.getByRole("slider")).toHaveAttribute("aria-valuetext",/Dec 16, 2026.*650/);
+  expect(await slider.evaluate(el=>getComputedStyle(el).color))
+    .not.toBe(await eur.getByRole("slider").evaluate(el=>getComputedStyle(el).color));
   await slider.press("Home");
-  await expect(guide.locator("b")).toHaveText("$308.90");
+  await expect(usd.locator("b")).toHaveText("$308.90");
+  await expect(eur.locator("b")).toHaveText("—");
   await expect(slider).toHaveAttribute("aria-valuetext",/Nov 12, 2022.*Historical average/);
   await slider.press("ArrowRight");
-  await expect(guide.locator("b")).toHaveText("$310.00");
-  await expect(guide.locator("figcaption")).not.toContainText("%");
-  await expect(guide.locator(".reference-dates summary")).toHaveText("6 daily prices");
-  await expect(guide.locator(".guide-scale svg > g")).toHaveCount(3);
+  await expect(usd.locator("b")).toHaveText("$310.00");
+  await slider.press("ArrowRight");
+  await expect(usd.locator("b")).toHaveText("$443.00");
+  await expect(eur.locator("b")).toHaveText("€260.00");
+  await expect(usd.locator("figcaption")).not.toContainText("%");
+  await expect(slider).toHaveAttribute("aria-valuemax","5");
+  await expect(usd.locator(".guide-scale svg > g")).toHaveCount(3);
   const three=guide.locator('[data-range="3y"]');
   await three.click();
-  await expect(guide.locator("figcaption")).not.toContainText("2022");
+  for(const plot of [usd,eur]) await expect(plot.locator("figcaption")).not.toContainText("2022");
   await page.evaluate(()=>globalThis.fixtureApp.renderDetail());
   await expect(three).toHaveAttribute("aria-pressed","true");
   await expect(raw).toHaveAttribute("aria-pressed","true");
   await guide.locator('[data-range="all"]').click();
-  await expect(guide.locator("figcaption")).toContainText("Nov 12, 2022");
-  await guide.getByLabel("Guide market").selectOption("1");
-  await expect(guide.locator("figcaption")).not.toContainText("2022");
-  await expect(three).toHaveCount(0);
+  for(const plot of [usd,eur]) await expect(plot.locator("figcaption")).toContainText("Nov 12, 2022");
+  await expect(three).toHaveCount(1);
   await page.getByRole("button",{name:"PSA 10 sales",exact:true}).click();
   await expect(guide).toBeHidden();
   await expect(selected).toBeVisible();
   await expect(page.locator(".exact-sold-value > strong")).toHaveText(saved);
   await raw.click();
-  await expect(guide.locator("b")).toHaveText("€650.00");
+  await expect(eur.locator("b")).toHaveText("€650.00");
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   expect(reads).toBe(1);
   expect(paid).toEqual([]);
@@ -1367,17 +1387,14 @@ test("All time restores older exact receipts without repricing the slab or reviv
   await openDetail(page,{cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:"",
     gradedValuations:[stored],exactSaleEvidence:latest});
   const chart = page.locator("#cardPriceHistory");
-  await expect(chart).toContainText("3 recorded sales");
-  await chart.locator(".history-values summary").click();
-  const dated=chart.locator(".history-values");
-  await expect(dated).toContainText("$421.00");
-  await expect(dated).not.toContainText("$904.00");
-  await expect(dated).not.toContainText("$900.00");
+  const plotted=()=>page.evaluate(() => fixtureApp.chartInstance?.data.datasets[0].data.filter(p=>p.y!=null).map(p=>p.y));
+  await expect(chart.locator("canvas")).toHaveAccessibleName(/3 recorded sales/);
+  await expect.poll(plotted).toEqual([421,500,1245]);
   await chart.getByRole("button",{name:/5 years/}).click();
-  await expect(chart).toContainText("2 recorded sales");
-  await expect(chart).not.toContainText("$421.00");
+  await expect(chart.locator("canvas")).toHaveAccessibleName(/2 recorded sales/);
+  await expect.poll(plotted).toEqual([500,1245]);
   await chart.getByRole("button",{name:"All time"}).click();
-  await expect(chart).toContainText("3 recorded sales");
+  await expect(chart.locator("canvas")).toHaveAccessibleName(/3 recorded sales/);
   await expect(page.locator(".exact-sold-value > strong")).toHaveText("$1,245.00");
   expect(paid).toEqual([]);
 });
@@ -1410,8 +1427,9 @@ test("on-demand grade trends keep the selected slab, separate labels and never r
     externalIds:{tcgplayer:246723},cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""});
   const chart=page.locator("#trendHistory"), primary=page.locator(".exact-sold-value > strong");
   const before=await primary.textContent();
-  expect(calls).toEqual([]);
+  // A single archive read fills the first chart, then supplies the trend.
   const view=page.getByRole("button",{name:"Market trend",exact:true});
+  await expect.poll(()=>calls).toEqual(["PSA 10"]);
   await view.click();
   const selector=chart.getByLabel("Compare market grades");
   await expect(selector).toHaveValue("PSA 10");
@@ -1422,20 +1440,12 @@ test("on-demand grade trends keep the selected slab, separate labels and never r
   await expect(slider).toHaveAttribute("aria-valuetext",/Jan 9, 2022.*483.50/);
   await slider.press("ArrowRight");
   await expect(slider).toHaveAttribute("aria-valuetext",/Jul 9, 2023.*Last sale/);
-  await expect(chart.locator("summary")).toHaveText("3 estimates");
-  await chart.getByRole("button",{name:"Daily sales"}).click();
-  await expect(slider).toHaveAttribute("aria-valuetext",/Dec 14, 2026.*712.25.*Median.*2 sales/);
-  await expect(chart.locator("summary")).toHaveText("3 sales · 2 days");
-  await expect(chart.locator(".guide-sources")).toContainText("May overlap your comps");
-  await chart.locator("summary").click();
-  await chart.getByLabel("Year of dated prices").selectOption("2024");
-  await expect(chart.locator("dd")).toHaveCount(1);
-  await expect(chart.locator("dd")).toContainText("$523.00");
-  await chart.getByRole("button",{name:"Estimates", exact:true}).click();
-  await expect(chart.locator("summary")).toHaveText("3 estimates");
+  await expect(chart.locator("summary, .trend-kind, .reference-dates")).toHaveCount(0);
+  await expect(chart.locator(".estimate-label")).toHaveText("Estimates");
+  await expect(slider).toHaveAttribute("aria-valuemax","2");
   await expect(chart.locator("svg > g")).toHaveCount(0);
   await chart.locator('[data-range="3y"]').click();
-  await expect(chart.locator("summary")).toHaveText("1 estimate");
+  await expect(slider).toHaveAttribute("aria-valuemax","0");
   await chart.locator('[data-range="all"]').click();
   await selector.selectOption("CGC 10");
   await expect(chart.locator("b")).toHaveText("$91.81");
@@ -1476,7 +1486,7 @@ test("missing exact market grade stays blank until the user selects another, the
     externalIds:{tcgplayer:246723},cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""});
   await page.getByRole("button",{name:"Market trend",exact:true}).click();
   const chart=page.locator("#trendHistory"), selector=chart.getByLabel("Compare market grades");
-  await expect(chart).toContainText("No PSA 10 trend");
+  await expect(chart).toContainText("No estimates for PSA 10");
   await expect(chart.getByRole("slider")).toHaveCount(0);
   await selector.selectOption("PSA 9");
   await selector.selectOption("BGS Black Label 10");
@@ -1498,7 +1508,7 @@ test("All time surfaces longer cached grade history without authorizing a lookup
       points:[["2022-07-03",40050,3,180,"median"],["2023-08-31",80350,4,90,"median"]],
     }});
   });
-  await openDetail(page,{id:"swsh7-215",name:"Umbreon VMAX",set:"Evolving Skies",number:"215/203",
+  await openCatalog(page,{id:"swsh7-215",name:"Umbreon VMAX",set:"Evolving Skies",number:"215/203",
     externalIds:{tcgplayer:246723},cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""});
   await page.locator('#cardHistoryRange [data-range="all"]').click();
   const earlier=page.locator("#selectedHistory .history-earlier");
@@ -1527,7 +1537,7 @@ test("All time offers the dated raw archive even where a slab series is absent",
     raw:{product:{language:"en",number:"215/203",names:["Umbreon VMAX"],sets:["Evolving Skies"]},
       variant:"holo",first:"2021-08-31"}
   }}));
-  await openDetail(page,{id:"swsh7-215",name:"Umbreon VMAX",set:"Evolving Skies",number:"215/203",
+  await openCatalog(page,{id:"swsh7-215",name:"Umbreon VMAX",set:"Evolving Skies",number:"215/203",
     externalIds:{tcgplayer:246723},cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""});
   await page.locator('#cardHistoryRange [data-range="all"]').click();
   const raw=page.getByRole("button",{name:"Raw market",exact:true});
@@ -1586,7 +1596,7 @@ test("late settlement receipts fill only missing days on the same slab's calenda
       daily:[["2026-09-10",102000,2],["2026-11-10",184000,4]],
     }});
   });
-  await openDetail(page,{id:"swsh7-215",name:"Umbreon VMAX",set:"Evolving Skies",number:"215/203",release:"2021-08-27",
+  await openCatalog(page,{id:"swsh7-215",name:"Umbreon VMAX",set:"Evolving Skies",number:"215/203",release:"2021-08-27",
     externalIds:{tcgplayer:246723},cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""});
   const trend=page.locator("#trendHistory"), summary=trend.locator("summary"), select=trend.locator("select").first();
   try {
@@ -1635,7 +1645,7 @@ for (const first of ["receipts","statistics"]) test(`the selected grade includes
       daily:[["2026-09-10",102000,2],["2026-11-10",184000,4]],
     }});
   });
-  await openDetail(page,{id:"swsh7-215",name:"Umbreon VMAX",set:"Evolving Skies",number:"215/203",release:"2021-08-27",
+  await openCatalog(page,{id:"swsh7-215",name:"Umbreon VMAX",set:"Evolving Skies",number:"215/203",release:"2021-08-27",
     externalIds:{tcgplayer:246723},cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""});
   const chart=page.locator("#cardPriceHistory");
   const table=chart.locator(".history-values");
@@ -1682,17 +1692,19 @@ test("dense graded history can switch to each daily median without changing the 
   await expect(button).toHaveText("Show daily prices");
   await expect(chart.locator(".history-period-change")).toContainText("+$56.00");
   await expect(chart.locator("canvas")).toHaveAccessibleName(/7-day average of daily medians/);
-  await expect(chart.locator("tbody tr")).toHaveCount(60);
-  await expect(chart.locator("tbody tr").last()).toContainText("$159.00");
+  await expect(chart.locator("canvas")).toHaveAccessibleName(/60 sale dates/);
+  await expect(chart.locator("tbody")).toHaveCount(0);
   await button.press("Enter");
   await expect(button).toBeFocused();
   await expect(button).toHaveText("Show 7-day average");
   await expect(chart.locator(".history-period-change")).toContainText("+$59.00");
+  const plotted = await page.evaluate(()=>fixtureApp.chartInstance.data.datasets[0].data.map(p=>p.y));
+  expect(plotted).toEqual(daily.map(d=>d[1]/100));
   await expect(chart.locator('[data-range="all"]')).toHaveAttribute("aria-pressed","true");
   await button.click();
   await chart.locator('[data-range="1m"]').click();
   await expect(button).toHaveCount(0);
-  await expect(chart.locator(".history-coverage")).toContainText("Daily median");
+  await expect(chart.locator("canvas")).toHaveAccessibleName(/Daily median/);
   await chart.locator('[data-range="all"]').click();
   await expect(button).toHaveText("Show daily prices");
   await expect(price).toHaveText(before);
@@ -1717,7 +1729,7 @@ for (const signedIn of [true,false]) {
           [["2024-10-15",35000,1],["2025-12-01",58000,1]],
       }});
     });
-    await openDetail(page,{id:"neo2-1",name:"Espeon",set:"Neo Discovery",number:"1/75",release:"2001-06-01",
+    await openCatalog(page,{id:"neo2-1",name:"Espeon",set:"Neo Discovery",number:"1/75",release:"2001-06-01",
       variant:"1st Edition Holofoil",edition:"first_edition",externalIds:{tcgplayer:85316},
       cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:""}, signedIn);
     const source = page.locator("#selectedHistory"), trend = page.locator("#trendHistory");
@@ -1755,7 +1767,7 @@ test("an earlier raw guide can be opened directly from All when there is no grad
     requests++;
     return route.fulfill({status:404,json:{}});
   });
-  await openDetail(page,{id:"swsh7-215",name:"Umbreon VMAX",set:"Evolving Skies",number:"215/203",
+  await openCatalog(page,{id:"swsh7-215",name:"Umbreon VMAX",set:"Evolving Skies",number:"215/203",
     externalIds:{tcgplayer:246723},cardState:"raw"});
   await page.locator('#cardHistoryRange [data-range="all"]').click();
   const earlier=page.locator("#selectedHistory .history-earlier button");
@@ -1777,7 +1789,7 @@ test("an unspecified finish is optional context only in the USD all-time raw gui
     days:["2024-02-08","2026-12-15","2026-12-16"],through:"2026-12-16",
     copies:{"non-holo":{tcgplayer:[0.65,0.33,0.31],cardmarket:[0.51,0.28,0.25]}}
   }}));
-  await openDetail(page,{id:"swsh7-106",name:"Altaria",set:"Evolving Skies",number:"106/203",
+  await openCatalog(page,{id:"swsh7-106",name:"Altaria",set:"Evolving Skies",number:"106/203",
     externalIds:{tcgplayer:246906},variant:"Non-Holo",finish:"non_holo"});
   const guide=page.locator("#guideHistory");
   const price=page.getByRole("status").filter({hasText:"Older matching price"}).getByText("$125.00",{exact:true});
@@ -1798,4 +1810,77 @@ test("an unspecified finish is optional context only in the USD all-time raw gui
   await expect(extra).toBeVisible();
   await guide.getByLabel("Guide market").selectOption("1");
   await expect(extra).toHaveCount(0);
+});
+
+test("collection shows the seven-sale mean and return together, with grades and no audit panels", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-19T20:00:00Z"));
+  const requests = [];
+  await page.route("**/api/market-sales?*", route => route.fulfill({ json: { sales: [] } }));
+  await page.route(/\/api\/(?:sales|pricing|prices|price-history)(?:[/?]|$)/, route => {
+    const url = new URL(route.request().url());
+    requests.push(url.searchParams.get("phase"));
+    if (url.searchParams.get("phase") !== "population") return route.abort();
+    const grades = [22247,9567,427,90,27,15,10,2,0,1].map((count, i) => ({ label:String(10-i), count }));
+    return route.fulfill({ json: { population: { selectedCount:22247, grades } } });
+  });
+  const validatedContext = {
+    clientId:"base1-4", name:"Charizard", set:"Base Set", number:"4/102",
+    language:"en", variant:"Holofoil", finish:"holofoil", edition:"unlimited", promoType:"none",
+    grader:"PSA", grade:"10", gradeQualifier:"", currency:"USD", providerCardId:"99999",
+    canonicalValidated:true, completedSaleValidated:true,
+  };
+  // The latest, median, most recent seven and all eight must have different prices.
+  const sales = [200,160,155,148,140,135,112,190].map((amount, i) => ({
+    provider:"pkmnprices", providerSaleId:String(500000000000 + i), source:"ebay",
+    sourceUrl:"https://www.ebay.com/itm/" + (500000000000 + i), attribution:"exact",
+    saleType:"auction", gradingCompany:"PSA", grade:"10", gradeQualifier:"", printing:"Holofoil",
+    language:"English", currency:"USD", amount, soldAt:"2026-12-" + (18 - i),
+  }));
+  await openDetail(page, {
+    cardState:"graded", gradingCompany:"PSA", grade:"10", gradeQualifier:"",
+    certificationNumber:"000214", notes:"Keep this note private", costBasis:100, price:200,
+    exactSaleEvidence:{ salesStatus:"live", validatedContext, retrievedAt:"2026-12-19T19:00:00Z",
+      sales:sales.reverse(), upstreamExclusions:[{id:"sensitive-row-999",reason:"context_mismatch"}] },
+  }, true);
+  const card = page.locator("#detailContent");
+  await expect(card.locator(".collection-price > span")).toHaveText("Mica Price · USD");
+  await expect(card.locator(".collection-price > strong")).toHaveText("$150.00");
+  await expect(card.locator(".detail-performance strong")).toHaveText("+50%");
+  await expect(card.locator(".detail-performance")).toContainText("+$50.00");
+  const sold = card.getByRole("link", { name:/Sold on eBay/ });
+  await expect(sold).toHaveAttribute("href", /LH_Sold=1/);
+  expect((await sold.boundingBox()).height).toBeGreaterThanOrEqual(48);
+  const population = card.getByRole("button", { name:/All PSA grades/ });
+  await expect(population).toContainText("22,247");
+  await expect(population).toHaveAttribute("aria-expanded", "false");
+  await population.click();
+  await expect(card.locator("#populationGrades tbody tr")).toHaveCount(10);
+  await expect(card.locator("#populationGrades tr[aria-current] td")).toHaveText("22,247");
+  await expect(card.locator("#populationGrades tbody tr").nth(8).locator("td")).toHaveText("0");
+  await population.click();
+  await expect(card.locator("#populationGrades")).toBeHidden();
+  await expect(card.locator("#positionChart")).toHaveAccessibleName(/8 recorded sales/);
+  await expect(card.locator(".sale-comps, .sold-price-details, #exactSaleEvidence, .slab-market-estimate, .history-values, .owned-banner, .identity-details, .transaction-list, #detailMoreToolsButton")).toHaveCount(0);
+  await expect(card).not.toContainText(/Last matching sale|Last 5 sales|Your copy|Selected physical copy|Purchase value|More options|sensitive-row-999|Keep this note private/);
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height:844 });
+    const metrics = await card.evaluate(el => {
+      const box = selector => el.querySelector(selector).getBoundingClientRect();
+      return {
+        width:document.documentElement.scrollWidth, priceEnd:box(".collection-price strong").right,
+        buttonStart:box(".sold-actions a").left, toolbar:box(".detail-navigation").height,
+        chartStart:box("#positionChart").top,
+      };
+    });
+    expect(metrics.width).toBeLessThanOrEqual(width);
+    expect(metrics.priceEnd).toBeLessThanOrEqual(metrics.buttonStart);
+    expect(metrics.toolbar).toBeLessThan(70);
+    expect(metrics.chartStart).toBeLessThan(760);
+  }
+  await card.locator("#editCopyButton").click();
+  await expect(page.locator("#editCertification")).toHaveValue("000214");
+  await expect(page.locator("#editNotes")).toHaveValue("Keep this note private");
+  await page.locator("#editCancel").click();
+  await expect(card.locator(".collection-price > strong")).toHaveText("$150.00");
+  expect(requests).toEqual(["population"]);
 });

@@ -11,7 +11,7 @@ import { portfolioPricingKey, compactPortfolioView } from "../../lib/portfolio-v
 import { collectibleIdentitySnapshot } from "../../lib/identity.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=144";
+const appUrl = "/app.js?v=145";
 const soldEvidenceRequest = url => url.pathname === "/api/sales" && url.searchParams.get("phase") !== "population";
 const ownerId = "11111111-1111-4111-8111-111111111111";
 const copyIds = {
@@ -34,8 +34,36 @@ const fxSourceEvidenceDir = fileURLToPath(
 let instrumentedApp;
 
 async function openSaleDetails(page) {
-  const details = page.locator(".sold-price-details");
-  if (await details.getAttribute("open") === null) await details.locator(":scope > summary").click();
+  await expect(page.locator(".sold-price-details, #exactSaleEvidence, .sale-comps")).toHaveCount(0);
+  await openValueContext(page);
+}
+
+async function openCopyActivity(page) {
+  await page.locator("#editCopyButton").click();
+  await page.locator(".entry-tools summary").filter({ hasText: "Activity" }).click();
+}
+
+// Inspect the retained evidence through the fixture, never through a user-facing API dump.
+async function savedReport(page) {
+  return page.evaluate(() => {
+    const { state, retainedSaleEvidence, exactSaleContext, latestEbaySoldValuation } = globalThis.fixtureCopyApp;
+    const item = state.items.find(it => it.uid === state.detailId);
+    const context = state.detailValuationContext;
+    const sales = retainedSaleEvidence(item, context, state.detailSales) || {};
+    const result = latestEbaySoldValuation(sales.sales, exactSaleContext(item, context), {
+      validatedContext: sales.validatedContext, retrievedAt: sales.retrievedAt, hasMore: sales.hasMore,
+    });
+    return {
+      status: sales.salesStatus, result, urls: result.evidence.map(row => row.sourceUrl),
+      counts: [sales.receivedCount, sales.acceptedCount, sales.excludedCount],
+      exclusions: sales.upstreamExclusions,
+    };
+  });
+}
+
+async function expectChartSales(page, count) {
+  await expect(page.locator("#positionChart")).toHaveAccessibleName(new RegExp(`\\b${count} recorded sales`));
+  await expect(page.locator(".history-values, .history-coverage")).toHaveCount(0);
 }
 
 test.use({ serviceWorkers: "block" });
@@ -96,14 +124,11 @@ test("CLIENT-05I detail reopens saved printing without catalog options and detec
       { appUrl, item },
     );
   await open(saved);
-  await expect(page.locator(".identity-details")).not.toContainText(
-    "Printing details incomplete",
-  );
+  await expect(page.locator(".identity-details, #confirmPrintingButton")).toHaveCount(0);
   await expect(page.locator("#checkExactSalesButton")).toBeVisible();
   await open({ ...saved, variantOptions: [] });
-  await expect(page.locator(".identity-details")).toContainText(
-    "Printing details incomplete",
-  );
+  await expect(page.locator("#confirmPrintingButton")).toBeVisible();
+  await expect(page.locator("#checkExactSalesButton")).toHaveCount(0);
 });
 
 test("CLIENT-05I form saves to disposable database and fresh browser login reopens printing", async ({
@@ -183,7 +208,7 @@ test("CLIENT-05I form saves to disposable database and fresh browser login reope
     noncriticalErrors: 0,
   };
   const routePage = async (target) => {
-    await target.route("**/app.js?v=144", (route) =>
+    await target.route("**/app.js?v=145", (route) =>
       route.fulfill({
         contentType: "application/javascript",
         body: instrumentedApp,
@@ -373,7 +398,7 @@ test.beforeAll(async () => {
   );
   const result = await build({
     stdin: {
-      contents: `${source}\nexport { state, renderCollection, renderDetail, routeTo, bindEvents, catalogItem, openCardDetail, openPurchaseLotSheet, refreshLivePricing, chartInstance, loadSales, restorePortfolioPricing, refreshSavedPortfolio, sessionLoadVersion, refreshWatchlistPricing, restoreWatchedSales, hasSavedInventoryPrices, loadSavedPortfolio };`,
+      contents: `${source}\nexport { state, renderCollection, renderDetail, routeTo, bindEvents, catalogItem, openCardDetail, openPurchaseLotSheet, refreshLivePricing, chartInstance, retainedSaleEvidence, exactSaleContext, latestEbaySoldValuation, loadSales, restorePortfolioPricing, refreshSavedPortfolio, sessionLoadVersion, refreshWatchlistPricing, restoreWatchedSales, hasSavedInventoryPrices, loadSavedPortfolio };`,
       resolveDir: root,
       sourcefile: "app.js",
     },
@@ -503,7 +528,7 @@ function gradedCopy(key, { sold = false } = {}) {
 }
 
 async function setup(page, { soldB = false, onSale } = {}) {
-  await page.route("**/app.js?v=144", (route) =>
+  await page.route("**/app.js?v=145", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -613,7 +638,8 @@ test("opening a graded copy reads exact comps without persisting or inventing it
   expect(reads[0].grader).toBe("PSA");
   expect(reads[0].grade).toBe("10");
   expect(writes).toEqual([]);
-  await expect(page.locator(".exact-sold-value")).toContainText("Confirm the printing");
+  await expect(page.locator(".exact-sold-value #confirmPrintingButton")).toBeVisible();
+  await expect(page.locator(".exact-sold-value strong")).toHaveText("—");
 });
 
 test("adding a legacy copy preserves its saved printing in the graded-copy request", async ({ page }) => {
@@ -952,10 +978,10 @@ test("dated ECB fixture converts synthetic sales without external traffic", asyn
     "$120.00",
   );
   await openSaleDetails(page);
-  await page.locator("#exactSaleEvidence > summary").click();
+  await expect(page.locator("#exactSaleEvidence")).toHaveCount(0);
   const nativeBefore = {
     amount: await page.locator(".exact-sold-value > strong").textContent(),
-    evidence: await page.locator("#exactSaleEvidence a").allTextContents(),
+    evidence: (await savedReport(page)).urls,
     currency: await page.locator("#detailValuationCurrency").inputValue(),
   };
   await openSaleDetails(page);
@@ -986,10 +1012,10 @@ test("dated ECB fixture converts synthetic sales without external traffic", asyn
   await expect(page.locator(".exact-sold-value > strong")).toHaveText(
     "$120.00",
   );
-  await expect(page.locator("#exactSaleEvidence a")).toHaveCount(3);
+  expect((await savedReport(page)).urls).toHaveLength(3);
   expect({
     amount: await page.locator(".exact-sold-value > strong").textContent(),
-    evidence: await page.locator("#exactSaleEvidence a").allTextContents(),
+    evidence: (await savedReport(page)).urls,
     currency: await page.locator("#detailValuationCurrency").inputValue(),
   }).toEqual(nativeBefore);
   await page.screenshot({
@@ -1099,10 +1125,8 @@ test("CLIENT-05F displays dated ECB equivalent without changing native sale evid
     /ecb.europa.eu/,
   );
   await openSaleDetails(page);
-  await page.locator("#exactSaleEvidence > summary").click();
-  await expect(page.locator("#exactSaleEvidence")).toContainText(
-    "EUR sales are separate",
-  );
+  expect((await savedReport(page)).result.currency).toBe("USD");
+  await expect(page.locator("#exactSaleEvidence")).toHaveCount(0);
   await mkdir(fxEvidenceDir, { recursive: true });
   await page.screenshot({
     path: testInfo.outputPath(`${testInfo.project.name}-usd-equivalent.png`),
@@ -1117,7 +1141,8 @@ test("CLIENT-05F displays dated ECB equivalent without changing native sale evid
   await expect(page.locator(".exact-sold-value > strong")).toHaveText(
     "$125.00",
   );
-  await expect(page.locator(".exact-sold-value")).toContainText("Original €100.00");
+  expect((await savedReport(page)).result.currency).toBe("EUR");
+  expect((await savedReport(page)).result.estimate).toBe(100);
   expect(await page.evaluate(async url => (await import(url)).state.detailValuationContext.currency, appUrl)).toBe("EUR");
   await openSaleDetails(page);
   await page.locator("#toggleExactFxButton").click();
@@ -1384,22 +1409,10 @@ test("CLIENT-05B offline UI replay keeps unresolved sample context unavailable",
   await expect(page.locator(".sold-actions > #confirmPrintingButton")).toBeVisible();
   await expect(page.locator("#checkExactSalesButton")).toBeHidden();
   await openSaleDetails(page);
-  await page.locator("#checkExactSalesButton").click();
-  await expect(page.locator(".exact-sold-value")).toContainText(
-    "Estimate unavailable",
-  );
-  await expect(page.locator(".exact-sold-value")).toContainText(
-    "Confirm the printing, grade and label",
-  );
-  await openSaleDetails(page);
-  await page.locator("#exactSaleEvidence > summary").click();
-  await expect(page.locator("#exactSaleEvidence")).toContainText(
-    "3 received · 3 accepted · 0 excluded before valuation",
-  );
-  await expect(page.locator("#exactSaleEvidence")).toContainText(
-    "unverified context",
-  );
-  expect(requests).toBe(1);
+  await expect(page.locator("#checkExactSalesButton")).toHaveCount(0);
+  await expect(page.locator(".exact-sold-value strong")).toHaveText("—");
+  await expect(page.locator(".sold-actions .inline-source-link")).toHaveCount(0);
+  expect(requests).toBe(0);
 });
 
 test("exact sold value follows selected copy, currency and grade without inventory writes", async ({
@@ -1467,15 +1480,11 @@ test("exact sold value follows selected copy, currency and grade without invento
   await page.locator("#checkExactSalesButton").click();
   await expect(page.locator(".exact-sold-value")).toContainText("$120.00");
   await openSaleDetails(page);
-  await page.locator("#exactSaleEvidence > summary").click();
-  await expect(page.locator("#exactSaleEvidence a")).toHaveCount(3);
-  await expect(page.locator("#exactSaleEvidence")).toContainText(
-    "EUR sales are separate",
-  );
-  await expect(page.locator("#exactSaleEvidence")).toContainText(
-    "Limited recent sample",
-  );
-  await expect(page.locator(".market-hero")).not.toContainText("Checking…");
+  const proof = await savedReport(page);
+  expect(proof.urls).toHaveLength(3);
+  expect(proof.result.currency).toBe("USD");
+  expect(proof.result.confidence.level).toBe("limited");
+  await expect(page.locator(".collection-price")).not.toContainText("Checking…");
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth,
@@ -1487,15 +1496,14 @@ test("exact sold value follows selected copy, currency and grade without invento
   });
   await page.locator("#checkExactSalesButton").click();
   await expect(page.locator(".exact-sold-value")).toContainText("$120.00");
-  await expect(page.locator(".exact-sold-value")).toContainText(
-    "Couldn’t update",
-  );
+  await expect(page.locator("#checkExactSalesButton")).toHaveText("Try sales again");
+  expect((await savedReport(page)).urls).toEqual(proof.urls);
   await openValueContext(page);
   await page.locator("#detailValuationCurrency").selectOption("EUR");
   await expect(page.locator(".exact-sold-value")).not.toContainText("$120.00");
   await page.locator("#checkExactSalesButton").click();
   await expect(page.locator(".exact-sold-value")).toContainText("€110.00");
-  await expect(page.locator(".market-hero")).not.toContainText("Checking…");
+  await expect(page.locator(".collection-price")).not.toContainText("Checking…");
   await page.screenshot({
     path: testInfo.outputPath(`${testInfo.project.name}-exact-eur.png`),
   });
@@ -1507,9 +1515,7 @@ test("exact sold value follows selected copy, currency and grade without invento
   await expect(page.locator(".exact-sold-value")).toContainText(
     "€120.00",
   );
-  await expect(page.locator(".exact-sold-value")).toContainText(
-    "Last matching eBay sale",
-  );
+  expect((await savedReport(page)).result.newestSoldAt).toBeTruthy();
   await openValueContext(page);
   await page.locator("#detailValuationCurrency").selectOption("USD");
   await openValueContext(page);
@@ -1518,17 +1524,13 @@ test("exact sold value follows selected copy, currency and grade without invento
   await page.locator("#detailValuationGrade").press("Tab");
   await page.locator("#checkExactSalesButton").click();
   await expect(page.locator(".exact-sold-value")).toContainText("$120.00");
-  await expect(page.locator(".exact-sold-value")).toContainText(
-    "Older completed sales",
-  );
+  await expect(page.locator(".sold-summary")).toHaveText("Older price");
   await openValueContext(page);
   await page.locator("#detailValuationGrade").fill("7");
   await openValueContext(page);
   await page.locator("#detailValuationGrade").press("Tab");
   await page.locator("#checkExactSalesButton").click();
-  await expect(page.locator(".exact-sold-value")).toContainText(
-    "Couldn’t update",
-  );
+  await expect(page.locator("#checkExactSalesButton")).toHaveText("Try sales again");
   await expect(page.locator(".exact-sold-value")).toContainText(
     "Estimate unavailable",
   );
@@ -1538,7 +1540,7 @@ test("exact sold value follows selected copy, currency and grade without invento
   await page.locator("#detailValuationGrade").press("Tab");
   await page.locator("#checkExactSalesButton").click();
   await expect(page.locator(".exact-sold-value")).toContainText(
-    "No eligible recent eBay sale",
+    "Estimate unavailable",
   );
   await openValueContext(page);
   await page.locator("#detailValuationGrade").fill("10");
@@ -1554,7 +1556,7 @@ test("exact sold value follows selected copy, currency and grade without invento
   );
   await page.locator("#checkExactSalesButton").click();
   await expect(page.locator(".exact-sold-value")).toContainText(
-    "No eligible recent eBay sale",
+    "Estimate unavailable",
   );
   await page.locator(`[data-copy-id="${copyIds.b}"]`).click();
   await expect(page.locator("#copyNavigationTitle")).toHaveText("Copy 2 of 3");
@@ -1615,37 +1617,28 @@ test("provider exclusions remain traceable through retry and clear with context"
   await page.locator("#checkExactSalesButton").click();
   await expect(page.locator(".exact-sold-value")).toContainText("$120.00");
   await openSaleDetails(page);
-  await page.locator("#exactSaleEvidence > summary").click();
-  await expect(page.locator("#exactSaleEvidence")).toContainText(
-    "5 received · 3 accepted · 2 excluded before valuation",
-  );
-  await expect(page.locator("#exactSaleEvidence")).toContainText(
-    "pkmnprices:9001 (context mismatch)",
-  );
-  await expect(page.locator("#exactSaleEvidence")).toContainText(
-    "unidentified provider row (normalization rejected)",
-  );
-  await expect(page.locator("#exactSaleEvidence a")).toHaveCount(3);
+  const proof = await savedReport(page);
+  expect(proof.counts).toEqual([5, 3, 2]);
+  expect(proof.exclusions).toEqual([
+    { id: "pkmnprices:9001", reason: "context_mismatch" },
+    { id: null, reason: "normalization_rejected" },
+  ]);
+  expect(proof.urls).toHaveLength(3);
+  await expect(page.locator("#detailContent")).not.toContainText("pkmnprices:9001");
   await mkdir(valuationEvidenceDir, { recursive: true });
   await page.screenshot({
     path: testInfo.outputPath(`${testInfo.project.name}-upstream-exclusions.png`),
     fullPage: true,
   });
   await page.locator("#checkExactSalesButton").click();
-  await expect(page.locator(".exact-sold-value")).toContainText(
-    "Couldn’t update",
-  );
-  await expect(page.locator("#exactSaleEvidence")).toContainText(
-    "pkmnprices:9001 (context mismatch)",
-  );
+  await expect(page.locator("#checkExactSalesButton")).toHaveText("Try sales again");
+  expect((await savedReport(page)).exclusions).toEqual(proof.exclusions);
   await openValueContext(page);
   await page.locator("#detailValuationCurrency").selectOption("EUR");
   await expect(page.locator(".exact-sold-value")).not.toContainText("$120.00");
   await expect(page.locator("#exactSaleEvidence")).toHaveCount(0);
   await page.locator("#checkExactSalesButton").click();
-  await expect(page.locator("#exactSaleEvidence")).toContainText(
-    "0 received · 0 accepted · 0 excluded before valuation",
-  );
+  await expect.poll(async () => (await savedReport(page)).counts).toEqual([0, 0, 0]);
   await page.locator(`[data-copy-id="${copyIds.b}"]`).click();
   await expect(page.locator("#exactSaleEvidence")).toHaveCount(0);
   expect(calls).toBe(3);
@@ -1700,7 +1693,7 @@ test("grouped inventory reopens all copies and keeps the sold copy's history", a
 
   await page.locator("[data-open-position]").click();
   await expect(page.locator("#copyNavigationTitle")).toHaveText("Copy 1 of 3");
-  await expect(page.locator(".copy-navigation-strip button")).toHaveCount(3);
+  await expect(page.locator(".copy-facts button")).toHaveCount(3);
   await capture(page, testInfo, "copy-navigation");
 
   await page.locator("#nextCopyButton").focus();
@@ -1708,11 +1701,11 @@ test("grouped inventory reopens all copies and keeps the sold copy's history", a
   await expect(page.locator("#copyNavigationTitle")).toHaveText("Copy 2 of 3");
   await expect(page.locator(`[data-copy-id="${copyIds.b}"]`)).toBeFocused();
   await expect(page.locator(".copy-facts")).toContainText("000002");
-  await expect(page.locator(".copy-facts")).toContainText("2026-02-02");
-  await expect(page.locator(".copy-facts")).toContainText("$20.00");
+  await expect(page.locator(".detail-performance")).toContainText("Realized P/L");
   await expect(page.locator(".copy-facts")).toContainText("Sold");
 
-  await page.locator('details[data-detail-tool="purchases"] > summary').click();
+  await openCopyActivity(page);
+  await expect(page.locator(".transaction-list")).toContainText("2026-02-02");
   await expect(page.locator(".transaction-list")).toContainText("$20.00 paid");
   await expect(page.locator(".transaction-list")).toContainText(
     "Sold 2026-04-04",
@@ -1720,11 +1713,13 @@ test("grouped inventory reopens all copies and keeps the sold copy's history", a
   await expect(page.locator(".transaction-list")).toContainText("$85.00");
   await expect(page.locator("#recordSaleButton")).toHaveCount(0);
   await capture(page, testInfo, "sold-copy-history");
+  await page.locator("#editCancel").click();
 
   await page.locator(`[data-copy-id="${copyIds.c}"]`).click();
   await expect(page.locator(".copy-facts")).toContainText("000003");
-  await expect(page.locator(".copy-facts")).toContainText("2026-03-03");
-  await expect(page.locator(".copy-facts")).toContainText("$30.00");
+  await openCopyActivity(page);
+  await expect(page.locator(".transaction-list")).toContainText("2026-03-03");
+  await expect(page.locator(".transaction-list")).toContainText("$30.00");
 });
 
 test("horizontal swipe changes only the selected copy and keeps vertical gestures inert", async ({ page }, testInfo) => {
@@ -1770,7 +1765,7 @@ test("record sale posts one stable selected-copy id and leaves siblings untouche
   });
   await page.locator("[data-open-position]").click();
   await page.locator(`[data-copy-id="${copyIds.b}"]`).click();
-  await page.locator('details[data-detail-tool="purchases"] > summary').click();
+  await page.locator("#editCopyButton").click();
   await page.locator("#recordSaleButton").click();
   await expect(page.locator("#sheetTitle")).toHaveText("Record a sale");
   await expect(page.locator("#bottomSheet")).toContainText("cert 000002");
@@ -1867,9 +1862,7 @@ test("direct-identity failure stays unavailable without writes or external traff
   await expect(page.locator(".exact-sold-value")).toContainText(
     "Estimate unavailable",
   );
-  await expect(page.locator(".exact-sold-value")).toContainText(
-    "Couldn’t update",
-  );
+  await expect(page.locator("#checkExactSalesButton")).toHaveText("Try sales again");
   await expect(page.locator("#toggleExactFxButton")).toHaveCount(0);
   expect(salesRequests).toBe(1);
   expect(unexpected).toEqual([]);
@@ -1893,12 +1886,12 @@ test("retained older reported comps stay labelled and traceable without external
   await page.locator("[data-open-position]").first().click();
   await page.locator("#checkExactSalesButton").click();
   await expect(page.locator(".exact-sold-value > strong")).toHaveText("$7,300.00");
-  await expect(page.locator(".exact-sold-value")).toContainText("Older completed sales");
+  await expect(page.locator(".sold-summary")).toContainText("Older price");
   await openSaleDetails(page);
-  await page.locator("#exactSaleEvidence > summary").click();
-  await expect(page.locator("#exactSaleEvidence")).toContainText("4 received · 3 accepted · 1 excluded before valuation");
-  await expect(page.locator("#exactSaleEvidence")).toContainText("fixture-excluded");
-  await expect(page.locator("#exactSaleEvidence")).toContainText("Limited recent sample");
+  const proof = await savedReport(page);
+  expect(proof.counts).toEqual([4, 3, 1]);
+  expect(proof.exclusions[0].id).toBe("fixture-excluded");
+  expect(proof.result.confidence.level).toBe("stale");
   expect(reads).toBe(1);
   expect(unexpected).toEqual([]);
   expect(writes).toEqual([]);
@@ -1910,7 +1903,7 @@ async function openValueContext(page) {
     await context.locator("summary").click();
 }
 
-test("printing details show the saved release year and keep unknown years truthful", async ({ page }) => {
+test("compact copy navigation preserves raw release values and omits the printing report", async ({ page }) => {
   await setup(page);
   await page.evaluate(async (url) => {
     const { state } = await import(url);
@@ -1919,17 +1912,14 @@ test("printing details show the saved release year and keep unknown years truthf
     state.items[2].release = "unconfirmed";
   }, appUrl);
   await page.locator("[data-open-position]").click();
-  const year = page.locator(".identity-secondary > div").filter({ has: page.getByText("Year", { exact: true }) });
-  await expect(page.locator(".identity-details")).not.toHaveAttribute("open");
-  await page.locator(".identity-details > summary").click();
-  await expect(year).toContainText("1999");
-  await expect(year).not.toContainText("2026");
-  await page.locator("#nextCopyButton").click();
-  await page.locator(".identity-details > summary").click();
-  await expect(year).toContainText("Unknown");
-  await page.locator("#nextCopyButton").click();
-  await page.locator(".identity-details > summary").click();
-  await expect(year).toContainText("Unknown");
+  for (const [index, value] of ["1999-01-09", "", "unconfirmed"].entries()) {
+    if (index) await page.locator("#nextCopyButton").click();
+    await expect(page.locator(".identity-details, .identity-secondary")).toHaveCount(0);
+    expect(await page.evaluate(() => {
+      const { state } = globalThis.fixtureCopyApp;
+      return state.items.find(item => item.uid === state.detailId).release;
+    })).toBe(value);
+  }
 });
 
 test("selected-copy sale reloads persisted history and reopens without changing siblings", async ({ page }, testInfo) => {
@@ -1978,7 +1968,7 @@ test("selected-copy sale reloads persisted history and reopens without changing 
   });
   await page.locator("[data-open-position]").click();
   await page.locator(`[data-copy-id="${copyIds.b}"]`).click();
-  await page.locator('details[data-detail-tool="purchases"] > summary').click();
+  await page.locator("#editCopyButton").click();
   await page.locator("#recordSaleButton").click();
   await page.locator("#saleDate").fill("2026-04-04");
   await page.locator("#salePrice").fill("100");
@@ -1989,7 +1979,7 @@ test("selected-copy sale reloads persisted history and reopens without changing 
   await expect(page.locator(".copy-facts")).toContainText("Sold");
   await expect(page.locator(".copy-facts")).toContainText("000002");
   await expect(page.locator("#recordSaleButton")).toHaveCount(0);
-  if (!(await page.locator('details[data-detail-tool="purchases"]').evaluate((el) => el.open))) await page.locator('details[data-detail-tool="purchases"] > summary').click();
+  await openCopyActivity(page);
   await expect(page.locator(".transaction-list")).toBeVisible();
   await expect(page.locator(".transaction-list")).toContainText("Sold 2026-04-04");
   await expect(page.locator(".transaction-list")).toContainText("$85.00");
@@ -2005,13 +1995,14 @@ test("selected-copy sale reloads persisted history and reopens without changing 
   expect(saved[0]).toMatchObject({ certificationNumber: "000001", costBasis: 10, notes: "Copy 1 notes", location: "Legacy 1" });
   expect(saved[1]).toMatchObject({ certificationNumber: "000002", allocatedSoldCost: 20 });
   expect(saved[2]).toMatchObject({ certificationNumber: "000003", costBasis: 30, notes: "Copy 3 notes", location: "Legacy 3" });
+  await page.locator("#editCancel").click();
   await page.evaluate(() => document.activeElement?.blur());
   if (process.env.MICA_RESET_SALE_CAPTURE === "1") await page.screenshot({ path: `docs/evidence/client-reset-2026-10-03/sold-copy-${testInfo.project.name}-fixture.png`, fullPage: true });
   await page.evaluate(async (url) => { const { routeTo } = await import(url); routeTo("collection"); }, appUrl);
   await page.locator("[data-open-position]").click();
   await page.locator(`[data-copy-id="${copyIds.b}"]`).click();
   await expect(page.locator(".copy-facts")).toContainText("Sold");
-  if (!(await page.locator('details[data-detail-tool="purchases"]').evaluate((el) => el.open))) await page.locator('details[data-detail-tool="purchases"] > summary').click();
+  await openCopyActivity(page);
   await expect(page.locator(".transaction-list")).toBeVisible();
   await expect(page.locator(".transaction-list")).toContainText("$85.00");
   await expect(page.locator(".transaction-notes")).toHaveText(["Purchase 000002 <original>", "Sale <receipt>"]);
@@ -2075,13 +2066,15 @@ for (const [prices, estimate] of [[[100,110,120],100],[[225,215,230.2,219,220.46
     return route.fulfill({contentType:"application/json",body:JSON.stringify(soldPayload(lookup,sales))});
   });
   await page.evaluate(async ({appUrl,copies})=>{const {state,refreshLivePricing,openCardDetail}=await import(appUrl);state.session={...state.session,access_token:"fixture-read-token"};state.items=[{...copies[0],id:"tcgdex:en:unavailable",uid:"unavailable-copy",cardState:"raw",gradingCompany:"",grade:"",price:null,notes:"Unpriced entry preserved"},...copies];await refreshLivePricing();state.items.forEach(item=>delete item.exactSaleEvidence);openCardDetail(state.items.find(item=>item.cardState==="graded"),true);},{appUrl,copies:[gradedCopy("a"),gradedCopy("b")]});
-  await expect(page.locator(".exact-sold-value")).toContainText("$"+estimate.toFixed(2));
+  const lastSeven = prices.slice(0, 7);
+  const average = lastSeven.reduce((sum, price) => sum + price, 0) / lastSeven.length;
+  await expect(page.locator(".exact-sold-value > strong")).toHaveText("$" + average.toFixed(2));
+  await expect(page.locator(".collection-price")).toContainText("Mica Price");
   await expect(page.locator("#positionChart")).toBeVisible();
   await page.waitForTimeout(500);
   await expect(page.locator(".detail-performance")).not.toContainText("Purchase cost or matching value missing");
   await expect(page.locator("#detailContent")).toContainText("Price history");
-  await page.locator(".history-values > summary").click();
-  await expect(page.locator(".history-values tbody tr")).toHaveCount(prices.length);
+  await expectChartSales(page, prices.length);
   expect(await page.evaluate(async url=>(await import(url)).state.items.find(item=>item.id==="tcgdex:en:unavailable").notes,appUrl)).toBe("Unpriced entry preserved");
   expect(await page.evaluate(async url=>(await import(url)).state.items.find(item=>item.id==="tcgdex:en:unavailable").pricingStatus,appUrl)).toBe("error");
   expect(valuationWrites).toBe(0);
@@ -2103,7 +2096,8 @@ test('latest slab comp and full-width recorded history stay legible in light and
  });
  await page.evaluate(({item})=>{const app=globalThis.fixtureCopyApp;app.state.session={user:{id:'11111111-1111-4111-8111-111111111111'},access_token:'fixture'};app.state.items=[item];document.body.classList.add('authenticated');document.querySelector('#authGate').hidden=true;document.querySelector('#appShell').removeAttribute('aria-hidden');app.openCardDetail(item,true);},{item:{...gradedCopy('a'), id:'tcgdex:en:swsh7-215', name:'Umbreon VMAX', number:'215/203', set:'Evolving Skies'}});
  await expect(page.locator('.exact-sold-value > strong')).toHaveText('$5,000.00');
- await expect(page.locator('.recent-comp-summary')).toHaveText('Last 3 sales · median $1,020.00 · $1,000.00–$5,000.00');
+ await expect(page.locator(".recent-comp-summary, .sale-comps")).toHaveCount(0);
+ expect((await savedReport(page)).result.recentComps).toMatchObject({count:3,median:1020,low:1000,high:5000});
  await expect(page.locator('#positionChart')).toBeVisible();
  await expect(page.locator('#detailTitle')).toContainText('PSA 10');
  await expect(page.locator('#detailTitle')).toContainText('Holofoil');
@@ -2112,9 +2106,8 @@ test('latest slab comp and full-width recorded history stay legible in light and
  await expect(page.locator('#positionChart')).toBeVisible();
  await page.evaluate(()=>{const app=globalThis.fixtureCopyApp;app.state.detailSales.salesStatus='live';app.renderDetail();},appUrl);
  await expect(page.locator('.exact-sold-value > .sold-actions > .inline-source-link')).toHaveAccessibleName('Sold on eBay · Search for Umbreon VMAX 215/203 Evolving Skies PSA 10');
- await expect(page.locator('.sold-price-details')).not.toHaveAttribute('open','');
- await expect(page.locator('.sold-summary')).toContainText('Older price');
- await expect(page.locator('.sold-price-details > summary')).toBeVisible();
+ await expect(page.locator(".sold-price-details")).toHaveCount(0);
+ await expect(page.locator(".sold-summary")).toHaveText("Older price");
  await expect(page.locator('#toggleExactFxButton')).toBeHidden();
  if(testInfo.project.name !== 'desktop-chromium') {
   await page.setViewportSize({width:375,height:667});
@@ -2125,8 +2118,8 @@ test('latest slab comp and full-width recorded history stay legible in light and
  await expect(page.locator('.copy-navigation.single-copy #nextCopyButton')).toBeHidden();
  const bounds=await page.evaluate(()=>{const {chartInstance:chart}=globalThis.fixtureCopyApp;return {min:chart.options.scales.x.min,max:chart.options.scales.x.max,breakBeforeSecond:chart.getDatasetMeta(0).data[1].stop};},appUrl);
  expect(bounds).toEqual({min:Date.parse(dates[0]),max:Date.parse(dates[2]),breakBeforeSecond:true});
- await expect(page.locator('#cardPriceHistory .history-coverage')).toContainText('3 recorded sales');
- await expect(page.locator('.history-period-change')).toContainText('Jul 1, 2026 → Aug 31, 2026');
+ await expectChartSales(page, 3);
+ await expect(page.locator(".history-period-change")).not.toContainText("2026");
  await page.locator(`#cardHistoryRange [data-range="${'1y'}"]`).click();
  expect(await page.evaluate(()=>globalThis.fixtureCopyApp.chartInstance.options.scales.x.min)).toBe(Date.parse(dates[0]));
  await page.locator(`#cardHistoryRange [data-range="${'all'}"]`).click();
@@ -2146,11 +2139,7 @@ test('latest slab comp and full-width recorded history stay legible in light and
  expect(hover).toEqual({title:'$5,000.00',date:'Aug 31, 2026'});
  await expect(page.locator('.exact-sold-value > .sold-summary')).not.toContainText('Unverified');
  await expect(page.locator('.exact-sold-value > .sold-actions > .inline-source-link')).toHaveText('Sold on eBay');
- await expect(page.locator('.sold-summary')).toContainText('Aug 31, 2026');
-
- await page.locator('.history-values > summary').click();
- await expect(page.locator('.history-values tbody tr')).toHaveCount(3);
- await page.locator('.history-values > summary').click();
+ await expect(page.locator(".sold-summary")).not.toContainText("Aug 31, 2026");
 
  expect(await page.evaluate(()=>globalThis.fixtureCopyApp.chartInstance.options.scales.y.position)).toBe("right");
  expect(await page.evaluate(()=>globalThis.fixtureCopyApp.chartInstance.config.plugins.some(plugin=>plugin.id==="historyCursor"))).toBe(true);
@@ -2164,15 +2153,14 @@ test('latest slab comp and full-width recorded history stay legible in light and
  const savedChart=await page.evaluate(()=>globalThis.fixtureCopyApp.state.items[0].exactSaleEvidence.chartHistory);
  expect(savedChart.version).toBe('daily-median-v1');expect(savedChart.points).toHaveLength(2);
  await expect(page.getByRole('heading', {name: 'Price history', exact: true})).toBeVisible();
- const originalSaleUrl='https://www.ebay.com/itm/11002?nordt=true&orig_cvip=true&rt=nc';
+ const originalSaleUrl='https://www.ebay.com/itm/11002';
  const soldLink=page.locator('.exact-sold-value > .sold-actions > .inline-source-link');
  await expect(soldLink).toHaveAttribute('rel','noopener noreferrer');
- await expect(page.locator('.sale-comps .comp-receipt').first()).toHaveAttribute('href',originalSaleUrl);
- await openSaleDetails(page);
- await page.locator('#exactSaleEvidence > summary').click();
- const evidenceLinks=await page.locator('#exactSaleEvidence a').evaluateAll(links=>links.map(link=>link.href));
+ await expect(page.locator(".sale-comps, #exactSaleEvidence")).toHaveCount(0);
+ const evidenceLinks = (await savedReport(page)).urls;
  expect(evidenceLinks).toContain(originalSaleUrl);
- expect(evidenceLinks.every(href=>new URL(href).searchParams.get('orig_cvip')==='true')).toBe(true);
+ expect(evidenceLinks.every(href=>new URL(href).hostname==='www.ebay.com')).toBe(true);
+ await expect(soldLink).not.toHaveAttribute('href', /\/itm\//);
  // Capture the real navigation while keeping CI offline and independent of eBay.
  await page.context().route('https://www.ebay.com/**',route=>route.fulfill({contentType:'text/html',body:'<title>External destination</title>'}));
  const popupPromise=page.waitForEvent('popup');
@@ -2395,7 +2383,7 @@ test('saved slab pricing survives partial metadata enrichment during a backgroun
   a.openCardDetail(legacy,true);
  },{legacy});
  await expect.poll(()=>Boolean(release)).toBe(true);
- await expect(page.locator('.exact-sold-value > strong')).toHaveText('Loading price…');
+ await expect(page.locator('.exact-sold-value > strong')).toHaveText('Checking…');
  await page.evaluate(()=>{const a=globalThis.fixtureCopyApp;a.state.items=a.state.items.map(item=>({...item,externalIds:{...item.externalIds,pkmnprices:'17262'}}));});
  release();
  await expect(page.locator('body')).toHaveAttribute('data-refresh-finished','yes');
@@ -2431,7 +2419,7 @@ test("slab history switches from weekly sale medians to daily prices without ref
     app.openCardDetail(item, true);
   }, gradedCopy("a"));
   const chart = page.locator("#cardPriceHistory");
-  await expect(chart.locator(".history-coverage")).toContainText("Weekly median · 14 recorded sales");
+  await expectChartSales(page, 14);
   await expect.poll(() => page.evaluate(() => globalThis.fixtureCopyApp.chartInstance?.data.datasets[0].label)).toBe("Weekly median");
   const weekly = await page.evaluate(() => {
     const c = globalThis.fixtureCopyApp.chartInstance, ds = c.data.datasets[0];
@@ -2444,7 +2432,7 @@ test("slab history switches from weekly sale medians to daily prices without ref
   expect(weekly.interpolation).toBe("monotone");
   expect(weekly.radius).toEqual([0, 0, 0, 0, 2.5]);
   expect(weekly.tooltip[1]).toBe("Weekly median · 5 sales");
-  await expect(chart.locator(".history-interval-key")).toHaveText("40 days without a record");
+  await expect(chart.locator(".history-interval-key")).toHaveCount(0);
   await chart.locator("canvas").evaluate(el => el.scrollIntoView({block: "center"}));
   // Check the actual stroke at three positions independent of rasterization.
   // Also sample Chromium pixels and retain a WebKit render for visual review.
@@ -2474,11 +2462,10 @@ test("slab history switches from weekly sale medians to daily prices without ref
       contentType: "image/png",
     });
   }
-  await chart.locator(".history-values > summary").click();
-  await expect(chart.locator("tbody tr")).toHaveCount(14);
+  await expectChartSales(page, 14);
   await chart.locator('#cardHistoryRange [data-range="1m"]').click();
   await expect.poll(() => page.evaluate(() => globalThis.fixtureCopyApp.chartInstance?.data.datasets[0].label)).toBe("Daily median");
-  await expect(chart.locator("tbody tr")).toHaveCount(5);
+  await expectChartSales(page, 5);
   await expect(chart.locator(".history-interval-key")).toHaveCount(0);
   expect(reads).toBe(1);
 });
@@ -2785,14 +2772,15 @@ test("slab history drains multiple archive batches behind the quote and stops on
   }, gradedCopy("a"));
   try {
     await expect(page.locator(".exact-sold-value > strong")).toHaveText("$110.00");
-    await expect(page.locator("#cardPriceHistory .history-coverage")).toContainText("2 recorded sales");
+    await expectChartSales(page, 2);
   } finally { releaseArchive(); }
-  await expect(page.locator("#cardPriceHistory .history-coverage")).toContainText("5 recorded sales");
+  await expectChartSales(page, 5);
   await expect.poll(() => requests.length).toBe(5);
   await expect.poll(() => page.evaluate(() => globalThis.fixtureCopyApp.state.detailSales.salesStatus)).toBe("live");
   expect(requests).toEqual(["quote", null, null, null, null]);
-  await expect(page.locator(".exact-sold-value > strong")).toHaveText("$110.00");
-  await expect(page.locator("#cardPriceHistory tbody tr")).toHaveCount(5);
+  await expect(page.locator(".exact-sold-value > strong")).toHaveText("$102.80");
+  await expect(page.locator(".collection-price")).toContainText("Mica Price");
+  expect((await savedReport(page)).result.distinctSaleCount).toBe(5);
 });
 
 test("visible saved and watched slabs share one archive read and keep their own label trends", async ({page}) => {
@@ -2959,15 +2947,13 @@ test("saved quote expands to every slab sale, survives offline reopen and never 
   await page.route("**/api/capabilities?surface=portfolio", route=>route.fulfill({status:503,json:{}}));
   page.on("request",req=>{const u=new URL(req.url());if(soldEvidenceRequest(u)||u.pathname==="/api/cards")paid++;});
   await openPreviewSlab(page,fixture);
-  await expect(page.locator(".exact-sold-value > strong")).toHaveText("$885.00");
-  await expect(page.locator(".sale-comps summary").first()).toHaveText("Comps (36)");
-  await expect(page.locator("#positionChart")).toBeVisible();
-  await expect(page.locator(".detail-chart")).toContainText("36 recorded sales");
+  await expect(page.locator(".exact-sold-value > strong")).toHaveText("$840.71");
+  expect((await savedReport(page)).result.estimate).toBe(885);
+  await expectChartSales(page, 36);
   online = false;
   await openPreviewSlab(page,fixture);
   await expect.poll(()=>positionReads).toBe(2);
-  await expect(page.locator(".sale-comps summary").first()).toHaveText("Comps (36)");
-  await expect(page.locator("#positionChart")).toBeVisible();
+  await expectChartSales(page, 36);
   const other = previewSlab({...fixture.copy,gradeQualifier:"OC"});
   await openPreviewSlab(page,other);
   await expect(page.locator("#retrySavedHistory")).toBeVisible();
@@ -2980,7 +2966,7 @@ test("saved quote expands to every slab sale, survives offline reopen and never 
   await expect(page.locator(".exact-sold-value")).not.toContainText("1 matching sale");
   await page.route("**/api/capabilities?surface=portfolio",route=>route.fulfill({json:{view:fixture.view}}));
   await page.locator("#retrySavedHistory").click();
-  await expect(page.locator(".detail-chart")).toContainText("36 recorded sales");
+  await expectChartSales(page, 36);
   expect(paid).toBe(0);
 });
 
@@ -2996,8 +2982,9 @@ test("a newer single-sale refresh keeps all saved days without reviving a withdr
       correctedSaleIds:[prior.sales[5].providerSaleId],correctionsThrough:new Date().toISOString(),historyScope:"archive"}});
   });
   await openPreviewSlab(page,fixture);
-  await expect(page.locator(".exact-sold-value > strong")).toHaveText("$930.00");
-  await expect(page.locator(".sale-comps summary").first()).toHaveText("Comps (35)");
+  await expect(page.locator(".exact-sold-value > strong")).toHaveText("$847.43");
+  expect((await savedReport(page)).result.estimate).toBe(930);
+  await expectChartSales(page, 35);
   await expect(page.locator("#positionChart")).toBeVisible();
   const ids=await page.evaluate(()=>globalThis.fixtureCopyApp.state.items[0].exactSaleEvidence.sales.map(s=>s.providerSaleId));
   expect(new Set(ids).size).toBe(35);
