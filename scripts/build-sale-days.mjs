@@ -37,9 +37,14 @@ function inCatalog(target, row, label, facts) {
   const parts = row.title.split(" · ");
   if (!product || parts.length !== 4) return false;
   const [name, condition, printing, language] = parts;
+  // A retail title can omit the separator before the number or the
+  // parentheses around the art. Every character in the reconstructed
+  // name must still hash to this one catalog entry.
+  const retail = name.replace(/\s+(\d+\/\d+)$/," - $1")
+    .replace(/\s+(Alternate Art Secret|Alternate Full Art|Full Art|Alternate Art)$/i," ($1)");
   return conditions.has(condition) && catalogFinishes.get(target.variant) === printing &&
     (target.product.language === "en" ? language === "English" : target.product.language === "ja" && language === "Japanese") &&
-    product.title === titleHash(target, name);
+    (product.title === titleHash(target, name) || (retail !== name && product.title === titleHash(target, retail)));
 }
 function listingId(row) {
   if (typeof row.url !== "string" || row.url.length > 1600 || !URL.canParse(row.url)) return null;
@@ -138,12 +143,87 @@ function corroboratedTitle(text, p, facts, rarity, v, label, sku) {
   if (p.language === "ja" && p.set === "japanese/terastal-festival-ex" &&
       facts.setCode === "SV8a")
     text = text.replace(/\bSV8a[ -]+Terastal Fest ex\b/gi,"Terastal Festival ex");
+  // Some slab labels identify an English expansion by the official code
+  // beside the year. PRE also requires the explicit English marker.
+  if (p.language === "en" && label !== "RAW" && v === "holo" &&
+      ["Special Illustration Rare","Illustration Rare"].includes(rarity) &&
+      /^[A-Z]{3}$/.test(facts.setCode)) {
+    const set = {
+      DRI:["english/destined-rivals","2025"], PAL:["english/paldea-evolved","2023"],
+      JTG:["english/journey-together","2025"], PAR:["english/paradox-rift","2023"],
+      PFL:["english/phantasmal-flames","2025"], PRE:["english/prismatic-evolutions","2025"],
+    }[facts.setCode];
+    if (set && p.set === set[0] && p.sets.at(-1) &&
+        /\bspecial illustration rare\b/i.test(text) === (rarity === "Special Illustration Rare") &&
+        /\billustration rare\b/i.test(text)) {
+      const suffix = facts.setCode === "PRE" ? "[- ]en" : "(?:[- ]en)?";
+      const format = new RegExp("\\b(" + set[1] + " pok[eé]mon) " + facts.setCode + suffix + "(?=\\s)","i");
+      text = text.replace(format, "$1 " + p.sets.at(-1));
+    }
+  }
+
   const lower = text.toLowerCase();
   const code = facts.setCode;
   const named = p.sets.some(set => set.length > 3 && lower.includes(set.toLowerCase()));
   if (!named && !fraction) return text;
   const en = p.language === "en";
+  // "VMAX Climax" can itself supply VMAX. Require the printed name
+  // with the suffix in addition to the expansion and collector number.
+  if (label !== "RAW" && p.language === "ja" && v === "holo" && named &&
+      rarity === "Triple Rare (RRR)" && facts.era === "ソード&シールド" &&
+      p.names.some(n => /\bV(?:MAX|STAR)$/i.test(n) && lower.includes(n.toLowerCase())))
+    text = text.replace(/\bfull[ -]+art\b/gi," ");
+  if (label !== "RAW" && en && named && !v.endsWith("non-holo") && !v.endsWith("reverse-holo")) {
+    if (rarity === "Shining Rare" && p.set === "english/neo-destiny" &&
+        +local > +total && /\bShining\b/i.test(text))
+      text = text.replace(/\bshiny\b/gi," ");
+    if (rarity === "Ultra Rare" && facts.era === "Black & White" && +local > +total &&
+        ["english/plasma-storm/137","english/dark-explorers/109"].includes(p.set + "/" + p.card))
+      text = text.replace(/\b(?:secret|shiny)\b/gi," ");
+    if (rarity === "Secret Rare" && p.set === "english/champion-s-path" && p.number === "079/073" &&
+        p.names.includes("Charizard V"))
+      text = text.replace(/\bshiny\b/gi," ");
+  }
+  if (named && label === "PSA 10") text = text.replace(/\b(PSA\s*10)\s+gm\b/gi,"$1");
+  if (named && label === "PSA 6") text = text.replace(/\b(PSA\s*6)\s+excellent\s*[-/]\s*mint\b/gi,"$1");
+  if (en && named && label !== "RAW" && p.names.some(n => n.endsWith(" LV.X")) &&
+      (facts.era === "Diamond & Pearl" || facts.era === "Platinum")) {
+    text = text.replace(/\b(?:diamond\s*(?:&|and)?\s*pearl(?:\s+dp)?|d\s*&\s*p|dp)\b/gi," ");
+  }
+  if (en && facts.era === "e-Card Series" && fraction && !/\b(?:HP|heavily[ -]played)\b/i.test(text))
+    text = text.replace(/\be[ -]?reader\s+series\b/gi," ");
+  if (en && named && fraction && label === "RAW" && !/\bHP\b/i.test(text))
+    text = text.replace(/\b(?:light\s+play|vlp)\b/gi,"LP");
+  if (en && named && fraction && v.endsWith("non-holo") && !/\bHP\b/i.test(text) && !/\b(?:foil|holo|holofoil)\b/i.test(text))
+    text = text.replace(/\bregular\b/gi," ");
+  if (en && named && fraction && label === "BGS 9.5" && /\bBGS\s*9\.5\b/i.test(text))
+    text = text.replace(/\bquad(?=\s+gem\s*mint\b)|\bsubgrades\b/gi," ");
+  if (en && named && fraction && label !== "RAW")
+    text = text.replace(/\bfreshly\s+graded\b/gi," ").replace(/\bhuge(?=\s+swirl\b)/gi," ");
   const product = facts.products?.[sku];
+  const sv = (en && facts.era === "Scarlet & Violet") ||
+    (p.language === "ja" && facts.era === "スカーレット＆バイオレット");
+  if (sv && named && !/\b(?:HP|heavily[ -]played)\b/i.test(text) && !/\bsv(?:[- /]*(?:p\b|en\b|\d)|\s*vault\b)/i.test(text))
+    text = text.replace(/\b(?:s\s*&\s*v|sv)\b/gi," ");
+  // A single catalogued pair can be written with "and" instead of "&".
+  if (en && facts.era === "Sun & Moon" && named && /\bGX\b/i.test(text) &&
+      !/\b(?:HP|heavily[ -]played)\b/i.test(text) && (text.match(/\band\b/gi) || []).length === 1) {
+    for (const name of p.names) {
+      if (!name.includes(" & ") || !/[ -]GX$/i.test(name)) continue;
+      const pair = name.slice(0,-3).replace(" & "," and ").toLowerCase();
+      const pos = text.toLowerCase().indexOf(pair);
+      if (pos >= 0 && !/[a-z0-9]/i.test(text[pos-1] || "") && !/[a-z0-9]/i.test(text[pos+pair.length] || "")) {
+        text = text.replace(/\band\b/i,"&");
+        break;
+      }
+    }
+  }
+  // For XY printings absent in the secondary catalog, use only the
+  // exact product's published HP. A standalone "HP" is a condition.
+  if (en && named && fraction && facts.era === "XY" && !facts.cards?.[p.card] &&
+      Number.isSafeInteger(product?.hp) && product.hp > 0 && product.hp <= 1000)
+    text = text.replace(new RegExp("\\b" + product.hp + "\\s*HP\\b","gi")," ");
+
   // A long PSA serial can follow the sale title. Never let it supply the
   // card number or remove a second collector fraction, grader or grade.
   if (fraction && named && label.startsWith("PSA ") && (text.match(/#\s*\d{8,9}\b/g) || []).length === 1)
@@ -405,7 +485,18 @@ export function matches(target, row, label, facts) {
   const {product:p, variant:v} = target;
   if (row.platform === "TCGplayer") return inCatalog(target, row, label, facts);
   const title = row.title.normalize("NFKC");
-  const text = v === "reverse-holo" ? title.replace(/\breverse[ -]+foil\b/gi,"Reverse Holo") : title;
+  let text = v === "reverse-holo" ? title.replace(/\breverse[ -]+foil\b/gi,"Reverse Holo") : title;
+  // "LV.X 144/146" is a printed name followed by a number, not a
+  // quantity. Protect only this exact fraction and one matching suffix.
+  if (p.language === "en" && v === "holo" && /^\d{2,3}\/\d{2,3}$/.test(p.number) &&
+      !/\b(?:HP|heavily[ -]played)\b/i.test(text) &&
+      p.sets.some(n => n.length > 3 && text.toLowerCase().includes(n.toLowerCase()))) {
+    const name = p.names.find(n => /^[a-z ]+ LV\.X$/i.test(n));
+    if (name) {
+      const suffix = new RegExp("\\b(" + name.slice(0,-4) + ")LV\\.?\\s*X\\s+(?=" + p.number + "\\b)","i");
+      text = text.replace(suffix,"$1LV.X #");
+    }
+  }
   const residue = exclusions(text, p, v, facts?.rarities?.[p.card]);
   if (residue === null) return false;
   if (/\b(?:lot|pair|box|packs?|bundle|playset|assorted|case|collection|signed|autograph|custom|replica|reprint|promos?|proxy|prerelease|staff|stamp(?:ed)?|league|error|jumbo|misprint|altered|damaged|dmg|pieces|cards?\s+only|reverse|rev\.?\s*holo|perfect|wrong|qualifier|OC|MC|ST|MK|PD)\b|\b(?:\d+\s*x|x\s*\d+)\b|\d\s*[\+&]\s*\d|[<>]/i.test(residue))

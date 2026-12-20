@@ -168,7 +168,7 @@ test("sale-day archives require the exact release, labels and edition despite pr
   assert.equal(accepts(base+" 120HP PSA 10"),true);
   facts["english/base-set"].cards[4].name="Blastoise";
   assert.equal(accepts(base+" 120HP PSA 10"),false);
-  assert.equal(datedKey,"market-days:v7:english/evolving-skies/215/holo");
+  assert.equal(datedKey,"market-days:v8:english/evolving-skies/215/holo");
 });
 
 test("retail descriptors do not erase mismatched numbers, grades or prints",()=>{
@@ -190,7 +190,7 @@ test("earlier receipts extend the exact grade without moving the estimate floor 
     variant:"Holofoil",identityStatus:"exact",promoType:"none",edition:"unlimited",finish:"holofoil"};
   assert.deepEqual(archive.series["PSA 10"],[[first,10011,1]]);
   const read = (source, grade = "PSA 10") => trendProjection(target,approved,grade,source);
-  assert.equal(read({...archive,key:archive.key.replace(":v7:",":v6:")}).daily,undefined);
+  assert.equal(read({...archive,key:archive.key.replace(":v8:",":v7:")}).daily,undefined);
   const view = read(archive);
   assert.deepEqual(view.starts,[first,"2022-10-09"]);
   const other = read(archive,"CGC 10");
@@ -504,4 +504,81 @@ test("PSA descriptors and trailing serials cannot stand in for exact evidence", 
     assert.ok(!ok(raw+" "+tag,"6"),tag);
   assert.ok(ok(raw+" PSA 6 EX-MT","6"));
   assert.ok(ok(raw+" PSA 7 NM","7"));
+});
+
+function archiveMatch(sku, name, set_name, rarity, facts = {}) {
+  const page = {...source,tcgplayer_id:sku,name,set_name,count:1};
+  const target = identifyTrend(page);
+  const meta = {[target.product.set]:{rarities:{[target.product.card]:rarity},...facts}};
+  return (title,grader="PSA",grade="10") => {
+    const sale = receipt(17,{title,grader,grade});
+    return saleDays([{...page,sales:[sale]}],[{...approved,key:target.key}],now,meta).output.length === 1;
+  };
+}
+
+test("the X in a printed LV.X name does not consume the collector number or excuse a quantity",()=>{
+  const ok = archiveMatch("87433","Mewtwo LV. X #144","Pokemon Legends Awakened","Ultra Rare",{era:"Diamond & Pearl"});
+  const title = "Mewtwo Lv. X 144/146 Legends Awakened PSA 9 MINT";
+  for (const name of ["LV.X","Lv X","Lv. X"])
+    assert.ok(ok(title.replace("Lv. X",name)+" Diamond & Pearl","PSA","9"));
+  for (const bad of [title+" x2",title+" 2x",title+" 4/102",title+" BGS 9",title+" Reverse Holo",title+" PSA 10",
+    title.replace("144/146","143/146"),title.replace("144/146","144/147"),title.replace("Mewtwo","Gengar"),
+    title.replace("Legends Awakened","Arceus"),title.replace("Lv. X","x"),title.replace("144/146","2 144/146")])
+    assert.ok(!ok(bad,"PSA","9"),bad);
+});
+
+test("grade labels with an expansion code must agree on year, rarity, set, language and card",()=>{
+  const name = "Team Rocket's Mewtwo ex #231";
+  const template = "2025 Pokemon DRI Special Illustration Rare "+name+" PSA 10";
+  const check = code => archiveMatch("633031",name,"Pokemon Destined Rivals","Special Illustration Rare",
+    {era:"Scarlet & Violet",setCode:code});
+  const ok = check("DRI");
+  assert.ok(ok(template));
+  assert.ok(!check("PAL")(template));
+  for (const bad of [template.replace("2025","2024"),template.replace("DRI","DRI JP"),template.replace("231","232"),
+    template.replace("DRI","PAL"),template.replace("Special ",""),template+" CGC 10",template+" lot",template+" staff"])
+    assert.ok(!ok(bad),bad);
+  const pre = archiveMatch("610516","Umbreon ex #161","Pokemon Prismatic Evolutions","Special Illustration Rare",
+    {era:"Scarlet & Violet",setCode:"PRE"});
+  const umbrella = "2025 Pokemon PRE EN Special Illustration Rare Umbreon ex #161 PSA 10";
+  assert.ok(pre(umbrella));
+  assert.ok(!pre(umbrella.replace(" EN","")));
+  assert.ok(!pre(umbrella.replace(" EN"," release")));
+});
+
+test("raw comparisons only relax backed spelling, HP and art punctuation on the same printing",()=>{
+  const team = archiveMatch("194999","Mewtwo & Mew GX #242","Pokemon Unified Minds","Rainbow Rare",{era:"Sun & Moon"});
+  const title = "Mewtwo and Mew GX Unified Minds 242/236";
+  assert.ok(team(title,null,null));
+  for (const bad of [title+" and Lugia",title+" 241/236",title+" bundle",title+" HP",title+" PSA 9",
+    title.replace("242/236","241/236"),title.replace("Mew GX","Mewtwo GX"),title.replace("Unified Minds","Team Up")])
+    assert.ok(!team(bad,null,null),bad);
+  const xy = archiveMatch("91246","M Charizard EX #108","Pokemon Flashfire","Secret Rare",
+    {era:"XY",products:{"91246":{hp:230}}});
+  const fire = "M Charizard EX 108/106 Flashfire Secret Rare Holo 230HP";
+  assert.ok(xy(fire,null,null));
+  assert.ok(!xy(fire.replace("230","220"),null,null));
+  assert.ok(!xy(fire.replace("108","107"),null,null));
+  const entry = catalogEntry(target,{categoryId:3,productId:246723,name:"Umbreon VMAX (Alternate Art Secret)",
+    extendedData:[{name:"Number",value:"215/203"}]});
+  const label = "Umbreon VMAX Alternate Art Secret · Near Mint · Holofoil · English";
+  const verify = title => {
+    const r=receipt(12,{platform:"TCGplayer",title,grader:null,grade:null,url:null,list_price_usd:null});
+    return saleDays([{...source,count:1,sales:[r]}],[approved],now,
+      {[target.product.set]:{products:{246723:entry}}}).counts.raw === 1;
+  };
+  assert.ok(verify(label));
+  assert.ok(!verify(label.replace("Holofoil","Reverse Holofoil")));
+  assert.ok(!verify(label.replace("Alternate ","")));
+  assert.ok(!verify(label.replace("English","Japanese")));
+});
+
+test("Japanese full art slab captions still require matching set, title, country and label",()=>{
+  const check = archiveMatch("571354","Umbreon VMAX #101","Pokemon Japanese VMAX Climax","Triple Rare (RRR)",
+    {era:"ソード&シールド"});
+  const caption = "2021 Pokemon Japanese Sword & Shield VMAX Climax Full Art/Umbreon VMAX PSA 10 #101";
+  assert.ok(check(caption));
+  for (const bad of [caption.replace("Japanese","English"),caption.replace("#101","#245"),
+    caption.replace("/Umbreon VMAX","/Umbreon"),caption+" pristine",caption+" 1st Edition",caption+" REPRINT"])
+    assert.ok(!check(bad),bad);
 });
