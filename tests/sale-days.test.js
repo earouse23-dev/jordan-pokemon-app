@@ -59,6 +59,19 @@ test("daily medians use actual dates and offer prices, dedupe receipts, and emit
   const conflict = receipt(2,{url:row.url+"?view=original"});
   assert.deepEqual(build([row,conflict]).output,[]);
   assert.deepEqual(build([row,{...row,grade:"8"}]).output,[]);
+  // A later accepted offer can correct an earlier listing price. Neither
+  // observation is independent, whichever version appears on the first page.
+  const corrected = {...row,sale_type:"best_offer",list_price_usd:row.price_usd,price_usd:90};
+  assert.equal(build([corrected]).counts.graded,1);
+  for (const revision of [corrected,{...row,outlier:true},
+      {...corrected,price_usd:85,list_price_usd:90}]) {
+    const prior = revision.price_usd===85 ? corrected : row;
+    for (const order of [[prior,revision],[revision,prior]]) {
+      const conflict = build(order);
+      assert.equal(conflict.counts.conflict,1);
+      assert.deepEqual(conflict.output,[]);
+    }
+  }
   assert.deepEqual(build([row,conflict,receipt(3,{url:row.url.replace(".com",".ca")})]).output,[]);
   for (const bad of [{currency:"GBP"},{tcgplayer_id:"42360"},{pokeinvest_id:"pi_4"},{count:7},{name:"Umbreon #215"}])
     assert.throws(()=>build(input,bad),/Unverified/);
@@ -155,7 +168,7 @@ test("sale-day archives require the exact release, labels and edition despite pr
   assert.equal(accepts(base+" 120HP PSA 10"),true);
   facts["english/base-set"].cards[4].name="Blastoise";
   assert.equal(accepts(base+" 120HP PSA 10"),false);
-  assert.equal(datedKey,"market-days:v6:english/evolving-skies/215/holo");
+  assert.equal(datedKey,"market-days:v7:english/evolving-skies/215/holo");
 });
 
 test("retail descriptors do not erase mismatched numbers, grades or prints",()=>{
@@ -177,6 +190,7 @@ test("earlier receipts extend the exact grade without moving the estimate floor 
     variant:"Holofoil",identityStatus:"exact",promoType:"none",edition:"unlimited",finish:"holofoil"};
   assert.deepEqual(archive.series["PSA 10"],[[first,10011,1]]);
   const read = (source, grade = "PSA 10") => trendProjection(target,approved,grade,source);
+  assert.equal(read({...archive,key:archive.key.replace(":v7:",":v6:")}).daily,undefined);
   const view = read(archive);
   assert.deepEqual(view.starts,[first,"2022-10-09"]);
   const other = read(archive,"CGC 10");
@@ -212,7 +226,9 @@ test("set names can contain Pack or Collection without admitting sealed or mixed
       ["2004 Japanese Movie VS Pack #003 Sky's Rayquaza PSA 10"],[" Pack", " Sealed", " Holo", " #004", " Full Set", " Booster", " Wrapper"]],
     [{name:"Charizard [Reverse Holo] #3",set_name:"Pokemon Legendary Collection",tcgplayer_id:"84196"},
       "2002 Pokemon Legendary Collection Reverse Holo Charizard #3/110 PSA 10",
-      ["Charizard 3/110 Reverse Holo Legendary (Collection) PSA 10"],
+      ["Charizard 3/110 Reverse Holo Legendary (Collection) PSA 10",
+       "2002 Pokemon Legendary Collection Reverse Foil Charizard #3/110 PSA 10",
+       "2002 Pokemon Legendary Collection Charizard Reverse Holo Foil #3/110 PSA 10"],
       [" Collection"," Non Holo"," Reverse Holo", " #4/110", " Holo", " Signed"]],
     [{name:"Charizard [Gold Star] #100",set_name:"Pokemon Dragon Frontiers",tcgplayer_id:"84198"},
       "Pokemon 2006 Gold Star Charizard 100/101 Holo EX Dragon Frontiers PSA 10",[],
@@ -232,7 +248,7 @@ test("set names can contain Pack or Collection without admitting sealed or mixed
     }
     if (fields.name.includes("Gold Star")) assert.equal(check(base,{}),false);
     if (fields.name.includes("Reverse Holo")) {
-      for (const substitute of ["Holo","Non-Reverse Holo","No Reverse Holo",""]) {
+      for (const substitute of ["Holo","Non-Reverse Holo","No Reverse Holo","No Reverse Foil","Non-Reverse Foil","Reverse Foil Holo","Foil",""]) {
         assert.equal(check(base.replace("Reverse Holo",substitute)),false,substitute);
       }
     }
@@ -433,4 +449,59 @@ test("a reused TCGplayer receipt cannot count when its evidence changes",()=>{
     assert.deepEqual(data.output,[]);
     assert.equal(data.counts.conflict,1);
   }
+});
+
+test("normal, holo and reverse sales require consistent finish wording and the numbered set",()=>{
+  const cases = [
+    ["85670","Gengar #11","Legendary Collection","Gengar Legendary Collection Holo #11/110 PSA 10","Holo"],
+    ["87419","Mewtwo #29","Legendary Collection","Mewtwo 29/110 Legendary Collection Non Holo PSA 10","Non Holo"],
+    ["88718","Retro Energy [Reverse Holo] #144","Skyridge","Retro Energy Skyridge Reverse Holo 144/144 PSA 10","Reverse Holo"],
+    ["90143","Umbreon #41","Aquapolis","Aquapolis Umbreon Non-Holo #41/147 PSA 10","Non-Holo"],
+    ["44452","Kabuto [1st Edition] #50","Fossil","Kabuto 1st Edition Fossil Non Holo #50/62 PSA 10","Non Holo"]
+  ];
+  for (const [tcgplayer_id,name,set,title,mark] of cases) {
+    const page={...source,tcgplayer_id,name,set_name:"Pokemon "+set}, t=identifyTrend(page);
+    const check=text=>saleDays([{...page,count:1,sales:[receipt(76,{title:text})]}],
+      [{...approved,key:t.key}],now,{[t.product.set]:{}}).counts.graded===1;
+    assert.ok(check(title),title);
+    for (const bad of [" lot"," sealed"," 1/99"," booster"," shadowless"," JP"," CGC 10"," deck",
+      " error"," Pop-up collection"," firework"," stamped"," x2"," reverse foil"," staff"," not holo"])
+      assert.ok(!check(title+bad),title+bad);
+    for(const conflict of ["Non Holo","Holo","Reverse Holo"].filter(x=>x!==mark.replace("-"," ")))
+      assert.ok(!check(title.replace(mark,conflict)),title+" as "+conflict);
+    if (set==="Legendary Collection" || set==="Skyridge")
+      assert.ok(!check(title.replace(mark,"")),title+" without finish");
+    if (set==="Fossil") assert.ok(!check(title.replace("1st Edition","Unlimited")));
+  }
+});
+
+test("Beckett denotes a BGS grade only on a matching unambiguous receipt",()=>{
+  const page={...source,tcgplayer_id:"201338",name:"Arceus & Dialga & Palkia GX #221",set_name:"Pokemon Cosmic Eclipse"};
+  const t=identifyTrend(page), title="Arceus & Dialga & Palkia GX 221/236 Cosmic Eclipse Beckett 9.5";
+  const check=(text,grader="BGS",grade="9.5")=>saleDays([{...page,count:1,
+    sales:[receipt(98,{title:text,grader,grade})]}],[{...approved,key:t.key}],now,
+    {[t.product.set]:{era:"Sun & Moon",rarities:{221:"Secret Rare"}}}).counts.graded===1;
+  assert.ok(check(title));
+  assert.ok(check(title.replace("Beckett","Beckett Grading Services")));
+  for (const wrong of ["BVG","BCCG","Beckett Vintage","Beckett Collectors Club","CGC","PSA","TAG","SGC"])
+    assert.ok(!check(title.replace("Beckett",wrong)),wrong);
+  for (const extra of [" BGS 9"," CGC"," PSA 10?"," Gold Label"," BVG"," Pristine"," 221/234"," lot"])
+    assert.ok(!check(title+extra),extra);
+  assert.ok(!check(title,"CGC"));
+  assert.ok(!check(title,"BGS","9"));
+});
+
+test("PSA descriptors and trailing serials cannot stand in for exact evidence", () => {
+  const title = raw + " PSA 10";
+  const ok = (text,grade="10") => build([receipt(12,{title:text,grade})]).counts.graded===1;
+  assert.ok(ok(title+" #12345678"));
+  assert.ok(ok(title+" #112345678 215/203"));
+  for (const t of [title+" #214",title+" #12345678 #87654321",title+" #12345678/203",
+      title.replace("215/203","")+" #12345678",title+" #112345678 214/203",
+      title.replace("215/203","214/203")+" #12345678",title+" #12345678 PSA 9"])
+    assert.ok(!ok(t),t);
+  for (const tag of ["PSA 6 NM","PSA 6 - Mint","PSA 6 Near Mint","PSA NM 6","PSA 6 2021 Mint"])
+    assert.ok(!ok(raw+" "+tag,"6"),tag);
+  assert.ok(ok(raw+" PSA 6 EX-MT","6"));
+  assert.ok(ok(raw+" PSA 7 NM","7"));
 });

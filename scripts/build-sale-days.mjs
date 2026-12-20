@@ -68,7 +68,12 @@ function listingId(row) {
 // A provider's resolved ID is necessary, but check the seller's own title
 // too. Multi-card lots, mixed graders and uncertain labels aren't a comp.
 export function confirmedGrade(row, number) {
-  const {grader,grade,title} = row;
+  const {grader,grade} = row;
+  // Use the same issuer spellings as the final venue check. Do not treat
+  // a different Beckett service or a second issuer as a BGS receipt.
+  if (/\b(?:BCCG|BVG|Beckett (?:Vintage Grading|Vintage [1-9]|Collectors?))\b/i.test(row.title)) return null;
+  const title = grader === "BGS" ? row.title.replace(/\bbeckett(?: grading services)?\b/gi,"BGS") :
+    grader === "ACE" ? row.title.replace(/\bace grading\b/gi,"ACE") : row.title;
   if (grader === null && grade === null) {
     return /\b(?:graded|slabs?|slabbed|gem[ -]?(?:mint|mt)|pristine|beckett|authentic(?:ated)?|cert)\b/i.test(title)
       ? null : "RAW";
@@ -92,6 +97,11 @@ export function confirmedGrade(row, number) {
       /^\+(?:\s|$)/.test(suffix) || /\d\s*[/⁄／]\s*[?？]/.test(title)) return null;
   if (/\bgem[ -]?(?:mt|mint)\b/i.test(title) &&
       (grader === "BGS" ? n !== "9.5" : n !== "10")) return null;
+  // PSA uses Near Mint from 7. "EX-MT 6" is valid, "PSA 6 NM" is
+  // contradictory. Keep ambiguous listings out of the historical chart.
+  if (grader === "PSA" && +n < 7 &&
+      (/\b(?:nm|mint)\b/i.test(match[0]) ||
+       /^\s*[-/]?\s*(?:(?:19|20)\d\d\s+)?(?:nm|near[ -]?mint|mint)\b/i.test(suffix))) return null;
   if (label.includes("Pristine") !== /\bpristine\b/i.test(title)) return null;
   if (label.includes("Black Label") !== /\bblack[ -]?label\b/i.test(title)) return null;
   if (/^(?:CGC|SGC|TAG) 10$/.test(label) && !/\bgem[ -]?(?:mt|mint)\b/i.test(title)) return null;
@@ -134,6 +144,10 @@ function corroboratedTitle(text, p, facts, rarity, v, label, sku) {
   if (!named && !fraction) return text;
   const en = p.language === "en";
   const product = facts.products?.[sku];
+  // A long PSA serial can follow the sale title. Never let it supply the
+  // card number or remove a second collector fraction, grader or grade.
+  if (fraction && named && label.startsWith("PSA ") && (text.match(/#\s*\d{8,9}\b/g) || []).length === 1)
+    text = text.replace(/#\s*[1-9]\d{7,8}(?=\s*(?:\d{1,3}\/\d{2,3})?\s*$)/," ");
   const special = (p.set === "japanese/lost-abyss" && p.number === "111/100" && p.names.includes("Giratina V")) ||
     (p.set === "japanese/paradigm-trigger" && p.number === "110/098" && p.names.includes("Lugia V"));
   if (v === "holo" && (product?.alternate || (special && rarity === "Super Rare (SR)"))) {
@@ -368,12 +382,21 @@ function exclusions(text, product, variant, rarity) {
   if (set.startsWith("english/ex-") && variant === "holo" && rarity === "Gold Star" &&
       names.some(name => name.includes("☆")))
     return text.replace(/\bgold\s+star\b/i, " ");
-  if (set === "english/legendary-collection" && variant === "reverse-holo") {
-    const series = /\blegendary\s+\(?collection\b\)?/i;
-    const finish = /\breverse[ -]+holo(?:foil)?\b/i;
+  if (set === "english/legendary-collection" && (variant === "holo" || variant === "non-holo")) {
+    const named = /\blegendary\s+\(?collection\b\)?/i;
+    const mark = variant === "holo" ? /\bholo(?:foil)?\b/i : /\bnon[- ]?holo(?:foil)?\b/i;
+    if (!named.test(text) || !mark.test(text) || /\b(?:rev|reverse|firework|fireworks|refractor|sparkle|not|no|without)\b/i.test(text))
+      return null;
+    const rest = text.replace(named," ").replace(mark," ");
+    return /\b(?:non|holo(?:foil)?|foil)\b/i.test(rest) ? null : rest;
+  }
+  if (variant === "reverse-holo" &&
+      (set === "english/legendary-collection" || (set === "english/skyridge" && number === "144/144"))) {
+    const series = set === "english/skyridge" ? /\bskyridge\b/i : /\blegendary\s+\(?collection\b\)?/i;
+    const finish = /\breverse[ -]+holo(?:[ -]?foil)?\b/i;
     if (!series.test(text) || !finish.test(text) || /\b(?:non|no|not|without)[ -]+reverse\b/i.test(text)) return null;
     const rest = text.replace(series, " ").replace(finish, " ");
-    return /\b(?:non[ -]?)?holo(?:foil)?\b/i.test(rest) ? null : rest;
+    return /\b(?:non|holo(?:foil)?|foil)\b/i.test(rest) ? null : rest;
   }
   return variant.endsWith("reverse-holo") ? null : text;
 }
@@ -381,7 +404,8 @@ function exclusions(text, product, variant, rarity) {
 export function matches(target, row, label, facts) {
   const {product:p, variant:v} = target;
   if (row.platform === "TCGplayer") return inCatalog(target, row, label, facts);
-  const text = row.title.normalize("NFKC");
+  const title = row.title.normalize("NFKC");
+  const text = v === "reverse-holo" ? title.replace(/\breverse[ -]+foil\b/gi,"Reverse Holo") : title;
   const residue = exclusions(text, p, v, facts?.rarities?.[p.card]);
   if (residue === null) return false;
   if (/\b(?:lot|pair|box|packs?|bundle|playset|assorted|case|collection|signed|autograph|custom|replica|reprint|promos?|proxy|prerelease|staff|stamp(?:ed)?|league|error|jumbo|misprint|altered|damaged|dmg|pieces|cards?\s+only|reverse|rev\.?\s*holo|perfect|wrong|qualifier|OC|MC|ST|MK|PD)\b|\b(?:\d+\s*x|x\s*\d+)\b|\d\s*[\+&]\s*\d|[<>]/i.test(residue))
@@ -397,7 +421,7 @@ export function matches(target, row, label, facts) {
     v.startsWith("shadowless-") ? "shadowless" : "unlimited";
   if (v.startsWith("unlimited-") && !/\bunlimited\b/i.test(text)) return false;
   const variant = v.endsWith("non-holo") ? "Normal" : v.endsWith("reverse-holo") ? "Reverse Holofoil" : "Holofoil";
-  if (variant === "Normal" && /\bholo(?:foil)?\b/i.test(text)) return false;
+  if (variant === "Normal" && /\b(?:holo(?:foil)?|foil|holographic|rev|reverse)\b/i.test(text.replace(/\bnon[- ]?holo(?:foil)?\b/gi, " "))) return false;
   const qualifier = label.includes("Black Label") ? "black label" :
     label.includes("Pristine") ? "pristine" : "";
   const grade = label === "RAW" ? null : label.split(" ").at(-1);
@@ -410,7 +434,10 @@ export function matches(target, row, label, facts) {
   if (!saleMatchesLookup(sale, lookup)) return false;
   const [number,total] = p.number.split("/");
   const rarity = facts?.rarities?.[p.card] || "";
-  if (facts) sale.title = normalizeTitle(sale.title,p,facts,rarity,v,label,target.sku);
+  if (facts) {
+    if (variant === "Normal") sale.title = sale.title.replace(/\bnon[- ]?holo(?:foil)?\b/gi, " ");
+    sale.title = normalizeTitle(sale.title,p,facts,rarity,v,label,target.sku);
+  }
   // Only remove these compact condition codes directly after the matching
   // number and grader. EX and EX-MT can also be part of a card name.
   if (company && /^[1-9]$/.test(grade)) {

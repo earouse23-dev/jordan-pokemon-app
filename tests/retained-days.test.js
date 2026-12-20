@@ -60,8 +60,9 @@ test("the offline projection rejects incomplete pages, overlap, corrections, dup
 });
 
 test("a signed calendar can fill empty dates only and cannot enter the value or comparable-sales paths",()=>{
-  assert.equal(key,"stored-sale-days:v4:english/neo-discovery/1/first-edition-holo");
-  assert.equal(storedProjection(target,{...body,key:key.replace(":v4:",":v3:")},"PSA 10",now),null);
+  assert.equal(key,"stored-sale-days:v5:english/neo-discovery/1/first-edition-holo");
+  for (const old of [":v3:",":v4:"])
+    assert.equal(storedProjection(target,{...body,key:key.replace(":v5:",old)},"PSA 10",now),null);
   const view=storedProjection(target,body,"PSA 10",now);
   assert.ok(view);
   assert.equal(view.series,undefined);
