@@ -60,9 +60,9 @@ test("the offline projection rejects incomplete pages, overlap, corrections, dup
 });
 
 test("a signed calendar can fill empty dates only and cannot enter the value or comparable-sales paths",()=>{
-  assert.equal(key,"stored-sale-days:v6:english/neo-discovery/1/first-edition-holo");
-  for (const old of [":v3:",":v4:",":v5:"])
-    assert.equal(storedProjection(target,{...body,key:key.replace(":v6:",old)},"PSA 10",now),null);
+  assert.equal(key,"stored-sale-days:v7:english/neo-discovery/1/first-edition-holo");
+  for (const old of [":v3:",":v4:",":v5:",":v6:"])
+    assert.equal(storedProjection(target,{...body,key:key.replace(":v7:",old)},"PSA 10",now),null);
   const view=storedProjection(target,body,"PSA 10",now);
   assert.ok(view);
   assert.equal(view.series,undefined);
@@ -190,4 +190,17 @@ test("saved raw and PSA histories stay separate and work without a public estima
     assert.deepEqual(calendar.daily.map(p=>p.amount),[value]);
     assert.deepEqual(matchingMarketSales(context,[row,view,...calendar.daily]),[]);
   }
+});
+
+test("a retained Dragonair label must confirm its 151 printing, grade and number",()=>{
+  const title = "2023 Pokemon MEW EN Dragonair 181/165 Holo PSA 8 Illustration Rare";
+  const sale = {...example,soldAt:"2025-12-10",title,grade:"8",printing:"Holofoil"};
+  const facts = {"english/scarlet-violet-151":{setCode:"MEW",rarities:{181:"Illustration Rare"}}};
+  const accept = candidate=>classify("30429",{...sale,title:candidate},facts);
+  assert.equal(accept(title)?.label,"PSA 8");
+  for (const bad of ["MEW JP","MEW Korean","MEW EN Mew ex","MEW EN Promo","MEW EN 1st Edition"])
+    assert.equal(accept(title.replace("MEW EN",bad)),undefined,bad);
+  for (const bad of [title.replace("181/165","182/165"),title.replace("PSA 8","PSA 9"),
+    title.replace("Dragonair","Dratini"),title+" CGC 10",title.replace(" Holo","... Holo")])
+    assert.equal(accept(bad),undefined,bad);
 });

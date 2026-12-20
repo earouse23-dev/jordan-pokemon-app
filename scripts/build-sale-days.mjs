@@ -70,15 +70,35 @@ function listingId(row) {
   return null;
 }
 
-// A provider's resolved ID is necessary, but check the seller's own title
-// too. Multi-card lots, mixed graders and uncertain labels aren't a comp.
+// Normalize the issuer's own grade shorthand only beside that issuer
+// and matching numerical grade. Never use EX alone as a grade signal.
+function slabTitle(title, grader, grade) {
+  if (typeof grade !== "string" || /\.{3}|…/.test(title)) return title;
+  if (grader === "PSA" && ["1","2","4","6"].includes(grade)) {
+    const term = {1:"pr", 2:"good", 4:"vg[ /-]*ex", 6:"ex[ /-]*(?:mt|mint)"}[grade];
+    const prefix = new RegExp("\\bPSA\\s+(?:grade:\\s*)?" + term + "\\s+" + grade + "\\b","i");
+    const suffix = new RegExp("\\bPSA\\s*" + grade + "[ ,-]+" + term + "\\b(?!\\s*[+\\d])","i");
+    return title.replace(prefix,"PSA " + grade).replace(suffix,"PSA " + grade);
+  }
+  // TAG scores 950–989 are Gem Mint. Require an explicit score or
+  // parentheses immediately following TAG 10, never a bare number.
+  if (grader === "TAG" && grade === "10" && !/\b(?:perfect|pristine|gem)\b/i.test(title)) {
+    const score = /\bTAG\s+10(?:,?\s+score\s+9[5-8]\d\b|\s+\(9[5-8]\d\))(?=\s*(?:$|#?[a-z]{0,3}\d{1,3}\/[a-z]{0,3}\d{2,3}$))/i;
+    if (score.test(title) && !/\b(?:score|TAG)\b/i.test(title.replace(score," ")))
+      return title.replace(score,"TAG 10 Gem Mint");
+  }
+  return title;
+}
+
+// A resolved ID does not establish a grade. Require the same grade and
+// service on the receipt, excluding ambiguous and conflicting labels.
 export function confirmedGrade(row, number) {
   const {grader,grade} = row;
   // Use the same issuer spellings as the final venue check. Do not treat
   // a different Beckett service or a second issuer as a BGS receipt.
   if (/\b(?:BCCG|BVG|Beckett (?:Vintage Grading|Vintage [1-9]|Collectors?))\b/i.test(row.title)) return null;
   const title = grader === "BGS" ? row.title.replace(/\bbeckett(?: grading services)?\b/gi,"BGS") :
-    grader === "ACE" ? row.title.replace(/\bace grading\b/gi,"ACE") : row.title;
+    grader === "ACE" ? row.title.replace(/\bace grading\b/gi,"ACE") : slabTitle(row.title, grader, grade);
   if (grader === null && grade === null) {
     return /\b(?:graded|slabs?|slabbed|gem[ -]?(?:mint|mt)|pristine|beckett|authentic(?:ated)?|cert)\b/i.test(title)
       ? null : "RAW";
@@ -128,6 +148,65 @@ const alternateTagTeams = new Set([
   "english/team-up/161","english/team-up/165","english/team-up/170"
 ]);
 
+// English TCGplayer product numbers checked against each printing's
+// badge. A shared name or expansion alone does not establish the style.
+const rapidProducts = new Set([246707,246727,246728,246731,246733,246700,246704,234043,241673,241712,478209,478210,478211]);
+const singleProducts = new Set([246754,246717,246719,246722,246720,234104,234060,241772,241805]);
+const teraProducts = new Set([509963,509980,509989,509960,535090,523926,590027,550258,610501,610499,610516,509879]);
+
+function checkedDescriptors(text, p, sku, rarity, v, label, {named, fraction, en, local, total, code}) {
+  // Some feeds append a second collector number to a truncated title.
+  // Avoid adding a new interpretation of an incomplete title.
+  if (/\.{3}|…/.test(text)) return text;
+  if (en && named && fraction && p.set === "english/phantasmal-flames" && code === "PFL")
+    text = text.replace(/\bME02[: -]+(?=Phantasmal Flames\b)/i," ");
+  // MEW is also a card name. Use only the set identifier followed by the
+  // language marker and require the exact collector fraction and year.
+  if (en && fraction && /\b2023\b/.test(text) && code === "MEW" && p.set === "english/scarlet-violet-151" &&
+      label !== "RAW" && !p.names.some(n => /^mew\b/i.test(n)))
+    text = text.replace(/\bMEW[- ]EN\b/i,"English");
+  if (p.language === "ja" && named && fraction && /\bJapanese\b/i.test(text))
+    text = text.replace(/\bJapan\b/i," ");
+  if (en && named && fraction && v === "holo") {
+    const level = {85535:12,88091:12,83894:60,83893:52,84189:55,84190:76}[sku];
+    if (level && !/\b(?:HP|heavily[ -]played)\b/i.test(text))
+      text = text.replace(new RegExp("\\blv\\.?\\s*" + level + "\\b(?!\\s*[/.-]\\s*\\d)","i")," ");
+    if (rarity === "Rainbow Rare" && +local > +total)
+      text = text.replace(/\bsecret\b/i," ");
+    if (p.set === "english/sun-moon")
+      text = text.replace(/\b(Sun\s*(?:&|and)\s*Moon|S\s*&?\s*M)\s+Base Set\b/i,"$1");
+  }
+  if (en && named && v === "holo") {
+    const id = Number(sku);
+    if (rapidProducts.has(id)) text = text.replace(/\brapid[ -]strike\b/i," ");
+    if (singleProducts.has(id)) text = text.replace(/\bsingle[ -]strike\b/i," ");
+    if (teraProducts.has(id)) text = text.replace(/\btera\b/i," ");
+    if ([197780,197806,232496,478027].includes(id) && (label !== "RAW" || (fraction && !/\bHP\b/i.test(text))))
+      text = text.replace(/\b(?:full[ -]art|fa)\b/i," ");
+  }
+  if (en && named && sku === "42402" && v === "unlimited-non-holo" &&
+      p.set === "english/base-set" && p.number === "58/102" && /\bPikachu\b/i.test(text))
+    text = text.replace(/\byellow[ -]cheeks\b/i," ");
+  if (p.language === "ja" && named && p.set === "japanese/inferno-x" && v === "holo")
+    text = text.replace(/\bMega Evolution (?=Inferno X\b)/i," ");
+  if (en && named && label !== "RAW") {
+    // Restrict condition wording to the exact grade and issuer. In
+    // particular, never normalize the tag of a second card or grader.
+    if (label === "PSA 4")
+      text = text.replace(/\bvery good[ -]+excellent\s+(?=PSA\s*4\b)/i," ").replace(/\s+-\s+VG-EX\s*$/i," ");
+    if (label === "PSA 5")
+      text = text.replace(/\b(PSA\s*5) excell\b/i,"$1").replace(/\s+-\s+EX\s+-\s+(?=PSA 5\b)/i," ");
+    if (label === "PSA 1") text = text.replace(/\bofficial (?=PSA 1\b)/i," ");
+    if (label.startsWith("PSA ") && p.set === "english/base-set-2" && /\bbase set 2\b/i.test(text))
+      text = text.replace(/\b(1999|2000) game(?= base set\b)/i,"$1");
+    if (label === "BGS 9.5") text = text.replace(/\b(BGS\s*9\.5)\s+GM\b/i,"$1");
+    if (label.startsWith("PSA "))
+      text = text.replace(/\b(PSA\s*(?:10|\d))\s+(?:cert|Q0895)(?=\s*(?:#?[a-z]{0,3}\d{1,3}(?:\/[a-z]{0,3}\d{2,3})?)?\s*$)/i,"$1");
+    if (fraction) text = text.replace(/\bslab(?=\s*(?:#?[a-z]{0,3}\d{1,3}\/[a-z]{0,3}\d{2,3})?\s*$)/i," ");
+  }
+  return text;
+}
+
 function corroboratedTitle(text, p, facts, rarity, v, label, sku) {
   const [local,total] = p.number.split("/");
   if (p.set === "english/call-of-legends" && /^SL\d+$/i.test(local) && /\bcall of legends\b/i.test(text) &&
@@ -167,6 +246,7 @@ function corroboratedTitle(text, p, facts, rarity, v, label, sku) {
   const named = p.sets.some(set => set.length > 3 && lower.includes(set.toLowerCase()));
   if (!named && !fraction) return text;
   const en = p.language === "en";
+  text = checkedDescriptors(text, p, sku, rarity, v, label, {named, fraction, en, local, total, code});
   // "VMAX Climax" can itself supply VMAX. Require the printed name
   // with the suffix in addition to the expansion and collector number.
   if (label !== "RAW" && p.language === "ja" && v === "holo" && named &&
@@ -484,7 +564,7 @@ function exclusions(text, product, variant, rarity) {
 export function matches(target, row, label, facts) {
   const {product:p, variant:v} = target;
   if (row.platform === "TCGplayer") return inCatalog(target, row, label, facts);
-  const title = row.title.normalize("NFKC");
+  const title = slabTitle(row.title.normalize("NFKC"), row.grader, row.grade);
   let text = v === "reverse-holo" ? title.replace(/\breverse[ -]+foil\b/gi,"Reverse Holo") : title;
   // "LV.X 144/146" is a printed name followed by a number, not a
   // quantity. Protect only this exact fraction and one matching suffix.
@@ -510,7 +590,12 @@ export function matches(target, row, label, facts) {
   if (p.language === "ja" && !/\b(?:jp|jpn|japanese)\b/i.test(text)) return false;
   const edition = v.startsWith("first-edition-") ? "first_edition" :
     v.startsWith("shadowless-") ? "shadowless" : "unlimited";
-  if (v.startsWith("unlimited-") && !/\bunlimited\b/i.test(text)) return false;
+  if (v.startsWith("unlimited-") && !/\bunlimited\b/i.test(text)) {
+    if (p.language !== "en" || /\.{3}|…/.test(text) ||
+        !p.sets.some(set => set.length > 3 && text.toLowerCase().includes(set.toLowerCase())) ||
+        !text.includes(p.number) || !/\bunl(?:td)?\b/i.test(text)) return false;
+    text = text.replace(/\bunl(?:td)?\b/i,"Unlimited");
+  }
   const variant = v.endsWith("non-holo") ? "Normal" : v.endsWith("reverse-holo") ? "Reverse Holofoil" : "Holofoil";
   if (variant === "Normal" && /\b(?:holo(?:foil)?|foil|holographic|rev|reverse)\b/i.test(text.replace(/\bnon[- ]?holo(?:foil)?\b/gi, " "))) return false;
   const qualifier = label.includes("Black Label") ? "black label" :

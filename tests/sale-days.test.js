@@ -168,7 +168,7 @@ test("sale-day archives require the exact release, labels and edition despite pr
   assert.equal(accepts(base+" 120HP PSA 10"),true);
   facts["english/base-set"].cards[4].name="Blastoise";
   assert.equal(accepts(base+" 120HP PSA 10"),false);
-  assert.equal(datedKey,"market-days:v8:english/evolving-skies/215/holo");
+  assert.equal(datedKey,"market-days:v9:english/evolving-skies/215/holo");
 });
 
 test("retail descriptors do not erase mismatched numbers, grades or prints",()=>{
@@ -190,7 +190,7 @@ test("earlier receipts extend the exact grade without moving the estimate floor 
     variant:"Holofoil",identityStatus:"exact",promoType:"none",edition:"unlimited",finish:"holofoil"};
   assert.deepEqual(archive.series["PSA 10"],[[first,10011,1]]);
   const read = (source, grade = "PSA 10") => trendProjection(target,approved,grade,source);
-  assert.equal(read({...archive,key:archive.key.replace(":v8:",":v7:")}).daily,undefined);
+  assert.equal(read({...archive,key:archive.key.replace(":v9:",":v8:")}).daily,undefined);
   const view = read(archive);
   assert.deepEqual(view.starts,[first,"2022-10-09"]);
   const other = read(archive,"CGC 10");
@@ -581,4 +581,51 @@ test("Japanese full art slab captions still require matching set, title, country
   for (const bad of [caption.replace("Japanese","English"),caption.replace("#101","#245"),
     caption.replace("/Umbreon VMAX","/Umbreon"),caption+" pristine",caption+" 1st Edition",caption+" REPRINT"])
     assert.ok(!check(bad),bad);
+});
+
+test("an issuer's grade wording must agree with its numeric score",()=>{
+  const label = (title,grade,grader="PSA")=>confirmedGrade(receipt(11,{title,grader,grade}),"215/203");
+  for (const [n,term] of [["1","PR"],["2","Good"],["4","VG-EX"],["6","EX / MT"]]) {
+    assert.equal(label(raw+" PSA "+term+" "+n,n),"PSA "+n);
+    assert.equal(label(raw+" PSA "+n+" "+term,n),"PSA "+n);
+    for (const other of [n+".5",n+"/102",n+"?",n+"–9"])
+      assert.equal(label(raw+" PSA "+term+" "+other,n),null,other);
+  }
+  for (const ok of ["TAG 10 (950)","TAG 10 (989) 215/203","TAG 10, SCORE 967"])
+    assert.equal(label(raw+" "+ok,"10","TAG"),"TAG 10",ok);
+  for (const bad of ["TAG 10 (949)","TAG 10 (990)","TAG 10 (1000)","TAG 10 968","TAG 10 (950) (995)",
+    "TAG 10 (958) 990","TAG 10, SCORE 958/999","TAG 10 (970) PRISTINE","TAG 10 (970) PSA 10"])
+    assert.equal(label(raw+" "+bad,"10","TAG"),null,bad);
+});
+
+test("only corroborated set codes, badges and printed levels can identify an extra sale date",()=>{
+  const cases=[
+    ["234043","Empoleon V #146","Pokemon Battle Styles","Ultra Rare",{},
+      "Empoleon V 146/163 Battle Styles Rapid Strike Holo PSA 9","PSA","9","Rapid","Single"],
+    ["509879","Charizard ex #125","Pokemon Obsidian Flames","Double Rare",{},
+      "Obsidian Flames Charizard ex 125/197 Tera Double Rare Holo",null,null,"125/197","228/197"],
+    ["84189","Charizard #3","Pokemon Secret Wonders","Holo Rare",{},
+      "Charizard LV.55 Holo Rare 3/132 Secret Wonders LP",null,null,"LV.55","LV.52"],
+    ["660380","Mega Gengar ex #56","Pokemon Phantasmal Flames","Double Rare",{setCode:"PFL"},
+      "Mega Gengar EX 056/094 ME02: Phantasmal Flames PSA 10","PSA","10","ME02","ME01"],
+    ["517017","Charizard ex #183","Pokemon Scarlet & Violet 151","Ultra Rare",{setCode:"MEW"},
+      "2023 Pokemon MEW EN Charizard ex Holo PSA 10 183/165","PSA","10","MEW EN","MEW JP"],
+    ["42402","Pikachu #58","Pokemon Base Set","Common",{},
+      "Pikachu #58 Base Set Unlimited Yellow Cheeks PSA 8","PSA","8","Yellow","Red"],
+    ["197806","Mewtwo GX #SV59","Pokemon Hidden Fates","Shiny Rare",{},
+      "Mewtwo GX Hidden Fates Full Art SV59/SV94 CGC 10 Pristine","CGC","Pristine 10","Pristine","Gem Mint"],
+    ["83861","Blaine's Charizard #2","Pokemon Gym Challenge","Holo Rare",{},
+      "Blaine's Charizard Gym Challenge 2/132 Unltd Holo",null,null,"Unltd","1st Edition"],
+    ["90114","Tyranitar #H28","Pokemon Aquapolis","Holo Rare",{},
+      "Tyranitar Aquapolis Holo #H28 PSA 7 Q0895","PSA","7","Q0895","Q1234"],
+    ["89167","Shining Mewtwo [1st Edition] #109","Pokemon Neo Destiny","Shining Rare",{},
+      "Neo Destiny Shining Mewtwo #109 1st Edition - EX - PSA 5","PSA","5","PSA 5","PSA 6"]
+  ];
+  for (const [sku,name,set,rarity,meta,title,grader,grade,left,right] of cases) {
+    const ok=archiveMatch(sku,name,set,rarity,meta);
+    assert.ok(ok(title,grader,grade),title);
+    for (const bad of [title.replace(left,right),title+" Lot",title+" 998/999",title+" Reverse Holo",
+      title+" Promo",title+" BGS 9",title+" x2",title+" Signed",title+" Reprint"])
+      assert.ok(!ok(bad,grader,grade),bad);
+  }
 });
