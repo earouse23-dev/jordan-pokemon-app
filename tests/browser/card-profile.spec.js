@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 import { normalizeTcgdexCard } from "../../lib/providers/tcgdex.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=146";
+const appUrl = "/app.js?v=147";
 const ownerId = "11111111-1111-4111-8111-111111111111";
 const otherOwnerId = "99999999-9999-4999-8999-999999999999";
 const baselineFile = process.env.MICA_CARD_PROFILE_BASELINE_FILE;
@@ -180,7 +180,7 @@ async function setup(
   page,
   { onCards, onSupabase, accountProfiles = null, signedOut = false } = {},
 ) {
-  await page.route("**/app.js?v=146", (route) =>
+  await page.route("**/app.js?v=147", (route) =>
     route.fulfill({ contentType: "application/javascript", body: bundle }),
   );
   if (baselineStyles)
@@ -2267,6 +2267,26 @@ test("settings use grouped rows, direct appearance choices and an isolated sign-
   await initializeAccount(page,ownerId);
   await page.evaluate(async url=>(await import(url)).routeTo('profile'),appUrl);
   await expect(page.locator('#profileTitle')).toHaveText('Settings');
+  await page.locator('[data-info="sources"]').click();
+  const sources = page.locator("#bottomSheet .market-credits");
+  for (const [name, href] of [
+    [/CardCorpus/, "https://www.cardcorpus.com/docs/prices"],
+    [/CC BY 4\.0/, "https://creativecommons.org/licenses/by/4.0/"],
+    [/TCGdex/, "https://github.com/tcgdex/price-history"],
+    [/Will Sutton · 2021/, "https://github.com/wjsutton/pokemon_tcg_stockmarket"],
+    [/Will Sutton · May/, "https://github.com/wjsutton/top_pkmn_tcg"],
+    [/PkmnPrices/, "https://www.pkmnprices.com"],
+    [/Prices by PokeInvest/, "https://www.pokeinvest.io"],
+  ]) {
+    const link = sources.getByRole("link",{name});
+    await expect(link).toBeVisible();
+    await expect(link).toHaveAttribute("href",href);
+    await expect(link).toHaveAttribute("rel","noopener noreferrer");
+  }
+  await page.locator("#bottomSheet .sheet-close").click();
+  await page.locator('[data-info="retention"]').click();
+  await expect(sources).toHaveCount(0);
+  await page.locator("#bottomSheet .sheet-close").click();
   for (const selector of ['.settings-fees', '#motionPreferenceSelect', '#collectionDataSettings', '#deviceSettings']) await expect(page.locator(selector)).toBeHidden();
   await expect(page.locator('.profile-card strong')).toHaveText('Fixture Collector');
   await expect(page.locator('.profile-card span').first()).toHaveText('fixture@example.test');

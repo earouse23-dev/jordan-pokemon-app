@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=146";
+const appUrl = "/app.js?v=147";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -40,7 +40,7 @@ function openCatalog(page, overrides, signedIn) {
 }
 
 async function openDetail(page, overrides = {}, signedIn = false, saved = true) {
-  await page.route("**/app.js?v=146", (route) =>
+  await page.route("**/app.js?v=147", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -198,7 +198,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=146");
+        const { chartInstance } = await import("/app.js?v=147");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -1306,6 +1306,8 @@ test("a raw archive is a different chart, survives a refresh and keeps multi-yea
     .not.toBe(await eur.getByRole("slider").evaluate(el=>getComputedStyle(el).color));
   await slider.press("Home");
   await expect(usd.locator("b")).toHaveText("$308.90");
+  await expect(guide.locator(".source-credit,.guide-sources,a")).toHaveCount(0);
+  await expect(guide).not.toContainText(/CardCorpus|TCGdex|Sutton/);
   await expect(eur.locator("b")).toHaveText("—");
   await expect(slider).toHaveAttribute("aria-valuetext",/Nov 12, 2022.*Historical average/);
   await slider.press("ArrowRight");
@@ -1870,12 +1872,16 @@ test("collection shows the seven-sale mean and return together, with grades and 
         width:document.documentElement.scrollWidth, priceEnd:box(".collection-price strong").right,
         buttonStart:box(".sold-actions a").left, toolbar:box(".detail-navigation").height,
         chartStart:box("#positionChart").top,
+        priceSize:parseFloat(getComputedStyle(el.querySelector(".collection-price strong")).fontSize),
+        returnSize:parseFloat(getComputedStyle(el.querySelector(".detail-performance strong")).fontSize),
       };
     });
     expect(metrics.width).toBeLessThanOrEqual(width);
     expect(metrics.priceEnd).toBeLessThanOrEqual(metrics.buttonStart);
     expect(metrics.toolbar).toBeLessThan(70);
     expect(metrics.chartStart).toBeLessThan(760);
+    expect(metrics.priceSize).toBeGreaterThanOrEqual(width === 390 ? 38 : 28);
+    expect(metrics.returnSize).toBeGreaterThanOrEqual(width === 390 ? 32 : 25);
   }
   await card.locator("#editCopyButton").click();
   await expect(page.locator("#editCertification")).toHaveValue("000214");

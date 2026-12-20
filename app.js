@@ -2950,13 +2950,12 @@ function drawRawComparison(body, tracks, view) {
   const day = new Intl.DateTimeFormat("en-US", {month:"short", day:"numeric", year:"numeric", timeZone:"UTC"});
   body.innerHTML = `<div class="market-guide-toolbar"><h2 class="sr-only">Raw market</h2>
     ${historyRangeControls(id,"Ungraded guide timeframe",periods,view.range)}</div>
-    <div class="raw-comparison"></div><small class="source-credit"></small>`;
+    <div class="raw-comparison"></div>`;
   const grid = body.querySelector(".raw-comparison");
   function draw() {
     const cutoff = historyCutoff(view.range);
     const groups = tracks.map(track => ({ ...track,
       points:track.points.filter(p => Date.parse(p.recordedAt) >= cutoff) }));
-    const points = groups.flatMap(t => t.points);
     const starts = groups.filter(t => t.points.length).map(t => Date.parse(t.points[0].recordedAt));
     const ends = groups.filter(t => t.points.length).map(t => Date.parse(t.points.at(-1).recordedAt));
     const domain = {start:Math.min(...starts), end:Math.max(...ends)};
@@ -2978,13 +2977,6 @@ function drawRawComparison(body, tracks, view) {
       } else section.innerHTML = '<p role="status">No prices in this period</p>';
       section.insertAdjacentHTML("afterbegin", `<h3>${esc(label)} <span>${esc(currency)}</span></h3>`);
     }
-    const credit = body.querySelector(".source-credit");
-    credit.innerHTML = [
-      points.some(p => p.snapshot) && '<a href="https://github.com/wjsutton/pokemon_tcg_stockmarket" target="_blank" rel="noopener noreferrer">Will Sutton</a>',
-      points.some(p => p.snapshot && p.recordedAt === "2021-05-21") && '<a href="https://github.com/wjsutton/top_pkmn_tcg" target="_blank" rel="noopener noreferrer">May snapshot</a>',
-      points.some(p => p.archive) && '<a href="https://github.com/tcgdex/price-history" target="_blank" rel="noopener noreferrer">TCGdex</a>',
-      points.some(p => !p.archive && !p.snapshot) && '<a href="https://www.cardcorpus.com/docs/prices" target="_blank" rel="noopener noreferrer">CardCorpus</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>, adapted)',
-    ].filter(Boolean).join(" · ");
   }
   bindHistoryRange(body, id, range => {
     view.range = range;
@@ -3567,7 +3559,7 @@ async function showGradedPopulation(slot, lookup, wasOpen, qualifierKnown) {
     }).join("");
     if (slot.closest(".collection-results")) {
       const metric = `<span>${esc(label)} population</span>
-        <strong>${Number.isSafeInteger(count) ? count.toLocaleString() : "—"}</strong>`;
+        <strong data-wide="${count >= 1_000_000}">${Number.isSafeInteger(count) ? count.toLocaleString() : "—"}</strong>`;
       if (!rows) {
         slot.innerHTML = metric;
         return;
@@ -4279,7 +4271,7 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
   const extraDays = points.filter(point => point.summarySource === "pokeinvest" || point.summarySource === "pkmnprices");
   const attribution = [
     extraDays.some(p=>p.summarySource === "pokeinvest") && '<a href="https://www.pokeinvest.io" target="_blank" rel="noopener noreferrer">Prices by PokeInvest</a>',
-    extraDays.some(p=>p.summarySource === "pkmnprices") && '<a href="https://www.pkmnprices.com" target="_blank" rel="noopener noreferrer">eBay via PkmnPrices</a>',
+    !compact && extraDays.some(p=>p.summarySource === "pkmnprices") && '<a href="https://www.pkmnprices.com" target="_blank" rel="noopener noreferrer">eBay via PkmnPrices</a>',
   ].filter(Boolean).join(" · ");
   const salesCoverage = extraDays.length ? `${model.dailyAverage ? "7-day average" : "Daily median"} · ${points.length} sale dates` : saleCount ? `${trendLabel ? trendLabel + " · " : ""}${saleCount} recorded ${saleCount === 1 ? "sale" : "sales"}` : "";
   const switchView = model.canShowDaily ? `<button type="button" data-history-daily aria-controls="positionChart">${model.dailyAverage ? "Show daily prices" : "Show 7-day average"}</button>` : "";
@@ -4316,9 +4308,9 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
     ? '<p class="unavailable-panel" role="status">One price recorded. A trend needs two.</p>'
     : `<div class="chart-wrap"><canvas id="positionChart" role="img" aria-label="${esc(context)} ${model.dailyAverage ? "7-day average of daily medians" : trendLabel ? trendLabel.toLowerCase() + " sale prices" : "recorded prices"} over time.${compact ? " " + esc(salesCoverage) + ". Use arrow keys for prices." : " Dated values are available below."}"></canvas></div>`;
   return `<div class="card-price-history" id="cardPriceHistory" data-item="${esc(itemKey)}"><div class="detail-section-head history-chart-head"><div><h2>Price history</h2>${summary.change !== null ? `<div class="history-period-change" data-direction="${summary.change < 0 ? "down" : "up"}"><strong>${change}</strong>${!compact && comparisonDates ? `<span>${esc(comparisonDates)}</span>` : ""}</div>` : ""}</div>${controls}</div>${points.length ? chart : `<div class="unavailable-panel" role="status">${emptyCopy}</div>`}
-    ${compact && points.length ? `<div class="chart-foot">
+    ${compact ? (points.length && (switchView || attribution) ? `<div class="chart-foot">
       ${switchView}${attribution ? `<small class="source-credit">${attribution}</small>` : ""}
-    </div>` : points.length ? `${singleDay ? (attribution ? `<small class="history-coverage">${attribution}</small>` : "") : `<small class="history-coverage">${salesCoverage || `Available from ${esc(shortPortfolioDate(points[0].recordedAt, true))}`}${historyIncomplete ? " · History incomplete" : ""}${switchView}${intervalKey ? " " + intervalKey : ""}${attribution}</small>`}
+    </div>` : "") : points.length ? `${singleDay ? (attribution ? `<small class="history-coverage">${attribution}</small>` : "") : `<small class="history-coverage">${salesCoverage || `Available from ${esc(shortPortfolioDate(points[0].recordedAt, true))}`}${historyIncomplete ? " · History incomplete" : ""}${switchView}${intervalKey ? " " + intervalKey : ""}${attribution}</small>`}
     <details class="history-values" data-detail-tool="history-values"><summary>View dated prices</summary>
     <div class="history-summary"><div><span>${model.dailyAverage ? "Change in 7-day average" : "Change in this range"}</span><strong>${change}</strong></div><div><span>${dailySales ? "Average daily median" : "Average recorded price"}</span><strong>${money(summary.average, currency)}</strong></div><div><span>Lowest to highest</span><strong>${money(summary.low, currency)}–${money(summary.high, currency)}</strong></div><div><span>Days with prices</span><strong>${summary.days}</strong></div></div>
     <p class="chart-context">${esc(item.variant || "Matching version")} · ${esc(context)} · ${esc(currency)}. ${dailySales ? `${model.dailyAverage ? "Each price is the average of daily medians on this date and the preceding six days. Each date with sales counts once. The table shows the underlying records." : model.rollingPoints ? "Each point shows the median of sales on that day and the preceding 13 days within this range." : (model.weeklyPoints ? "Weekly" : "Daily") + " median of recorded sales."}${extraDays.length ? " On dates without individual receipts, the chart uses a matching daily sale median. Each date credits its source." : ""}${intervalKey ? " Light lines cross gaps of at least 30 days with no recorded price." : ""}` : "Recorded prices only. The line connects available records."} Dates in UTC.${model.rateRef ? ` Display conversion uses ECB rate ${lastValidatedFxRate.effectiveDate}, not historical exchange rates.` : model.conversionUnavailable ? ` Showing original ${esc(currency)} records; display conversion is unavailable. <button type="button" data-retry-history-fx>Retry conversion</button>` : ""}</p>${purchases}
@@ -5060,7 +5052,7 @@ function collectionReturn(item, price, comparing) {
   const amount = gain == null ? "" : (gain > 0 ? "+" : "") + individualPriceMoney(gain / 100, item.currency);
   return `<div class="detail-performance" role="group" aria-label="Selected copy performance" data-direction="${direction}">
     <span>${sold ? "Realized P/L" : comparing ? "Saved copy P/L" : "Profit or loss"}</span>
-    <strong data-wide="${value.length > 8}">${esc(value)}</strong>${amount ? `<span>${esc(amount)}</span>` : ""}
+    <strong data-wide="${value.length > 7}">${esc(value)}</strong>${amount ? `<span>${esc(amount)}</span>` : ""}
   </div>`;
 }
 
@@ -19175,14 +19167,23 @@ function openInfo(kind) {
   }
   const content = {
     sources:
-      "Mica checks connected card-price services without showing them your private collection. Each price stays attached to the exact card version, wear level or professional grade, currency, date, and source. A price for a different card is never used as a substitute.",
+      "Mica uses the card’s printing, condition or grade to find matching prices. Your collection stays private.",
     retention:
       "Mica prepares a smaller image on your device. With your permission, Vercel AI Gateway sends it to OpenAI or Microsoft Azure for identification. A saved card can include its own private photo. Turn off Cloud identification in Privacy to stop future transfers.",
     privacy:
       "Your collection is private to your signed-in account. You can download your data or permanently delete the account from Settings.",
   }[kind];
+  const credits = kind === "sources" ? `<div class="market-credits">
+    <a href="https://www.cardcorpus.com/docs/prices" target="_blank" rel="noopener noreferrer">CardCorpus · Card data and price guides</a>
+    <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">Adapted under CC BY 4.0</a>
+    <a href="https://github.com/tcgdex/price-history" target="_blank" rel="noopener noreferrer">TCGdex · Daily prices</a>
+    <a href="https://github.com/wjsutton/pokemon_tcg_stockmarket" target="_blank" rel="noopener noreferrer">Will Sutton · 2021 prices</a>
+    <a href="https://github.com/wjsutton/top_pkmn_tcg" target="_blank" rel="noopener noreferrer">Will Sutton · May 2021 prices</a>
+    <a href="https://www.pkmnprices.com" target="_blank" rel="noopener noreferrer">PkmnPrices · eBay sales</a>
+    <a href="https://www.pokeinvest.io" target="_blank" rel="noopener noreferrer">Prices by PokeInvest</a>
+  </div>` : "";
   openSheet(
-    `<div class="sheet-heading"><div><h2 id="sheetTitle">${kind === "sources" ? "Data sources" : kind === "retention" ? "Scan retention" : "Privacy & deletion"}</h2></div><button class="sheet-close" aria-label="Close">×</button></div><p class="info-copy">${esc(content)}</p>`,
+    `<div class="sheet-heading"><div><h2 id="sheetTitle">${kind === "sources" ? "Data sources" : kind === "retention" ? "Scan retention" : "Privacy & deletion"}</h2></div><button class="sheet-close" aria-label="Close">×</button></div><p class="info-copy">${esc(content)}</p>${credits}`,
   );
 }
 

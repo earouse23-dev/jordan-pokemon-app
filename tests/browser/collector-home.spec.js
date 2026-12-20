@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=146";
+const appUrl = "/app.js?v=147";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -36,7 +36,7 @@ async function openEntryEditor(page) {
 }
 
 async function openDetail(page, overrides = {}) {
-  await page.route("**/app.js?v=146", (route) =>
+  await page.route("**/app.js?v=147", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
