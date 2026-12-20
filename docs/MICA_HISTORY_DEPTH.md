@@ -298,7 +298,7 @@ The comparison uses the same retained sample of 6,540 USD printing and grade his
 | USD sale histories | Before | After | Added dates | At least 3 years, before → after | At least 5 years, before → after |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Raw | 565 | 822 | 392 | 10 → 10 | 0 → 0 |
-| Graded | 5,975 | 6,539 | 698 | 749 → 752 | 239 → 239 |
+| Graded | 5,975 | 6,539 | 698 | 750 → 753 | 239 → 239 |
 
 - There are 821 additional combinations, of which 650 have a single observed date. One existing series begins earlier. Great Encounters Darkrai LV.X #104 PSA 10 moves from 28 February 2021 to 30 August 2018. Three others gain intervening dates. Graded series starting by the end of 2020 rise from 430 to 475. The oldest observations in this sample remain September 2015 for graded and April 2022 for raw.
 - New primary dates by year are 1 in 2017, 3 in 2018, 15 in 2019, 32 in 2020, 42 in 2021, 5 in 2022, 536 in 2023 and 456 in 2024. The individual auction references below, premium-inclusive amounts, ambiguous editions, EUR and raw guides are excluded from those figures.
