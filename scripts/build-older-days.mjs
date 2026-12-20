@@ -158,7 +158,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const args = process.argv.slice(2);
   if (args.length !== 4 || args.some(p=>resolve(p).startsWith(resolve(".")+sep))) throw new Error("Use four private paths outside the checkout");
   const source = await reviewed(args[0],"a0ba90105df8e6fe5ac0b666a98b33cfac2fd9798b51d0fce6b07fc61c1fc969");
-  const calendars = await reviewed(args[1],"7621ccc22a92e0eaa570aa7e54097a27635e0c57fd8116e7159b78dde8151306");
+  const calendars = await reviewed(args[1],"ff7f3067545eff99c64d1bdc3360a64289cc0ad04b86eaaf2dbc25c0c8863c51");
   const curves = await reviewed(args[2],"23ac97213ee64ed9f460918f818c14adbaffe98ca48dfe9efe761bb24388b5c1");
   const {output,counts} = olderDays(source,calendars,curves);
   await writeFile(args[3],JSON.stringify(output),{flag:"wx",mode:0o600});

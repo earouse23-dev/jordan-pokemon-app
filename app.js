@@ -4715,7 +4715,9 @@ async function mountPriceChart(item, history = historyForItem(item)) {
         ctx.beginPath();
         for (const i of breaks) {
           const left = scales.x.getPixelForValue(plot[i-1].x), right = scales.x.getPixelForValue(plot[i].x);
-          if (right-left < 9) continue;
+          // In a sparse series the broken connectors already mark each gap.
+          // Reserve axis marks for the longest interruptions.
+          if (right-left < 9 || (breaks.size > 4 && plot[i].x - plot[i-1].x < 365 * 86400000)) continue;
           for (const shift of [-2,2]) {
             const x = (left+right)/2+shift, y = scales.y.bottom;
             ctx.moveTo(x-1.5,y+3);
@@ -4816,6 +4818,11 @@ async function mountPriceChart(item, history = historyForItem(item)) {
           bodyColor: muted,
           bodyFont: { size: 12 },
           padding: 12,
+          // Leave the oldest date readable when the first sale is near the bottom.
+          ...(calendar && { yAlign: ({chart,tooltip}) => {
+            const point = tooltip?.getActiveElements()[0]?.element;
+            if (point && point.y >= chart.chartArea.bottom - 56) return "bottom";
+          }}),
           callbacks: {
             title: items => items.length ? money(items[0].parsed.y, model.currency) : "",
             label: context => {
@@ -4840,7 +4847,8 @@ async function mountPriceChart(item, history = historyForItem(item)) {
           max: calendar ? calendar.last : model.end,
           afterBuildTicks: calendar ? scale => {
             scale.ticks = [...calendar.ticks].filter(([,tick]) =>
-              !tick.extra || scale.chart.width >= 680).map(([value])=>({value}));
+              tick.x === 0 || tick.x === 100 || scale.chart.width >= (tick.extra ? 680 : 320)
+            ).map(([value])=>({value}));
           } : historyDateTicks,
           grid: { display: false },
           border: { display: false },

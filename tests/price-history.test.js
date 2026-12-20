@@ -367,3 +367,26 @@ test("independent archive scales keep bounds, dates and exact prices at every zo
   assert.equal(chart.positions[0].x,0);
   assert.equal(chart.positions.at(-1).x,100);
 });
+
+test("sparse multi-year sales preserve separate targets for old records and real date labels", () => {
+  const days = ["2017-05-24","2017-11-30","2018-05-29","2018-06-27","2018-08-30",
+    "2019-06-28","2019-07-31","2019-11-01","2020-05-28","2021-04-28","2021-06-29",
+    "2021-08-09","2023-06-01","2026-02-17","2026-11-15"].map(Date.parse);
+  const gaps = new Set(days.map((_,i)=>i).filter(i => i && i!==3));
+  const {x,breaks,compressed}=historyTimeScale(days,undefined,gaps);
+  assert.equal(compressed,true);
+  assert.deepEqual(breaks,[...gaps]);
+  assert.equal(x[0],0);
+  assert.equal(x.at(-1),100);
+  for(const [i,pos] of x.entries()){
+    assert.equal(closestGuideDay(x,pos),i);
+    if(i) assert(pos-x[i-1]>2.5);
+  }
+  assert(x[3]-x[2] < x[4]-x[3] && x[4]-x[3] < x[13]-x[12]);
+  const labels = historyTimeLabels(days,x).filter(t=>!t.extra);
+  assert.equal(labels[0].text,"May 2017");
+  assert.equal(labels.at(-1).text,"Nov 2026");
+  assert(labels.slice(1,-1).every(t=>Math.abs(t.x-50)<=9));
+  const edges=historyTimeLabels(days.slice(0,4),[0,25,74,100]).filter(t=>!t.extra);
+  assert.deepEqual(edges.map(t=>t.i),[0,3]);
+});

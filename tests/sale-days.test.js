@@ -168,7 +168,7 @@ test("sale-day archives require the exact release, labels and edition despite pr
   assert.equal(accepts(base+" 120HP PSA 10"),true);
   facts["english/base-set"].cards[4].name="Blastoise";
   assert.equal(accepts(base+" 120HP PSA 10"),false);
-  assert.equal(datedKey,"market-days:v10:english/evolving-skies/215/holo");
+  assert.equal(datedKey,"market-days:v11:english/evolving-skies/215/holo");
 });
 
 test("retail descriptors do not erase mismatched numbers, grades or prints",()=>{
@@ -190,7 +190,7 @@ test("earlier receipts extend the exact grade without moving the estimate floor 
     variant:"Holofoil",identityStatus:"exact",promoType:"none",edition:"unlimited",finish:"holofoil"};
   assert.deepEqual(archive.series["PSA 10"],[[first,10011,1]]);
   const read = (source, grade = "PSA 10") => trendProjection(target,approved,grade,source);
-  assert.equal(read({...archive,key:archive.key.replace(":v10:",":v9:")}).daily,undefined);
+  assert.equal(read({...archive,key:archive.key.replace(":v11:",":v10:")}).daily,undefined);
   const view = read(archive);
   assert.deepEqual(view.starts,[first,"2022-10-09"]);
   const other = read(archive,"CGC 10");
@@ -627,5 +627,55 @@ test("only corroborated set codes, badges and printed levels can identify an ext
     for (const bad of [title.replace(left,right),title+" Lot",title+" 998/999",title+" Reverse Holo",
       title+" Promo",title+" BGS 9",title+" x2",title+" Signed",title+" Reprint"])
       assert.ok(!ok(bad,grader,grade),bad);
+  }
+});
+
+test("older half-grade descriptors must agree across the exact card, grade and venue", () => {
+  const leg = "Pokemon Cosmic Eclipse Full Art Secret Rare #241 Pikachu";
+  const page = {...source,name:"Pikachu #241",set_name:"Pokemon Cosmic Eclipse",tcgplayer_id:"201352"};
+  const {key,product} = identifyTrend(page);
+  const metadata = {[product.set]:{era:"Sun & Moon",rarities:{241:"Secret Rare"}}};
+  const testReceipt = (title,extra={}) => {
+    const row=receipt(1,{title,platform:"Goldin",sale_type:"auction",url:"https://goldin.co/item/test-card-reference",
+      date:"2022-11-18",grader:"CGC",grade:"8.5",...extra});
+    const result=saleDays([{...page,sales:[row],count:1}],[{key,id:page.pokeinvest_id}],now,metadata);
+    assert.equal(row.title,title);
+    return result.output[0]?.series;
+  };
+  const title = leg + " CGC NM/MINT+ 8.5";
+  assert.deepEqual(testReceipt(title),{"CGC 8.5":[["2022-11-18",10011,1]]});
+  assert.deepEqual(testReceipt(leg + " BGS NM-MT+ 8.5",{grader:"BGS"}),{"BGS 8.5":[["2022-11-18",10011,1]]});
+  for (const change of [{grade:"8"},{grader:"BGS"},{date:"2025-01-12"},{outlier:true},{status:"rejected"}])
+    assert.equal(testReceipt(title,change),undefined);
+  for (const bad of [title.replace("241","242"),title.replace("8.5","9"),title.replace("+",""),title+" OC",
+    "PSA 8 "+title, "Other "+title, "Japanese "+title, "Reverse Holo "+title, "Reprint "+title])
+    assert.equal(testReceipt(bad),undefined,bad);
+});
+
+test("legacy seller shorthand preserves grade, condition, edition and set constraints", () => {
+  const accepts = (sku,name,set,rarity,title,grader,grade,extra={}) => {
+    const card={...source,tcgplayer_id:sku,name,set_name:"Pokemon "+set};
+    const {key,product:p}=identifyTrend(card);
+    const meta={[p.set]:{rarities:{[p.card]:rarity},products:{[sku]:{alternate:sku==="246707"}}}};
+    const sale = receipt(1,{title,date:"2023-01-01",grader,grade,...extra});
+    const res = saleDays([{...card,count:1,sales:[sale]}],[{id:card.pokeinvest_id,key}],now,meta);
+    return res.output[0]?.series;
+  };
+  for (const [sku,name,set,rarity,title,grader,grade] of [
+    ["87418","Mewtwo #20","Expedition","Holo Rare","2002 Expedition Mewtwo Holo 20/165 Gem Mint BGS 9.5 Huge Swirl","BGS","9.5"],
+    ["84190","Charizard #103","Stormfront","Ultra Rare","PSA 3 Charizard 103/100 DP Stormfront Holo","PSA","3"],
+    ["44422","Muk [1st Edition] #13","Fossil","Holo Rare","Fossil 1st Edition #13 Muk Holo Rare R BGS 9.5 Gem Mint","BGS","9.5"],
+    ["84568","Dark Blastoise [1st Edition] #3","Team Rocket","Holo Rare","1st Edit Dark Blastoise Holo Team Rocket 3/82 BGS 9.5","BGS","9.5"],
+    ["90472","Warp Energy #147","Aquapolis","Uncommon","Old Uncommon Non Holo Set Aquapolis ENG 147/147 Warp Energy",null,null],
+    ["246707","Medicham V #186","Evolving Skies","Ultra Rare","Medicham V 186/203 Evolving Skies TCG Chase NM Pack Fresh",null,null],
+    ["157767","Lillie #151","Ultra Prism","Ultra Rare","Lillie 151/156 Ultra Prism Full Art Ultra Rare Card PL",null,null],
+  ]) {
+    const read = (text,extra={}) => accepts(sku,name,set,rarity,text,grader,grade,extra);
+    const label = grader ? grader+" "+grade : "RAW";
+    assert.deepEqual(read(title),{[label]:[["2023-01-01",10011,1]]},title);
+    for (const prefix of ["Japanese ", "Reverse Holo ", "Lot ", "999/999 ", "CGC 9 ", "Proxy "])
+      assert.equal(read(prefix+title),undefined,prefix+title);
+    if (name.includes("1st Edition")) assert.equal(read(title.replace(/1st Edit(?:ion)?/,""),{date:"2022-01-01"}),undefined);
+    assert.equal(read(title,{outlier:true}),undefined);
   }
 });

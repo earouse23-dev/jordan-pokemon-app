@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=150";
+const appUrl = "/app.js?v=151";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -40,7 +40,7 @@ function openCatalog(page, overrides, signedIn) {
 }
 
 async function openDetail(page, overrides = {}, signedIn = false, saved = true) {
-  await page.route("**/app.js?v=150", (route) =>
+  await page.route("**/app.js?v=151", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -198,7 +198,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=150");
+        const { chartInstance } = await import("/app.js?v=151");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -2087,6 +2087,18 @@ test("the original 2015 auction stays first when the newer PSA 10 history arrive
   expect(all.every(([,v])=>v!==32000)).toBe(true);
   await canvas.press("Home");
   await expect(chart.locator("canvas + [role=status]")).toContainText(/665\.00.*Sep 28, 2015.*PWCC archive/);
+  await expect.poll(() => page.evaluate(() => {
+    const {scales:{x}, data, tooltip, chartArea} = fixtureApp.chartInstance;
+    const days = data.datasets[0].data.filter(p=>p.y!=null).map(p=>p.x);
+    const datesMatch = days.every(day => Math.abs(x.getValueForPixel(x.getPixelForValue(day)) - day) < 1);
+    const marks = days.map(day=>x.getPixelForValue(day));
+    return x.type === "saleDates" && datesMatch && tooltip.opacity > 0 &&
+      tooltip.y + tooltip.height <= chartArea.bottom + 1 &&
+      marks.every((mark,i) => !i || mark > marks[i-1]) &&
+      marks[1] - marks[0] > (marks.at(-1) - marks[0]) * .04;
+  })).toBe(true);
+  await canvas.press("ArrowRight");
+  await expect(chart.locator("canvas + [role=status]")).toContainText(/Mar 29, 2018/);
   await chart.locator('[data-range="5y"]').click();
   await expect.poll(points).toEqual([["2025-02-01",10000],["2026-12-01",20000]]);
   await expect(chart.getByRole("link",{name:"PWCC archive"})).toHaveCount(0);

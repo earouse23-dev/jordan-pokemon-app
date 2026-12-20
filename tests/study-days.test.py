@@ -32,6 +32,32 @@ class StudyDays(unittest.TestCase):
         with self.assertRaises(ValueError):
             group(ROW, dict(ROW, id="MONTHLY123458"))
 
+    def test_fixed_sales_require_a_paid_receipt_and_both_grades(self):
+        fixed = dict(ROW, id="FIXED12345", auctionType="FIXED", grade="9.0",
+                     category="Collectible Card Games", sold_yr_int="2021",
+                     sold_dt="2021-11-23 17:11:00", soldDate="2021-11-23T17:11:00.000 PST")
+        self.assertEqual(group(fixed)["base1-6"][KEY]["days"], {"PSA 9": [["2021-11-24", 12500, 1]]})
+        for k, v in dict(id=ROW["id"], auctionType="WEEKLY", grade="", grade_num="8.0", cert_num="",
+                         price_usd="150", paymentStatus="ACTIVE", category="Non-Sport").items():
+            with self.subTest(k=k):
+                self.assertEqual(group(dict(fixed, **{k: v})), {})
+        past = dict(fixed, sold_yr_int="2022", soldDate="2022-01-01T10:00:00.000 PST",
+                    sold_dt="2022-01-01 10:00:00")
+        self.assertEqual(group(past), {})
+        self.assertEqual(group(dict(fixed, id=ROW["id"], auctionType="MONTHLY")), {})
+
+    def test_only_explicit_printing_aliases(self):
+        title = "2003 Pokemon Skyridge Holo Machamp #H15/H32 PSA 10 GEM MINT (PWCC)"
+        row = dict(ROW, title=title, grade_num="10.0")
+        self.assertEqual(study["grade_details"](row), ("2003 POKEMON SKYRIDGE HOLO MACHAMP", "H15", "PSA 10"))
+        for alternative in ("H31", "32", "H32 Reverse", "H32 OC"):
+            self.assertIsNone(study["grade_details"](dict(row, title=title.replace("H32", alternative))))
+        catalog = {("base1", "6", "shadowless-holo"): CARD}
+        text = "1999 POKEMON GAME SHADOWLESS BASE SET HOLO GYARADOS"
+        self.assertIs(study["identify"](ROW, text, "6", catalog), CARD)
+        self.assertIsNone(study["identify"](ROW, text.replace("SHADOWLESS ", ""), "6", catalog))
+        self.assertIsNone(study["identify"](ROW, text.replace("HOLO", "REVERSE HOLO"), "6", catalog))
+
     def test_require_exact_agreement(self):
         for k, v in dict(paymentStatus="ACTIVE", auctionType="WEEKLY", is_jp="True", is_promo="True",
                          is_other_lang="True", price_usd="105", purchasePrice="0.00", cert_num="",

@@ -74,6 +74,10 @@ def grade_details(row):
     # Older auction exports have blank grade columns. Require agreement between
     # the title, the numeric grade and both service fields in the same row.
     title = normalize(row["title"]).removesuffix(" (PWCC)")
+    # Two Skyridge entries give the full H-series denominator. No other
+    # numbered subset or denominator can be stripped this way.
+    title = re.sub(r"^(2003 POKEMON SKYRIDGE HOLO [A-Z]+ #H[0-9]{1,2})/H32 ", r"\1 ", title)
+    title = title.replace(" LV X#", " LV X #")
     match = re.fullmatch(r"(.+?) #(H?[0-9]{1,3}) (PSA|BGS|CGC) (10|[1-9](?:\.5)?)(?: (.+))?", title)
     if not match:
         return None
@@ -86,11 +90,23 @@ def grade_details(row):
 
 
 def paid_day(row):
-    # Monthly auction records only, before the 2021 change in sale format.
-    # Exclude the two out-of-study 2012 entries, Vault, offers and weekly
-    # results. A matching serial here is a consistency check, not a cert lookup.
-    if (row["auctionType"] != "MONTHLY" or not re.fullmatch(r"MONTHLY[1-9][0-9]{5,6}", row["id"])
-            or row["paymentStatus"] != "PAID" or row["category"] not in ("Non-Sport", "Collectible Card Games")
+    # Monthly auctions before the format change, plus paid 2021 fixed-price
+    # sales with an explicit second grade field. Never use asking prices,
+    # offers or weekly results. The serial is a consistency check only.
+    if row["auctionType"] == "MONTHLY":
+        if (not re.fullmatch(r"MONTHLY[1-9][0-9]{5,6}", row["id"])
+                or row["category"] not in ("Non-Sport", "Collectible Card Games")
+                or not "2014-07" <= row["soldDate"] < "2021-08"):
+            return None
+    elif row["auctionType"] == "FIXED":
+        if (not re.fullmatch(r"FIXED[1-9][0-9]{4,5}", row["id"])
+                or row["category"] != "Collectible Card Games"
+                or not row["grade"] or row["grade"] != row["grade_num"]
+                or not "2021-02" <= row["soldDate"] < "2022-01"):
+            return None
+    else:
+        return None
+    if (row["paymentStatus"] != "PAID"
             or any(row[k] != "False" for k in ("is_jp", "is_other_lang", "is_promo"))
             or not re.fullmatch(r"[1-9][0-9]{6,9}", row["serial"]) or row["cert_num"] != row["serial"] + ".0"
             or not re.fullmatch(r"[1-9][0-9]{0,5}\.[0-9]{2}", row["purchasePrice"])):
@@ -99,8 +115,7 @@ def paid_day(row):
     if not re.fullmatch(r"\d+(?:\.\d+)?", row["price_usd"]) or amount != Decimal(row["price_usd"]) or amount > 100000:
         return None
     stamp = row["soldDate"]
-    if (not re.fullmatch(r"20[12]\d-\d\d-\d\dT\d\d:\d\d:\d\d\.000 P[DS]T", stamp)
-            or not "2014-07" <= stamp < "2021-08"):
+    if not re.fullmatch(r"20[12]\d-\d\d-\d\dT\d\d:\d\d:\d\d\.000 P[DS]T", stamp):
         return None
     try:
         local = datetime.fromisoformat(stamp.split(".")[0]).replace(tzinfo=PACIFIC)
@@ -242,6 +257,12 @@ def catalog(corpus, dex):
 
 
 def identify(row, description, number, catalog):
+    # Accept exact alternate word orders from the same auction catalog.
+    # Keep every printing marker and still check year, set, name and number.
+    description = (description.replace("GOLD STAR EX DEOXYS ", "EX DEOXYS GOLD STAR ")
+                   .replace("POKEMON CARD EX DRAGON FRONTIERS ", "POKEMON EX DRAGON FRONTIERS ")
+                   .replace("GAME SHADOWLESS BASE SET ", "GAME BASE SET SHADOWLESS ")
+                   .replace("SUPREME VICTORS LV. X HOLO ", "SUPREME VICTORS HOLO LV. X "))
     for code, (year, expansion) in SETS.items():
         if row["year"] != str(year) + ".0":
             continue

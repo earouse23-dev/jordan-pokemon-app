@@ -651,6 +651,55 @@ function isolated(sale, peers, label) {
   return sale.price >= middle * factor || middle >= sale.price * factor;
 }
 
+// Legacy receipts only. Keep the original listing and conflict signature.
+// These are narrow title aliases, never a source of new grades or prices.
+// The canonical card, printing and grade checks still run on the full title.
+function historicalTitle(row, target, facts) {
+  if (!facts || row.date >= "2024-01-01" || target.product.language !== "en" ||
+      /\.{3}|…|[?？]/.test(row.title)) return row;
+  const {product:p, variant:v} = target;
+  const rarity = facts.rarities?.[p.card];
+  let title = row.title;
+  // Auction catalogs sometimes print the descriptor between the company
+  // and the grade. 8.5 is explicit in both fields. No qualifier is inferred.
+  if (row.platform === "Goldin" && row.grade === "8.5" && v === "holo" &&
+      /#\d+\b/.test(title) && /\bholo(?:foil)?\b|\bfull art\b/i.test(title)) {
+    if (row.grader === "CGC") title = title.replace(/ CGC NM[-/](?:MINT|MT)\+ 8\.5$/i, " CGC 8.5");
+    if (row.grader === "BGS") title = title.replace(/ BGS NM-MT\+ 8\.5$/i, " BGS 8.5");
+    if (title !== row.title && rarity === "Gold Star" && /\bgold star\b/i.test(title))
+      title = title.replace(/\bholo R (?=#\d+\b)/i,"Holo ");
+  }
+  if (row.platform === "eBay" && row.sale_type === "marketplace") {
+    if (row.grader === null && row.grade === null && title.includes(p.number)) {
+      if (p.set === "english/aquapolis" && v === "non-holo" && rarity === "Uncommon")
+        title = title.replace(/\bold uncommon non holo set aquapolis eng\b/i, "Non Holo Aquapolis ENG");
+      if (p.set === "english/evolving-skies" && v === "holo" && facts.products?.[target.sku]?.alternate)
+        title = title.replace(/\btcg chase nm pack fresh\b/i, "TCG NM");
+      if (p.set === "english/ultra-prism" && v === "holo" && rarity === "Ultra Rare")
+        title = title.replace(/\bfull art ultra rare card PL$/i, "Full Art Ultra Rare Card");
+    }
+    if (row.grader === "PSA") {
+      if (p.set === "english/stormfront" && p.number === "103/100" && v === "holo")
+        title = title.replace(/\b103\/100 DP Stormfront\b/i, "103/100 Stormfront");
+      if (p.set === "english/expedition-base-set" && v === "holo" && title.includes(p.number))
+        title = title.replace(/\s+fresh grade$/i, "");
+      if (rarity === "Gold Star" && row.grade === "3" && /\bPSA 3\b/i.test(title))
+        title = title.replace(/\s+very good$/i,"");
+    }
+    if (row.grader === "BGS" && row.grade === "9.5" && /\bBGS 9\.5\b/i.test(title)) {
+      if (p.set === "english/expedition-base-set" && title.includes(p.number) && v === "holo")
+        title = title.replace(/\s+huge swirl$/i,"");
+      if (v === "first-edition-holo" && /\b1st edition\b/i.test(title)) {
+        if (rarity === "Holo Rare") title = title.replace(/\bholo rare R (?=BGS 9\.5\b)/i,"Holo Rare ");
+        if (rarity === "Shining Rare") title = title.replace(/\bR (?=#\d+ BGS 9\.5\b)/i,"");
+      }
+      if (v === "first-edition-holo" && p.set === "english/team-rocket" && title.includes(p.number))
+        title = title.replace(/\b1st edit\b/i, "1st Edition");
+    }
+  }
+  return title === row.title ? row : {...row, title};
+}
+
 export function saleDays(pages, approved, now = Date.now(), facts = {}) {
   const receipts = new Map(), listings = new Map(), rejected = new Set();
   const approvedKeys = new Map(approved.map(r=>[r.id,r.key]));
@@ -692,9 +741,10 @@ export function saleDays(pages, approved, now = Date.now(), facts = {}) {
       count("amountOrDate"); continue;
     }
     if (typeof row.title !== "string" || !row.title.length || row.title.length > 500) { count("title"); continue; }
-    const label = confirmedGrade(row, target.product.number);
+    const candidate = historicalTitle(row, target, facts[target.product.set]);
+    const label = confirmedGrade(candidate, target.product.number);
     if (!label) { count("grade"); continue; }
-    if (!matches(target, row, label, facts[target.product.set])) { count("identity"); continue; }
+    if (!matches(target, candidate, label, facts[target.product.set])) { count("identity"); continue; }
     const bucket = daySeriesKey(target.key);
     if (!groups.has(bucket)) groups.set(bucket,{id:source,key:bucket,tracks:new Map()});
     const tracks = groups.get(bucket).tracks;

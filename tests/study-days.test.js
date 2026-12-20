@@ -16,7 +16,7 @@ const selected = {
 
 test("replay every reviewed historical series, retaining the exact UTC samples", () => {
   const bytes = readFileSync(new URL("../lib/study-days.json",import.meta.url));
-  assert.equal(createHash("sha256").update(bytes).digest("hex"),"f99b85c8a5bc60e9ca288d471ddf91a7e7ffc94357a1f85ac9f09f66e8ce5544");
+  assert.equal(createHash("sha256").update(bytes).digest("hex"),"9316da388fedcc1bf4a40d14f4f9627fdfa379582d19b0724807979d8a52b560");
   let cards = 0, series = 0, count = 0, observations = 0;
   for (const [alias, variants] of Object.entries(archive)) {
     for (const [surface, product] of Object.entries(variants)) {
@@ -43,7 +43,7 @@ test("replay every reviewed historical series, retaining the exact UTC samples",
       }
     }
   }
-  assert.deepEqual([Object.keys(archive).length,cards,series,observations,count],[208,215,494,1009,1084]);
+  assert.deepEqual([Object.keys(archive).length,cards,series,observations,count],[210,218,515,1058,1138]);
 });
 
 test("grade, name, set, label, language, printing and identifiers must agree", () => {
@@ -108,7 +108,7 @@ test("reject an entire damaged block and keep single archive dates factual", () 
   const get = table => studyDays({"ex15-100":{holo:{...archive["ex15-100"].holo,days:{"PSA 10":table}}}},
     selected,null,now);
   const one = ["2015-09-28",66500,1];
-  for (const next of [one,["2021-09-01",66500,1],["2015-02-29",66500,1],["2018-02-28",66500,0],
+  for (const next of [one,["2021-12-08",66500,1],["2015-02-29",66500,1],["2018-02-28",66500,0],
     ["2018-04-01",0,1],["2019-01-01",66500,2,"bad"],["2021-07-01","100",1]]) {
     assert.deepEqual(get([one,next]),[]);
   }

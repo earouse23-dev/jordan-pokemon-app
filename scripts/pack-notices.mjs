@@ -50,7 +50,7 @@ export async function packageNotices(metafile, native) {
     await read(join(root, "scripts/tcgdex-cards.LICENSE"))));
   sections.push(section("2021 TCGplayer market snapshots adapted from wjsutton/pokemon_tcg_stockmarket\nhttps://github.com/wjsutton/pokemon_tcg_stockmarket/tree/2a0c5fa997ee04c7c61380c3e64498fc3da0ea81\nhttps://github.com/wjsutton/top_pkmn_tcg/tree/e6b654eb32f439a4d44f64d20be66253648e6e4a",
     await read(join(root, "scripts/stockmarket.LICENSE"))));
-  sections.push(section("Historical auction medians adapted from Aidan Kaiser, psa-grading-standards\nhttps://github.com/aidank1234/psa-grading-standards/tree/6f3c0a0500676deceb70a9a9166e04feb8b498a2\nPrinting keys adapted from CardCorpus (CC BY 4.0)\nhttps://www.cardcorpus.com/docs/download\nhttps://creativecommons.org/licenses/by/4.0/",
+  sections.push(section("Historical sale medians adapted from Aidan Kaiser, psa-grading-standards\nhttps://github.com/aidank1234/psa-grading-standards/tree/6f3c0a0500676deceb70a9a9166e04feb8b498a2\nPrinting keys adapted from CardCorpus (CC BY 4.0)\nhttps://www.cardcorpus.com/docs/download\nhttps://creativecommons.org/licenses/by/4.0/",
     await read(join(root, "scripts/psa-grading-standards.LICENSE"))));
   if (native) {
     sections.push(section("Capacitor Swift Package Manager", await read(join(root, "ios/CapacitorSwift.LICENSE"))));
