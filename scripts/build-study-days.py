@@ -176,12 +176,15 @@ def titles(card, code, variant):
     return options
 
 
-def read_dex(data, *, extended=False):
+def read_dex(data, *, extended=False, extra_sets=()):
     # Read just the English set facts, card name and finish. Never execute
     # downloaded code, follow symlinks or extract archive members to disk.
     folders, cards = {}, {}
     series = {"Base", "Neo", "EX", "E-Card", "Diamond & Pearl", "Platinum"}
     codes = set(SETS)
+    if extra_sets:
+        codes.update(extra_sets)
+        series.update(("Black & White", "XY", "Gym", "Legendary Collection"))
     if extended:
         series.add("Sword & Shield")
         codes.update(("dpp", "cel25cc", "swshp"))

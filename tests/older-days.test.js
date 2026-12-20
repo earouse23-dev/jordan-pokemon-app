@@ -5,6 +5,7 @@ import {trendTarget, daySeriesKey, identifyTrend, trendProjection} from "../lib/
 import {studyDays, historyWithStudy, matchedTrend, extendGradedHistory, matchingMarketSales} from "../lib/market-sales.js";
 
 import study from "../lib/study-days.json" with {type:"json"};
+import auctions from "../lib/early-auctions.json" with { type:"json" };
 import archiveDays from "../lib/archive-days.json" with {type:"json"};
 import comparisons from "../lib/study-comparisons.json" with {type:"json"};
 import archive from "../api/market-sales.js";
@@ -117,10 +118,12 @@ test("each comparison starts with the same verified printing and grade and leave
         const projected = trendProjection(target, null, track);
         if (!expected) {
           const independent = archiveDays[target.key]?.tracks[track];
-          if (!independent) assert.equal(projected,null);
+          const early = auctions[target.key]?.tracks[track];
+          if (!independent && !early) assert.equal(projected,null);
           else {
             assert.equal(projected.comparison,undefined);
             assert.deepEqual(projected.archived,independent);
+            assert.deepEqual(projected.early?.rows,early);
           }
           continue;
         }

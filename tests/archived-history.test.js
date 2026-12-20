@@ -112,7 +112,7 @@ test("each archived catalog track resolves locally and remains on its original g
     const payload = trendProjection(target,null,track);
     const out = matchedTrend(ctx,payload,track,now);
     const points = historyWithStudy([],out.daily,[],now);
-    assert.deepEqual(points.map(p=>[...cents(p),p.saleCount]),rows);
+    assert.deepEqual(points.filter(p => p.recordedAt >= "2023").map(p=>[...cents(p),p.saleCount]),rows);
     assert.equal(matchedTrend({...ctx,number:"0"},payload,track,now),null);
     assert.equal(matchedTrend(ctx,payload,track==="RAW"?"PSA 9":"RAW",now),null);
     const company = track.split(" ")[0];

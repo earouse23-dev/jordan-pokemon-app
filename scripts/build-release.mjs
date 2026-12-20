@@ -88,6 +88,7 @@ const changes = [
   "lib/raw-field-sales.json",
   "lib/study-comparisons.json",
   "lib/archive-days.json",
+  "lib/early-auctions.json",
   "lib/cardmarket-guide.js",
   "lib/guide-history.js",
   ...Array.from({ length: 64 }, (_, i) => `assets/cardmarket/${i.toString(16).padStart(2, "0")}.json`),

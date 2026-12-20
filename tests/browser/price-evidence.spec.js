@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=154";
+const appUrl = "/app.js?v=155";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -40,7 +40,7 @@ function openCatalog(page, overrides, signedIn) {
 }
 
 async function openDetail(page, overrides = {}, signedIn = false, saved = true) {
-  await page.route("**/app.js?v=154", (route) =>
+  await page.route("**/app.js?v=155", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -198,7 +198,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=154");
+        const { chartInstance } = await import("/app.js?v=155");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -2403,4 +2403,61 @@ test("historic archive shows only recorded French guide months, separate from sa
   await expect(raw).toBeHidden();
   expect(await price.innerText()).toBe(before);
   await expect(page.locator("#selectedHistory")).not.toContainText("€722.45");
+});
+
+test("historic archive keeps the earliest PSA auction and the intervening study on All",async ({page})=>{
+  await page.clock.setFixedTime(new Date("2026-12-20T18:00:00Z"));
+  await page.route("**/api/**",route=>route.fulfill({json:{}}));
+  await page.route("**/api/market-sales?trend=*",route=>route.fulfill({json:{
+    product:{set:"english/base-set",card:"11",number:"11/102",names:["Nidoking"],sets:["Base Set"],language:"en"},
+    track:"PSA 9",currency:"USD",variant:"first-edition-holo",available:[],points:[],
+    early:{alias:"base1-11",sku:"107006",release:"1999-01-09",track:"PSA 9",rows:[["2016-12-21",15750,1]]},
+    archived:[["2024-01-17",20000,1]],
+  }}));
+  await openDetail(page,{id:"tcgdex:en:base1-11",externalIds:{tcgplayer:107006,tcgdex:"base1-11"},year:1999,
+    name:"Nidoking",set:"Base Set",number:"11/102",grade:"9",gradeQualifier:"",gradingCompany:"PSA",
+    cardState:"graded",variant:"1st Edition Holofoil",edition:"first_edition",
+    variantOptions:[{label:"1st Edition Holofoil",finish:"holofoil",edition:"first_edition",promoType:"none",language:"en",status:"exact"}]});
+  const chart=page.locator("#cardPriceHistory");
+  const canvas=chart.locator("#positionChart");
+  const values=()=>page.evaluate(()=>fixtureApp.chartInstance?.data.datasets[0].data.filter(p=>p.y!=null).map(p=>p.y));
+  await expect.poll(values).toHaveLength(11);
+  const points=await values();
+  expect(points.slice(0,2)).toEqual([157.5,510]);
+  expect(points.at(-1)).toEqual(200);
+  const price=page.locator(".collection-price > strong");
+  const previous=await price.textContent();
+  await canvas.press("Home");
+  await expect(chart.locator("canvas + [role=status]")).toContainText(/157\.50.*Dec 21, 2016/);
+  await chart.locator('[data-range="5y"]').click();
+  await expect(chart.locator(".single-sale-day")).toContainText(/Jan 17, 2024.*200\.00/);
+  await chart.locator('[data-range="all"]').click();
+  await expect.poll(values).toEqual(points);
+  await expect(price).toHaveText(previous);
+  await assertFits(page);
+});
+
+test("historic archive keeps raw 2017 auction separate from the selected copy, valuation and P/L",async ({page})=>{
+  await page.clock.setFixedTime(new Date("2026-12-20T18:00:00Z"));
+  await page.route("**/api/**",route=>route.fulfill({json:{}}));
+  await page.route("**/api/market-sales?trend=*",route=>route.fulfill({json:{
+    product:{set:"english/base-set",card:"4",number:"4/102",names:["Charizard"],sets:["Base Set"],language:"en"},
+    track:"RAW",currency:"USD",variant:"unlimited-holo",available:[],points:[],
+    early:{alias:"base1-4",sku:"42382",release:"1999-01-09",track:"RAW",rows:[["2017-06-22",3275,1]]},
+    archived:[["2024-01-17",8500,1]],
+  }}));
+  await openDetail(page,{...savedRawCard,id:"base1-4",externalIds:{tcgplayer:42382,tcgdex:"base1-4"},
+    name:"Charizard",number:"4/102",set:"Base Set",priceHistory:[rawCardDay(18,125)]});
+  const chart=page.locator("#cardPriceHistory");
+  const toggle=page.locator(".raw-history-switch button");
+  await expect(toggle).toHaveAttribute("aria-pressed","true");
+  await chart.locator("#positionChart").press("Home");
+  await expect(chart.locator("canvas + [role=status]")).toContainText(/32\.75.*Jun 22, 2017/);
+  await chart.locator('[data-range="5y"]').click();
+  await expect(chart.locator(".single-sale-day")).toContainText(/Jan 17, 2024.*85\.00/);
+  await toggle.click();
+  await expect(chart).toContainText("One price recorded");
+  await expect(page.locator(".collection-price > strong")).toHaveText("$125.00");
+  await expect(page.locator(".detail-performance strong")).toHaveText("+25%");
+  await assertFits(page);
 });

@@ -2856,6 +2856,10 @@ function productGuideReference(item, printing, fallback) {
   const prefix = "tcgdex:" + language + ":";
   const cardId = String(item.id || "");
   const catalog = item.externalIds?.tcgdex || (cardId.startsWith(prefix) ? cardId.slice(prefix.length) : cardId);
+  if (language === "en") {
+    selection.auctionDex = item.externalIds?.tcgdex;
+    selection.auctionYear = /^(\d{4})/.exec(item.release || item.releaseYear || item.year || "")?.[1];
+  }
   // Only numbered French expansions use language-first lookup. Keep
   // the existing SKU path for other products.
   if (language === "fr" && selection.edition === "unlimited" && selection.finish === "holofoil" &&
