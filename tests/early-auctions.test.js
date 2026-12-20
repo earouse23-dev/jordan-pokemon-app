@@ -73,6 +73,9 @@ test("early dates require the exact edition, label, release and product", () => 
   const target = trendTarget("t42382","unlimited-holo");
   const ctx = selection(target,"base1-4");
   const view = trendProjection(target,null,raw);
+  assert.deepEqual(trendProjection(target,{},raw),view);
+  assert.equal(trendProjection(target,{key:"wrong"},raw),null);
+  assert.equal(trendProjection(target,[],raw),null);
   const get = (change={},early={})=>matchedTrend({...ctx,...change},{...view,early:{...view.early,...early}},raw,now)?.daily;
   assert.deepEqual(get(),[{recordedAt:"2017-06-22",amount:32.75,count:1,basis:"daily",venue:"eBay · CompsAPI"}]);
   for (const change of [{language:"ja"},{set:"Base Set 2"},{name:"Blastoise"},{number:"4/130"},

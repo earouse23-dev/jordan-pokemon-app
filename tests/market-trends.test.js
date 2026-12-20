@@ -198,7 +198,13 @@ test("depleted quota, 429, broken ledger and refused leases fail closed, and fai
   assert.deepEqual((await chartHistory(target,"PSA 10","Bearer valid",db,request)).points,body.series["PSA 10"]);
   assert.ok(Date.parse(db.records.get(hash).expires_at)>Date.now());
   assert.equal(count,1);
-  assert.equal(await chartHistory(trendTarget("t42360","unlimited-holo"),"PSA 9","Bearer valid",db,request),undefined);
+  const blastoise=trendTarget("t42360","unlimited-holo");
+  assert.equal(await chartHistory(blastoise,"PSA 8","Bearer valid",db,request),undefined);
+  // A closed provider budget cannot hide the local auction or unlock a second request.
+  const archived=await chartHistory(blastoise,"PSA 9","Bearer valid",db,request);
+  assert.deepEqual(archived.early.rows,[["2017-03-28",6156,1]]);
+  assert.deepEqual(archived.points,[]);
+  assert.equal(archived.stale,true);
   assert.equal(count,1);
 });
 
