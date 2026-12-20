@@ -74,9 +74,10 @@ ADDITIONAL_DAILY = re.compile(
 # This list is reviewed against the independent TCGdex card database. Never
 # infer a finish from a substring, the default copy, or a price.
 FINISH_LINKS = "10d32bc0b87774d8ef0e4d01e70d62537fe88949c6fdac9f8c4bb84f2b594557"
+SERIAL_LINKS = "feb86e54a20b57f4d02892ef2a1193facf4f5bee5f8ce26611e02060c31297a5"
 HGSS = "english/hgss-black-star-promos"
 SPECIAL_SETS = re.compile(r"english/(?:pokemon-rumble|(?:nintendo|dp|wizards|bw)-black-star-promos)")
-SET_LINKS = "1bbf4cdcbc9f8a6240d799e5af81686b3aee6989d8f67d5e87df4bd8f8df54c2"
+SET_LINKS = "a6d5a7d3907fa6f36c586613df614282c9285994abd4ba5960b29c6710832c85"
 
 
 def linked_finish(variants, finish, variant):
@@ -94,7 +95,84 @@ def linked_finish(variants, finish, variant):
             and sum(v.get("finish") == copy.get("finish") for v in variants) == 1)
 
 
-def finish_links(snapshot, aliases, cards):
+def standard_codes(variants, pack, card):
+    """One EX non-foil issue in several codes, with one separate parallel."""
+    bases = [v for v in variants if v["role"] == "standard"]
+    if len(bases) != 1 or len(variants) not in (3, 4):
+        return False
+    main = bases[0]
+    ref = {"$kind": "variant", "set": pack, "card": card, "id": main["id"]}
+    if len({v["id"] for v in variants}) != len(variants):
+        return False
+    for v in variants:
+        if v.get("edition") or v.get("stamp") or v.get("printRun") not in (None, "unlimited"):
+            return False
+        if v["role"] == "parallel":
+            if v.get("finish") not in ("reverse_holo", "energy_symbol"):
+                return False
+            continue
+        code = v.get("serialCode", "")
+        if (v.get("finish") != "non_holo" or not re.fullmatch(r"[A-Z0-9]{3}(?:-[A-Z0-9]{3}){2}", code)
+                or v["id"] != "non-holo-" + code.lower()):
+            return False
+        if v is not main and (v["role"] != "serial_code" or v.get("serialCodeVariantOf") != ref
+                              or v.get("differsFromStandard") != {"serialCode": code}):
+            return False
+    return sum(v["role"] == "parallel" for v in variants) == 1
+
+
+def market_products(snapshot, packs):
+    with ZipFile(snapshot) as z:
+        return {pack: json.loads(z.read(PREFIX + "marketplaces/" + pack + ".json"))["cards"]
+                for pack in set(packs)}
+
+
+def edition_links(snapshot, aliases, cards):
+    """Same card and finish. A quote with no subtype proves neither edition."""
+    path = ROOT / "scripts" / "raw-editions.csv"
+    if hashlib.sha256(path.read_bytes()).hexdigest() != "1a4fb42768a16b0e2b21618c33e7f2fa6b3ccd843ced023b81fc0398a661e7c1":
+        raise ValueError("Unreviewed edition links")
+    with ZipFile(snapshot) as z:
+        tcg, market = [json.loads(z.read(PREFIX + "ids/" + name + ".json"))["cards"]
+                       for name in ("tcgplayer", "cardmarket")]
+    with path.open(encoding="ascii", newline="") as stream:
+        rows = list(csv.reader(stream))[1:]
+    mappings = market_products(snapshot, (aliases[r[0]]["set"] for r in rows))
+    results = {}
+    for alias, sku, cm, number, finish in rows:
+        ref = aliases[alias]
+        key = pack, slot = ref["set"], ref["id"]
+        card = cards[key][0]
+        product = mappings[pack][slot]
+        actual = {v["id"]: (v["role"], v.get("edition")) for v in card["variants"]
+                  if v.get("finish") == finish.replace("-", "_") and not v.get("stamp")
+                  and v.get("printRun") == v.get("edition")}
+        target = {"unlimited-" + finish: ("standard", "unlimited"),
+                  "first-edition-" + finish: ("print_run", "first_edition")}
+        suffix = "-holofoil" if finish == "holo" else ""
+        variants = {v + "-" + finish: {"tcgplayer": {"product": int(sku), "subtype": sub + suffix},
+                                        "cardmarket": {"product": int(cm)}}
+                    for v, sub in (("unlimited", "unlimited"), ("first-edition", "1st-edition"))}
+        # Fossil has a third non-holo copyright run. It has no separate
+        # TCGplayer series. Only the unqualified comparison can show it.
+        if pack == "english/fossil" and finish == "non-holo":
+            run = "fossil-1999-2000-print-non-holo"
+            # The Raichu #29 copyright variant has no marketplace mapping.
+            target[run] = ("special" if alias == "base3-29" else "print_run", "fossil_1999_2000_print")
+            if alias != "base3-29":
+                variants[run] = {"cardmarket": {"product": int(cm)}}
+        if (not re.fullmatch(r"(?:base[235]|gym[12]|neo[1-4])-[1-9]\d*", alias) or key in results
+                or ref["$kind"] != "card" or tcg.get(sku) != ref or market.get(cm) != ref
+                or card["number"]["printed"] != number or number.split("/")[0] != alias.split("-")[1]
+                or finish not in ("non-holo", "holo") or len(card["variants"]) != len(target) or actual != target
+                or product["tcgplayer"] != [int(sku)] or product["cardmarket"] != [int(cm)]
+                or product["variants"] != variants):
+            raise ValueError("Conflicting edition link " + alias)
+        results[key] = [alias, sku, number.split("/")[1], finish]
+    return results
+
+
+def finish_links(snapshot, aliases, cards, serials=None):
     path = ROOT / "scripts" / "raw-finishes.csv"
     if hashlib.sha256(path.read_bytes()).hexdigest() != FINISH_LINKS:
         raise ValueError("Unreviewed finish links")
@@ -114,6 +192,29 @@ def finish_links(snapshot, aliases, cards):
                     or not linked_finish(card["variants"], finish, variant)):
                 raise ValueError("Ambiguous finish " + alias)
             links[alias] = (finish, variant)
+    if serials is not None:
+        path = ROOT / "scripts" / "raw-serials.csv"
+        if hashlib.sha256(path.read_bytes()).hexdigest() != SERIAL_LINKS:
+            raise ValueError("Unreviewed serial links")
+        with path.open(encoding="ascii", newline="") as stream:
+            rows = list(csv.reader(stream))[1:]
+            mappings = market_products(snapshot, (aliases[r[0]]["set"] for r in rows))
+            for alias, sku, cm, total in rows:
+                ref = aliases[alias]
+                pack, slot = ref["set"], ref["id"]
+                card = cards[pack, slot][0]
+                if (not re.fullmatch(r"ex(?:[1-9]|10)-[1-9]\d*", alias) or alias in serials
+                        or ref["$kind"] != "card" or tcg.get(sku) != ref or market.get(cm) != ref
+                        or counts[pack, slot] != 1 or not pack.startswith("english/ex-")
+                        or card["number"]["printed"] != alias.split("-")[1] + "/" + total
+                        or not standard_codes(card["variants"], pack, slot)):
+                    raise ValueError("Ambiguous standard printing " + alias)
+                main = next(v["id"] for v in card["variants"] if v["role"] == "standard")
+                mapping = mappings[pack][slot]["variants"]
+                if len(mapping) != 2 or mapping.get(main) != {
+                        "tcgplayer": {"product": int(sku), "subtype": "normal"}, "cardmarket": {"product": int(cm)}}:
+                    raise ValueError("Conflicting standard price subtype " + alias)
+                serials[alias] = [alias, sku, total, main]
     return links
 
 
@@ -185,11 +286,13 @@ def products(snapshot, provider):
     return aliases, cards
 
 
-def catalog(snapshot, *, links=None):
+def catalog(snapshot, *, links=None, serials=None, editions=None):
     aliases, cards = products(snapshot, "tcgdex")
     reviewed = {}
+    if editions is not None:
+        editions.update(edition_links(snapshot, aliases["en"], cards))
     if links is not None:
-        links.update(finish_links(snapshot, aliases["en"], cards))
+        links.update(finish_links(snapshot, aliases["en"], cards, serials))
         reviewed = set_printings(snapshot, aliases["en"], cards)
         for alias, (finish, source, _, _, _) in reviewed.items():
             if links.setdefault(alias, (finish, source)) != (finish, source):
@@ -277,9 +380,24 @@ def encode(data):
     return json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
 
 
+def delta_cents(rows):
+    prior = 0
+    values = []
+    for day, cents in rows:
+        values.extend((day - prior, cents))
+        prior = day
+    return values
+
+
+def compressed(value):
+    return base64.b64encode(zlib.compress(encode(value), 9)).decode("ascii")
+
+
 def build(archive, snapshot):
     links, names = {}, {}
-    known = catalog(snapshot, links=links)
+    serials, groups = {}, {}
+    editions, averages = {}, {}
+    known = catalog(snapshot, links=links, serials=serials, editions=editions)
     counts, blocks = Counter(), defaultdict(dict)
     for alias, data in files(archive):
         if alias not in known:
@@ -296,8 +414,28 @@ def build(archive, snapshot):
             surfaces[finish] = target
             if source != target:
                 names[key] = {target: source}
+        if alias in serials:
+            # These prices describe the common non-foil issue only. Never
+            # relabel the standard serial or combine prices of its codes.
+            if "normal" in surfaces or surfaces and "reverse" not in surfaces:
+                raise ValueError("Overlapping non-foil link")
+            surfaces["normal"] = "non-holo"
+            groups[key] = serials[alias]
+        edition = editions.get((series, card))
+        if edition:
+            if surfaces or alias != edition[0] or key in averages:
+                raise ValueError("Overlapping edition link")
+            # The older normal series cannot establish a holo or an edition.
+            if edition[3] == "non-holo":
+                rows = daily(data, [], released, counts, surfaces={"normal": "issue"}).get("issue", [])
+                if rows:
+                    averages[key] = compressed(delta_cents(rows))
+                    counts["editionDays"] += len(rows)
+                continue
         histories = daily(data, variants, released, counts, surfaces=surfaces)
-        if alias in links and not set(surfaces.values()) <= histories.keys():
+        if histories and edition:
+            raise ValueError("Overlapping edition history")
+        if (alias in links or alias in serials) and not set(surfaces.values()) <= histories.keys():
             raise ValueError("Missing reviewed history")
         if not histories:
             continue
@@ -307,20 +445,15 @@ def build(archive, snapshot):
         # and integer cents. Never carry an observation onto a missing day.
         for variant, rows in histories.items():
             counts["daily"] += len(rows)
-            prior = 0
-            values = []
-            for day, cents in rows:
-                values.extend((day - prior, cents))
-                prior = day
-            blocks[key][variant] = values
+            blocks[key][variant] = delta_cents(rows)
             counts["printings"] += 1
     if not blocks or any(len(encode(record)) > 65536 for record in blocks.values()):
         raise ValueError("Unexpected record size")
     return {"revision": REV, "start": START.isoformat(), "end": END.isoformat(),
-            "finishes": names,
+            "finishes": names, "serials": groups, "editionAverages": averages,
             "credit": "TCGdex/price-history (MIT). Product mapping adapted from CardCorpus (CC BY 4.0).",
             "cards": len(blocks), "counts": dict(counts),
-            "blocks": {key: base64.b64encode(zlib.compress(encode(value), 9)).decode("ascii")
+            "blocks": {key: compressed(value)
                        for key, value in blocks.items()}}
 
 
@@ -471,7 +604,7 @@ def title_matches(text, card):
     return not match[4] or card["number"].get("printed", "").endswith("/" + match[4])
 
 
-def snapshot_target(row, ids, cards, *, include_product=False, reviewed=None):
+def snapshot_target(row, ids, cards, *, include_product=False, reviewed=None, additional=None):
     pack = row["pack"]
     if not row["card_urls"].startswith(f"https://shop.tcgplayer.com/pokemon/{pack}/"):
         return None
@@ -498,6 +631,9 @@ def snapshot_target(row, ids, cards, *, include_product=False, reviewed=None):
     variants = card["variants"]
     if ref["$kind"] == "variant":
         variants = [v for v in variants if v["id"] == ref["id"]]
+    elif include_product and additional and image[1] in additional:
+        finish, exact = additional[image[1]]
+        return "/".join(key), finish if exact else None
     elif include_product and len(variants) == 2 and card.get("number", {}).get("printed"):
         # A card SKU with only a regular and a reverse finish can be
         # identified to the product, never to an individual printing.
@@ -529,9 +665,64 @@ def matches_may(row, metadata, card, released):
             and (not slash or serial(total) == serial(card["number"]["printed"].split("/")[-1])))
 
 
+def additional_skus(snapshot, aliases, cards, ids):
+    """Validate both finishes on the actual SKU, ignoring separately sold specials."""
+    serials = {}
+    finish_links(snapshot, aliases, cards, serials)
+    by_card = defaultdict(list)
+    for alias, ref in aliases.items():
+        if ref["$kind"] == "card":
+            by_card[ref["set"], ref["id"]].append(alias)
+    mapping = market_products(snapshot, (pack for pack, _ in cards))
+    approved = {}
+    for key, (card, released) in cards.items():
+        pack, slot = key
+        variants = card["variants"]
+        printed = card.get("number", {}).get("printed")
+        if (released > "2021-08-31" or not printed or len(by_card[key]) != 1
+                or not re.fullmatch(r"\d+/\d+", printed)):
+            continue
+        alias = by_card[key][0]
+        if serial(alias.split("-")[-1]) != serial(printed.split("/")[0]):
+            continue
+        market = mapping[pack].get(slot, {})
+        for sku in market.get("tcgplayer", []):
+            if ids.get(str(sku)) != aliases[alias]:
+                continue
+            links = {code: link["tcgplayer"]["subtype"] for code, link in market.get("variants", {}).items()
+                     if link.get("tcgplayer", {}).get("product") == sku}
+            attached = [v for v in variants if v["id"] in links]
+            if len(attached) != len(links) or any(v.get("edition") or v.get("stamp") or
+                                                  v.get("printRun") not in (None, "unlimited") for v in attached):
+                continue
+            if len(variants) == 2 and links == {"holo": "holofoil"}:
+                roles = {(v["role"], v.get("finish"), v.get("material")) for v in variants}
+                if roles == {("standard", "holo", None), ("oversized", None, "jumbo")}:
+                    approved[str(sku)] = ("holo", True)
+                continue
+            if len(links) != 2 or len(variants) < 3:
+                continue
+            standard = [v for v in attached if v["role"] == "standard"]
+            parallel = [v for v in attached if v["role"] == "parallel"]
+            if len(standard) != 1 or len(parallel) != 1 or parallel[0].get("finish") != "reverse_holo":
+                continue
+            main, foil = standard[0], parallel[0]
+            if links[foil["id"]] != "reverse-holofoil":
+                continue
+            finish = main.get("finish")
+            if (finish, links[main["id"]]) not in {("holo", "holofoil"), ("non_holo", "normal")}:
+                continue
+            if alias in serials and serials[alias][1] == str(sku) and main["id"] == serials[alias][3]:
+                approved[str(sku)] = ("non-holo", False)
+            elif main["id"] == finish.replace("_", "-") and foil["id"] == "reverse-holo":
+                approved[str(sku)] = (main["id"], False)
+    return approved
+
+
 def snapshots(meta, prices, snapshot, may):
     ids, cards = products(snapshot, "tcgplayer")
     aliases, extra = products(snapshot, "tcgdex")
+    additional = additional_skus(snapshot, aliases["en"], extra, ids)
     reviewed, printings = {}, {}
     for alias, (finish, source, pack, total, release) in set_printings(snapshot, aliases["en"], extra).items():
         ref = aliases["en"][alias]
@@ -542,9 +733,14 @@ def snapshots(meta, prices, snapshot, may):
         variant = FINISH[finish].replace("_", "-")
         reviewed[key] = (pack, variant)
         printings["/".join(key)] = [alias, source, variant, total]
+    editions = edition_links(snapshot, aliases["en"], cards)
+    for key in editions:
+        if key in reviewed:
+            raise ValueError("Overlapping edition product")
+        reviewed[key] = (key[0].removeprefix("english/"), None)
     metadata, matches, seen = {}, {}, set()
     for row in records(meta, "metadata"):
-        dest = snapshot_target(row, ids, cards, include_product=True, reviewed=reviewed)
+        dest = snapshot_target(row, ids, cards, include_product=True, reviewed=reviewed, additional=additional)
         if row["card_urls"] in matches or dest in seen:
             raise ValueError("Ambiguous 2021 product")
         metadata[row["card_urls"]] = row
@@ -597,10 +793,40 @@ def snapshots(meta, prices, snapshot, may):
         counts["productPoints" if variant is None else "points"] += 1
     if products_only.keys() & blocks.keys():
         raise ValueError("Conflicting product and printing snapshots")
-    if any(variant not in blocks.get("/".join(key), {}) for key, (_, variant) in reviewed.items()):
+    if any(variant is not None and variant not in blocks.get("/".join(key), {}) for key, (_, variant) in reviewed.items()):
         raise ValueError("Missing reviewed quote")
     days = sorted({day for track in products_only.values() for day in track})
-    return {"revision": REV21, "mayRevision": MAY_REV, "cards": len(blocks), "counts": dict(counts),
+    edition_prices = {}
+    for key, link in editions.items():
+        product = "/".join(key)
+        track = products_only.pop(product, {})
+        if not track:
+            raise ValueError("Missing reviewed edition quote " + product)
+        edition_prices[product] = [*link, [track.get(d) for d in days]]
+        counts["editionPoints"] += len(track)
+        counts["productPoints"] -= len(track)
+        if "2021-05-21" in track:
+            counts["mayEditionPoints"] += 1
+            counts["mayProductPoints"] -= 1
+    # For an aggregate across finishes, keep the exact SKU and the two
+    # evidenced finishes. A reverse + normal product cannot explain a holo.
+    product_finishes = {}
+    for url, target in matches.items():
+        if not target or target[0] not in products_only:
+            continue
+        key = target[0]
+        sku = metadata[url]["img_urls"].split("/")[-1].split(".")[0]
+        if sku in additional:
+            product_finishes[key] = [sku, additional[sku][0]]
+            continue
+        finishes = {v["id"] for v in cards[tuple(key.rsplit("/", 1))][0]["variants"]}
+        finishes.remove("reverse-holo")
+        if len(finishes) != 1 or not finishes <= {"non-holo", "holo"}:
+            raise ValueError("Unexpected product finishes")
+        product_finishes[key] = [sku, finishes.pop()]
+    if product_finishes.keys() != products_only.keys():
+        raise ValueError("Missing product identity")
+    return {"productFinishes": product_finishes, "editionPrices": edition_prices, "revision": REV21, "mayRevision": MAY_REV, "cards": len(blocks), "counts": dict(counts),
             "printings": printings, "productDays": days, "productPrices": {k: [t.get(d) for d in days] for k, t in products_only.items()},
             "credit": "Will Sutton (MIT). Product mapping adapted from CardCorpus (CC BY 4.0).",
             "blocks": {k: {v: sorted(x.items()) for v, x in tracks.items()} for k, tracks in blocks.items()}}

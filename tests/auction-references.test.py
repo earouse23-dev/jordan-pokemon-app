@@ -166,9 +166,9 @@ class Auctions(unittest.TestCase):
         for name, number, records in [
             ("blastoise", "2", [("2020-11-26", 45100), ("2026-11-02", 108000)]),
             ("chansey", "3", [("2020-11-26", 36877), ("2020-12-13", 32433)]),
-            ("charizard", "4", [("2020-10-10", 220574), ("2020-11-26", 295300)]),
+            ("charizard", "4", [("2016-09-28", 8800), ("2020-10-10", 220574), ("2020-11-26", 295300)]),
             ("mewtwo", "10", [("2020-11-26", 20100)]),
-            ("lugia", "9", [("2020-11-26", 129000)]),
+            ("lugia", "9", [("2020-11-26", 129000), ("2021-01-26", 95000)]),
         ]:
             card_set = "Neo Genesis" if name == "lugia" else "Base Set"
             row = rows[(card_set, name, number, "first_edition", "holofoil", "PSA", "10", "", "en")]
@@ -179,6 +179,19 @@ class Auctions(unittest.TestCase):
             if name == "blastoise":
                 self.assertEqual(row["catalogId"], "base1-2")
                 self.assertNotIn("median", row)
+
+    def test_historical_references_exclude_lots_and_offering_proceeds(self):
+        data = json.loads(auctions.OUTPUT.read_text())
+        for name, number, edition, expected in [("Blastoise", "2", "shadowless", 5520),
+                                                ("Charizard", "4", "unlimited", 5160)]:
+            row, = [r for r in data["contexts"] if r.get("catalogId") == "base1-" + number
+                    and r.get("grader") == "BGS" and r.get("grade") == "9" and r["edition"] == edition]
+            self.assertEqual(row["name"], name)
+            self.assertEqual([(s["date"], s["amount"]) for s in row["results"]], [("2020-10-17", expected)])
+        row, = [r for r in data["contexts"] if r.get("catalogId") == "neo1-9" and r.get("grader", "PSA") == "PSA"
+                and r.get("grade", "10") == "10" and r["edition"] == "first_edition"]
+        self.assertEqual([s["amount"] for s in row["results"] if s.get("kind") == "purchase"], [95000])
+        self.assertNotIn(110000, [s["amount"] for s in row["results"]])
 
     def test_earlier_slab_reports_keep_original_labels_and_survive_a_ranking_refresh(self):
         previous = json.loads((ROOT / "lib/auction-references.json").read_text())

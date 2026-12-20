@@ -5,6 +5,7 @@ import {trendTarget, daySeriesKey, identifyTrend, trendProjection} from "../lib/
 import {studyDays, historyWithStudy, matchedTrend, extendGradedHistory, matchingMarketSales} from "../lib/market-sales.js";
 
 import study from "../lib/study-days.json" with {type:"json"};
+import archiveDays from "../lib/archive-days.json" with {type:"json"};
 import comparisons from "../lib/study-comparisons.json" with {type:"json"};
 import archive from "../api/market-sales.js";
 import {responseCache} from "../lib/response-cache.js";
@@ -115,7 +116,12 @@ test("each comparison starts with the same verified printing and grade and leave
         const expected = comparisons[target.key]?.tracks[track];
         const projected = trendProjection(target, null, track);
         if (!expected) {
-          assert.equal(projected,null);
+          const independent = archiveDays[target.key]?.tracks[track];
+          if (!independent) assert.equal(projected,null);
+          else {
+            assert.equal(projected.comparison,undefined);
+            assert.deepEqual(projected.archived,independent);
+          }
           continue;
         }
         const {code,data} = await invoke({trend:id,print,track});
@@ -132,7 +138,11 @@ test("each comparison starts with the same verified printing and grade and leave
         assert.doesNotMatch(JSON.stringify(data),/item_id|listing|serial|purchasePrice|seller|cert_num|\.com\/itm/);
         assert.equal(trendProjection({...target,sku:"99999999"},null,track),null);
         assert.equal(trendProjection({...target,variant:"non-holo"},null,track),null);
-        assert.equal(trendProjection(target,null,"RAW"),null);
+        // Politoed has an independently matched ungraded sale.
+        const raw = trendProjection(target,null,"RAW");
+        assert.equal(raw?.comparison,undefined);
+        assert.deepEqual(raw?.archived,archiveDays[target.key]?.tracks.RAW);
+        if (raw) assert.equal(raw.track,"RAW");
         const dex = alias.replace("ecard3-h","ecard3-H");
         assert.deepEqual(trendProjection(trendTarget("d.en."+dex,print),null,track),projected);
         const [grader,grade] = track.split(" ");

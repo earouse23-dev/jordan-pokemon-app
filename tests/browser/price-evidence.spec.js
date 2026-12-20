@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=152";
+const appUrl = "/app.js?v=153";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -40,7 +40,7 @@ function openCatalog(page, overrides, signedIn) {
 }
 
 async function openDetail(page, overrides = {}, signedIn = false, saved = true) {
-  await page.route("**/app.js?v=152", (route) =>
+  await page.route("**/app.js?v=153", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -198,7 +198,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=152");
+        const { chartInstance } = await import("/app.js?v=153");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -674,15 +674,17 @@ test("auction references open only for the matched Charizard printing and grade"
   await expect(refs).toContainText("Fanatics Collect");
   await expect(refs).toContainText("Mar 19, 2022");
   await expect(refs).toContainText("Dec 12, 2020");
-  await expect(refs.locator("summary")).toContainText("From Jul 2017");
+  await expect(refs.locator("summary")).toContainText("From Sep 2016");
   const history = refs.getByRole("slider",{name:/PSA 10 auctions/});
-  await expect(history).toHaveAttribute("aria-valuemax","15");
+  await expect(history).toHaveAttribute("aria-valuemax","16");
   await history.focus();
   await history.press("Home");
   expect(await history.evaluate(node => {
     const edge = node.closest("figure").getBoundingClientRect().right;
     return [...node.querySelectorAll(":scope > span")].every(tick => tick.getBoundingClientRect().right <= edge + 1);
   })).toBe(true);
+  await expect(history).toHaveAttribute("aria-valuetext", /Sep 28, 2016.*8,800.*PWCC/);
+  await history.press("ArrowRight");
   await expect(history).toHaveAttribute("aria-valuetext", /Jul 23, 2017.*18,900.*PWCC/);
   await expect(refs.getByRole("link",{name:/PWCC.*Jul 23, 2017/})).toHaveAttribute("href",/^https:\/\/www\.beckett\.com\/news\//);
   await history.press("ArrowRight");
@@ -1995,10 +1997,12 @@ test("a saved exact grade exposes dated auction history without changing its val
   const auction = page.locator("#selectedHistory .archived-auctions");
   const price = page.locator(".collection-price > strong");
   const before = await price.textContent();
-  await expect(auction.locator("summary")).toHaveText("Auction results · 2017–2026");
+  await expect(auction.locator("summary")).toHaveText("Auction results · 2016–2026");
   await auction.locator("summary").click();
   const chart=auction.getByRole("slider",{name:/PSA 10 auctions/});
   await chart.press("Home");
+  await expect(chart).toHaveAttribute("aria-valuetext", /Sep 28, 2016.*8,800.*PWCC/);
+  await chart.press("ArrowRight");
   await expect(chart).toHaveAttribute("aria-valuetext",/Jul 23, 2017.*18,900.*PWCC/);
   await chart.press("End");
   await expect(chart).toHaveAttribute("aria-valuetext",/2026/);
@@ -2153,4 +2157,208 @@ test("a dated auction and the later matching sale span years without filling in 
   await page.evaluate(()=>{fixtureApp.state.detailValuationContext.grade="7";fixtureApp.renderDetail();});
   await expect.poll(() => seen.at(-1)?.[2]).toEqual("PSA 7");
   await expect(canvas).toHaveCount(0);
+});
+
+test("historic archive separates the 2017 promo sale from later premium-inclusive auctions", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-20T18:00:00Z"));
+  await page.route("**/api/**",route=>route.fulfill({json:{}}));
+  await openDetail(page,{id:"tcgdex:en:dpp-DP45",externalIds:{tcgdex:"dpp-DP45",tcgplayer:84202},
+    name:"Charizard G",set:"DP Black Star Promos",number:"DP45",release:"2007-05-01",
+    cardState:"graded",grade:"9",gradeQualifier:"",gradingCompany:"PSA",promoType:"black_star"});
+  const chart=page.locator("#cardPriceHistory");
+  const price=page.locator(".collection-price > strong");
+  const initial=await price.textContent();
+  const canvas=chart.locator("#positionChart");
+  await canvas.press("Home");
+  await expect(chart.locator("canvas + [role=status]")).toContainText(/75\.00.*Nov 30, 2017.*PWCC archive/);
+  await canvas.press("End");
+  await expect(chart.locator("canvas + [role=status]")).toContainText(/560\.00.*Apr 28, 2021/);
+  const sales=page.locator("[data-archive-results]");
+  await expect(sales.locator("summary")).toHaveText("Auction prices · 2022–2024");
+  await sales.locator("summary").click();
+  const slider=sales.getByRole("slider");
+  await slider.press("Home");
+  await expect(slider).toHaveAttribute("aria-valuetext",/Dec 5, 2022.*312/);
+  await slider.press("End");
+  await expect(slider).toHaveAttribute("aria-valuetext",/May 20, 2024.*228/);
+  await expect(price).toHaveText(initial);
+  await assertFits(page);
+});
+
+test("historic archive never mixes a missing edition into exact PSA sales",async ({page})=>{
+  await page.clock.setFixedTime(new Date("2026-12-20T18:00:00Z"));
+  await page.route("**/api/**",route=>route.fulfill({json:{}}));
+  await openDetail(page,{id:"tcgdex:en:base1-10",externalIds:{tcgdex:"base1-10",tcgplayer:107005},
+    name:"Mewtwo",set:"Base Set",number:"10/102",grade:"9",gradeQualifier:"",gradingCompany:"PSA",cardState:"graded",
+    variant:"1st Edition Holofoil",edition:"first_edition",
+    variantOptions:[{label:"1st Edition Holofoil",finish:"holofoil",edition:"first_edition",promoType:"none",language:"en",status:"exact"}]});
+  const dates=()=>page.evaluate(()=>fixtureApp.chartInstance?.data.datasets[0].data
+    .filter(p=>p.y!=null).map(p=>[new Date(p.x).toISOString().slice(0,10),p.y]));
+  await expect.poll(dates).toHaveLength(4);
+  const exact=await dates();
+  expect(exact[0]).toEqual(["2019-07-31",491.86]);
+  const broad=page.locator('[data-detail-tool="unspecified-auctions"]');
+  await expect(broad.locator("summary")).toContainText("PSA 9 · Edition unspecified");
+  await broad.locator("summary").click();
+  const slider=broad.getByRole("slider");
+  await slider.press("Home");
+  await expect(slider).toHaveAttribute("aria-valuetext",/Jun 28, 2019.*26\.00/);
+  expect(await dates()).toEqual(exact);
+  await assertFits(page);
+  await page.evaluate(()=>{fixtureApp.state.detailValuationContext.grade="4";fixtureApp.renderDetail();});
+  await expect(broad).toHaveCount(0);
+});
+
+test("historic archive keeps early raw edition comparisons out of exact prices",async ({page})=>{
+  await page.clock.setFixedTime(new Date("2026-12-20T18:00:00Z"));
+  await page.route("**/api/**",route=>route.fulfill({json:{}}));
+  await page.route("**/api/market-sales?guide=*",route=>route.fulfill({json:{
+    product:{set:"english/neo-genesis",card:"9",language:"en",sets:["Neo Genesis"],names:["Lugia"],number:"9/111"},
+    days:["2025-01-01","2026-12-10"],through:"2026-12-10",copies:{"unlimited-holo":{tcgplayer:[250,325]}},
+    editionGuide:{dexId:"neo1-9",sku:"86903",total:"111",finish:"holo",snapshots:{credit:"Will Sutton",currency:"USD",
+      unit:"cents",values:[["2021-05-21",38987],["2021-08-31",38245]]}},
+  }}));
+  await openDetail(page,{...savedRawCard,id:"tcgdex:en:neo1-9",externalIds:{tcgdex:"neo1-9",tcgplayer:86903},
+    name:"Lugia",set:"Neo Genesis",number:"9/111",priceHistory:[rawCardDay(18,125)]});
+  await page.locator('[data-history-source="raw"]').click();
+  const raw=page.locator("[data-product-guide]");
+  const edition=raw.locator("[data-edition-guide]");
+  await expect(edition.locator("summary")).toHaveText("2021 · Edition unspecified");
+  const exact=raw.getByRole("slider").first();
+  await exact.press("Home");
+  await expect(exact).toHaveAttribute("aria-valuetext",/Jan 1, 2025.*250/);
+  await edition.locator("summary").click();
+  const slider=edition.getByRole("slider");
+  await slider.press("Home");
+  await expect(slider).toHaveAttribute("aria-valuetext",/May 21, 2021.*389\.87/);
+  await expect(exact).toHaveAttribute("aria-valuetext",/Dec 10, 2026.*325/);
+  await expect(page.locator(".collection-price > strong")).toHaveText("$125.00");
+  await assertFits(page);
+});
+
+test("historic archive offers a single raw sale while preserving the condition and P/L",async ({page})=>{
+  await page.clock.setFixedTime(new Date("2026-12-20T18:00:00Z"));
+  await page.route("**/api/**",route=>route.fulfill({json:{}}));
+  await page.route("**/api/market-sales?trend=*",route=>route.fulfill({json:{
+    product:{set:"english/aquapolis",card:"h11",number:"H11/H32",names:["Houndoom"],sets:["Aquapolis"],language:"en"},
+    track:"RAW",currency:"USD",variant:"holo",available:[],points:[],archived:[["2023-12-25",9600,1]],
+  }}));
+  await openDetail(page,{...savedRawCard,id:"ecard2-H11",externalIds:{tcgplayer:86199},
+    name:"Houndoom",number:"H11/H32",set:"Aquapolis",priceHistory:[rawCardDay(18,125)]});
+  const toggle=page.locator(".raw-history-switch button");
+  const point=page.locator("#cardPriceHistory .single-sale-day");
+  await expect(page.locator("#cardPriceHistory")).toContainText("One price recorded");
+  await toggle.click();
+  await expect(point).toContainText(/Dec 25, 2023.*96\.00/);
+  await expect(page.locator(".collection-price > strong")).toHaveText("$125.00");
+  await expect(page.locator(".detail-performance strong")).toHaveText("+25%");
+  await toggle.click();
+  await expect(page.locator("#cardPriceHistory")).toContainText("One price recorded");
+  await assertFits(page);
+});
+
+test("historic archive has a separate 2021 chart for products sold in multiple finishes",async ({page})=>{
+  await page.clock.setFixedTime(new Date("2026-12-20T18:00:00Z"));
+  await page.route("**/api/**",route=>route.fulfill({json:{}}));
+  await page.route("**/api/market-sales?guide=*",route=>route.fulfill({json:{
+    product:{set:"english/evolving-skies",card:"106",language:"en",sets:["Evolving Skies"],names:["Altaria"],number:"106/203"},
+    days:["2025-03-01","2026-11-10"],through:"2026-11-10",copies:{"non-holo":{tcgplayer:[0.55,0.23]}},
+    productGuide:{sku:"246906",standard:"non-holo",credit:"Will Sutton",currency:"USD",
+      unit:"cents",values:[["2021-08-31",24],["2021-09-01",22]]},
+  }}));
+  await openDetail(page,{id:"swsh7-106",externalIds:{tcgplayer:246906},name:"Altaria",set:"Evolving Skies",
+    number:"106/203",variant:"Non-Holo",finish:"non_holo"});
+  await page.locator('[data-history-source="raw"]').click();
+  const raw=page.locator("[data-product-guide]");
+  const separate=raw.locator("[data-finish-guide]");
+  await expect(separate.locator("summary")).toHaveText("2021 · Finish unspecified");
+  const exact=raw.locator(".raw-comparison").getByRole("slider");
+  await exact.press("Home");
+  await expect(exact).toHaveAttribute("aria-valuetext",/Mar 1, 2025.*0\.55/);
+  await separate.locator("summary").click();
+  const slider=separate.getByRole("slider");
+  await slider.press("Home");
+  await expect(slider).toHaveAttribute("aria-valuetext",/Aug 31, 2021.*0\.24/);
+  await assertFits(page);
+});
+
+test("historic archive isolates 2024 German raw sales and keeps their recorded condition", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-20T18:00:00Z"));
+  await page.route("**/api/**",route => route.fulfill({json:{}}));
+  await openDetail(page, {id:"tcgdex:de:base1-4", externalIds:{tcgdex:"base1-4"}, name:"Glurak",
+    set:"Grundset", language:"de", number:"4/102"});
+  const section = page.locator('[data-detail-tool="field-sales"]');
+  await expect(section.locator("b")).toBeVisible();
+  await expect(section).toContainText("€145.00");
+  await expect(section).toContainText("Jun 25, 2024");
+  await expect(section).toContainText("Excellent");
+  await expect(page.locator("#cardPriceHistory")).toBeHidden();
+  await section.locator("summary").click();
+  await expect(section.locator("b")).toBeHidden();
+});
+
+test("historic archive displays exact BGS singles without treating a three-card lot as a sale", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-20T18:00:00Z"));
+  await page.route("**/api/**", route => route.fulfill({json:{sales:[]}}));
+  await openDetail(page,{cardState:"graded",gradingCompany:"BGS",grade:"9",gradeQualifier:""});
+  const archive = page.locator('#selectedHistory [data-detail-tool="auction-references"]');
+  await archive.locator("summary").click();
+  await expect(archive).toContainText("Oct 17, 2020");
+  await expect(archive).toContainText("$5,160.00");
+  await expect(archive).not.toContainText("7,500");
+  await expect(archive.getByRole("link")).toHaveAttribute("href",/^https:\/\/antiquesandthearts.com\//);
+  await assertFits(page);
+});
+
+test("historic archive distinguishes a Lugia acquisition from the share offering", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-20T18:00:00Z"));
+  await page.route("**/api/**", route => route.fulfill({json:{sales:[]}}));
+  await openDetail(page,{id:"tcgdex:en:neo1-9",name:"Lugia",set:"Neo Genesis",number:"9/111",
+    cardState:"graded",gradingCompany:"PSA",grade:"10",gradeQualifier:"",
+    variant:"1st Edition Holofoil",edition:"first_edition",
+    variantOptions:[{label:"1st Edition Holofoil",finish:"holofoil",edition:"first_edition",promoType:"none",language:"en",status:"exact"}]});
+  const archive = page.locator('#selectedHistory [data-detail-tool="auction-references"]');
+  await archive.locator("summary").click();
+  const chart = archive.getByRole("slider",{name:/PSA 10 sales/});
+  await chart.press("Home");
+  await chart.press("ArrowRight");
+  await expect(chart).toHaveAttribute("aria-valuetext",/Jan 26, 2021.*95,000.*Rally purchase/);
+  await expect(archive).not.toContainText("110,000");
+  await assertFits(page);
+});
+
+test("historic archive keeps a Japanese Pikachu M promo on its original label", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-20T18:00:00Z"));
+  await page.route("**/api/**",route=>route.fulfill({json:{}}));
+  await openDetail(page,{id:"canonical-pikachu-m",externalIds:{tcgplayer:613236},
+    name:"Pikachu M LV.X",set:"Platinum Promos",number:"043/DPt-P",release:"2009-07-18",
+    language:"ja",cardState:"graded",grade:"10",gradeQualifier:"",gradingCompany:"PSA",promoType:"promo"});
+  const chart=page.locator("#cardPriceHistory");
+  const canvas=chart.locator("#positionChart");
+  await canvas.press("Home");
+  await expect(chart.locator("canvas + [role=status]")).toContainText(/587\.00.*Nov 26, 2020.*PWCC archive/);
+  await canvas.press("End");
+  await expect(chart.locator("canvas + [role=status]")).toContainText(/799\.00.*Jul 29, 2021/);
+  await expect(page.locator("[data-archive-results] summary")).toHaveText("Auction prices · 2023–2024");
+});
+
+test("historic archive keeps September 2019 Shiny Vault reports exclusive to BGS Black Label", async ({page}) => {
+  await page.route("**/api/**",route=>route.fulfill({json:{}}));
+  await openCatalog(page,{id:"tcgdex:en:sma-SV49",externalIds:{tcgplayer:197780,tcgdex:"sma-SV49"},
+    name:"Charizard GX",set:"Hidden Fates Shiny Vault",number:"SV49/94",release:"2019-08-23",
+    cardState:"graded",gradingCompany:"BGS",grade:"10",gradeQualifier:"Black Label"});
+  const archive=page.locator('[data-detail-tool="auction-references"]');
+  await expect(archive.locator("summary")).toContainText("BGS 10 Black Label");
+  await archive.locator("summary").click();
+  await expect(archive.getByRole("link")).toHaveCount(2);
+  await expect(archive).toContainText("Sep 12, 2019");
+  await expect(archive).toContainText("$6,900.00");
+  await expect(archive).toContainText("$4,350.00");
+  for (const gradeQualifier of ["Pristine","",null]) {
+    await page.evaluate(value => {
+      fixtureApp.state.detailValuationContext.gradeQualifier = value;
+      fixtureApp.renderDetail();
+    },gradeQualifier);
+    await expect(archive).toHaveCount(0);
+  }
 });

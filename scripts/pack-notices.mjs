@@ -52,6 +52,8 @@ export async function packageNotices(metafile, native) {
     await read(join(root, "scripts/stockmarket.LICENSE"))));
   sections.push(section("Historical sale medians adapted from Aidan Kaiser, psa-grading-standards\nhttps://github.com/aidank1234/psa-grading-standards/tree/6f3c0a0500676deceb70a9a9166e04feb8b498a2\nPrinting keys adapted from CardCorpus (CC BY 4.0)\nhttps://www.cardcorpus.com/docs/download\nhttps://creativecommons.org/licenses/by/4.0/",
     await read(join(root, "scripts/psa-grading-standards.LICENSE"))));
+  sections.push(section("2024 eBay Germany sales · © 2026 Heck et al., PLOS One, S1 Data\nhttps://doi.org/10.1371/journal.pone.0334289.s001",
+    "CC BY 4.0 · https://creativecommons.org/licenses/by/4.0/\nSelected completed sales, matched to printings, dates normalized and duplicates removed."));
   if (native) {
     sections.push(section("Capacitor Swift Package Manager", await read(join(root, "ios/CapacitorSwift.LICENSE"))));
     sections.push("Capacitor includes Apache Cordova components under the Apache License, Version 2.0. See assets/ocr/CORE-LICENSE.txt.");

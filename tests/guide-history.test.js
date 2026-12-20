@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { gzipSync } from "node:zlib";
 import archive from "../api/market-sales.js";
 import { readGuideHistory, guideTrend } from "../lib/guide-history.js";
-import { matchedRawStart, matchedGuideTracks, marketReferenceKey, matchingReferences } from "../lib/market-sales.js";
+import { editionGuideHistory, matchedRawStart, matchedGuideTracks, marketReferenceKey, matchingReferences } from "../lib/market-sales.js";
 import { cardProduct, publicCardHistory, rawHistoryStart } from "../lib/cardcorpus-guide.js";
 
 const guide = (days, series, currency = "EUR") => ({asOf:"2026-12-16T01:02:00Z",currency,
@@ -95,8 +95,13 @@ test("public history coalesces reads, ignores caller credentials, and preserves 
   for (const edition of ["first_edition","shadowless","unconfirmed"])
     assert.deepEqual(matchedGuideTracks({...blastoise,edition},partial.body,time),[]);
   assert.equal(fetch.mock.callCount(),3);
-  assert.equal((await invoke({guide:"d.en.neo2-1"})).code,503);
-  assert.equal(fetch.mock.callCount(),4);
+  const fallback = await invoke({guide:"d.en.neo2-1"});
+  assert.equal(fallback.code,200);
+  assert.equal(fallback.body.archive.only,true);
+  assert.deepEqual(fallback.body.copies,{});
+  assert.equal(fallback.body.editionGuide.snapshots.values[0][1],12877);
+  assert.equal((await invoke({guide:"d.en.base3-4"})).code,503);
+  assert.equal(fetch.mock.callCount(),5);
 });
 
 test("a product with multiple copies can never price a different printing or incompatible language",()=>{
@@ -279,7 +284,13 @@ test("reviewed EX reverse printings expose both market guides and earlier USD da
   assert.deepEqual(market.points.map(p=>p.amount),[2.1]);
   assert.equal(rawHistoryStart(key,"unlimited-reverse-holo").first,"2022-12-15");
   assert.equal(rawHistoryStart(key,"first-edition-reverse-holo"),undefined);
-  for (const other of [{edition:"first_edition"},{variant:"Staff"},{finish:"non_holo",variant:"Normal"},
+  const normal = {...selection,finish:"non_holo",variant:"Normal"};
+  const [standard] = matchedGuideTracks(normal,body,now);
+  assert.equal(standard.points.at(0).recordedAt,"2022-12-01");
+  assert.deepEqual(standard.points.slice(-2).map(p=>p.amount),[0.18,0.19]);
+  assert.equal(standard.points.filter(p=>p.recordedAt>="2024-02-08").length,2);
+  assert.deepEqual(matchedGuideTracks({...normal,variant:"Normal WH7-VH0-DUX"},body,now),[]);
+  for (const other of [{edition:"first_edition"},{variant:"Staff"},{finish:"non_holo",variant:"Reverse Holofoil"},
       {number:"23/100"},{set:"EX Emerald"},{language:"ja"}])
     assert.deepEqual(matchedGuideTracks({...selection,...other},body,now),[]);
   // The new generic key must never inherit the old ID's price or archive.
@@ -358,4 +369,33 @@ test("reverse snapshots require a checked printing and do not leak to ordinary h
     assert.equal(matchedGuideTracks(card,body,now)[0].points[0].recordedAt,"2021-05-21");
     assert.deepEqual(matchedGuideTracks({...card,set:"McDonald's Collection 2019"},body,now),[]);
   }
+});
+
+test("Jungle prices for the combined SKU stay separate from either exact edition", async t => {
+  t.mock.method(Date,"now",()=>now);
+  const key = "d.en.base2-34", product = cardProduct(key);
+  const selected = {...blastoise,canonicalId:"tcgdex:en:base2-34",tcgplayerId:"45137",
+    name:"Dodrio",number:"34/64",set:"Jungle",finish:"non_holo",variant:"Normal"};
+  const copies = {"first-edition-non-holo":{tcgplayer:[7,8]}, "unlimited-non-holo":{tcgplayer:[2,3]}};
+  t.mock.method(globalThis,"fetch",async()=>Response.json({set:product.set,card:product.card,
+    currency:data.currency,through:"2026-12-15",days:["2024-02-08","2026-12-15"],copies}));
+  const {body} = await publicCardHistory(key);
+  const broad = editionGuideHistory(selected,body,now);
+  assert.deepEqual(broad[0],{recordedAt:"2021-05-21",amount:.83,currency:"USD",snapshot:true});
+  assert.ok(broad.length>12 && broad[12].archive);
+  assert.deepEqual(body.days,["2024-02-08","2026-12-15"]);
+  assert.deepEqual(body.copies,copies);
+  for (const edition of ["unlimited","first_edition"]) {
+    const context = {...selected,edition};
+    assert.deepEqual(editionGuideHistory(context,body,now),broad);
+    const [exact] = matchedGuideTracks(context,body,now);
+    assert.deepEqual(exact.points.map(p=>p.amount),edition==="unlimited"?[2,3]:[7,8]);
+    assert.equal(rawHistoryStart(key,edition.replace("_","-")+"-non-holo"),undefined);
+  }
+  for (const bad of [{identityStatus:"uncertain"},{catalogMatchPending:true},{tcgplayerId:false},
+      {edition:"shadowless"},{variant:"1st edition normal"},{variant:"normal staff"},{language:"ja"},
+      {canonicalId:"tcgdex:en:base3-34"},{set:"Base Set"},{number:"34/65"},{name:"Doduo"},
+      {finish:"holofoil",variant:"Holofoil"},{tcgplayerId:"45138"}])
+    assert.deepEqual(editionGuideHistory({...selected,...bad},body,now),[]);
+  assert.deepEqual(editionGuideHistory(selected,{...body,product:{...product,variant:"unlimited-non-holo"}},now),[]);
 });

@@ -1,6 +1,7 @@
 // Private replay only. There is deliberately no provider client or scheduled
 // fetch. The pinned review includes completed US pages, an exclusion index of
 // previously seen listings, exact catalog identities and prior chart starts.
+import {gunzipSync} from "node:zlib";
 import {createHash} from "node:crypto";
 import {readFile, writeFile} from "node:fs/promises";
 import {resolve, sep} from "node:path";
@@ -106,6 +107,13 @@ function median(values) {
   return Math.round((values[(n-1)>>1] + values[n>>1])/2);
 }
 
+function extreme(entry, entries) {
+  const peers = entries.filter(e=>e !== entry && Math.abs(Date.parse(e.date)-Date.parse(entry.date)) <= 90*DAY);
+  if (peers.length < 4) return false;
+  const mid = median(peers.map(e=>e.cents));
+  return entry.cents > mid*1.9 || entry.cents*1.9 < mid;
+}
+
 export function olderDays({files,blocked,targets,facts,prior}, calendars, curves) {
   const counts = {seen:0,repeats:0,conflicts:0,amount:0,identity:0,unsupported:0,later:0,extreme:0,isolated:0,tracks:0,dates:0,sales:0};
   const cards = dictionary(targets);
@@ -131,11 +139,7 @@ export function olderDays({files,blocked,targets,facts,prior}, calendars, curves
     const byDay = new Map();
     for (const entry of entries) {
       const {date,cents} = entry;
-      const peers = entries.filter(e=>e !== entry && Math.abs(Date.parse(e.date)-Date.parse(date)) <= 90*DAY);
-      if (peers.length >= 4) {
-        const mid = median(peers.map(e=>e.cents));
-        if (cents > mid*1.9 || cents*1.9 < mid) { counts.extreme++; continue; }
-      }
+      if (extreme(entry,entries)) { counts.extreme++; continue; }
       if (!byDay.has(date)) byDay.set(date,[]);
       byDay.get(date).push(cents);
     }
@@ -197,21 +201,123 @@ export function studyComparisons({files,blocked,targets,facts}, study, catalog) 
   return result;
 }
 
+// An estimate provider's roster covers only a fraction of the cards named
+// in completed listings. Search the existing printing index independently.
+// The number narrows the search. It is never sufficient for a match.
+function catalogPatterns(targets, facts, index, products) {
+  const cards = dictionary(targets);
+  const indexed = new Set(cards.map(c=>c.t.key));
+  const byNumber = new Map(), catalog = new Map(), blocks = new Map();
+  const decode = data => JSON.parse(gunzipSync(Buffer.from(data,"base64"),{maxOutputLength:1048576}));
+  for (const [set, data] of Object.entries(index)) {
+    if (!Object.hasOwn(facts,set) || !/^(english|japanese)\//.test(set) ||
+        /promos|world-championships-deck|deck-kit|starter-deck|battle-academy/.test(set)) continue;
+    const [released, rows] = decode(data);
+    if (released > "2024-06-01") continue;
+    for (const [card,[,variants]] of Object.entries(rows)) {
+      for (const [variant,ids] of Object.entries(variants)) {
+        if (!/^(?:(?:unlimited|first-edition|shadowless)-)?(?:non-holo|holo|reverse-holo)$/.test(variant)) continue;
+        const key = "market-trends:v1:" + set + "/" + card + "/" + variant;
+        if (indexed.has(key)) continue;
+        for (const sku of ids.map(String)) {
+          const block = "t" + Math.floor(+sku/1024);
+          if (!Object.hasOwn(products.blocks,block)) continue;
+          if (!blocks.has(block)) blocks.set(block,decode(products.blocks[block]));
+          const [pack,serial,language,number,names,sets,finish] = blocks.get(block)[sku] ?? [];
+          if (pack !== set || serial !== card || (finish && finish !== variant) ||
+              typeof number !== "string" || !/^[a-z0-9]+(?:\/[a-z0-9]+)?$/i.test(number)) continue;
+          const product = {set,card,language,number,names,sets,variant:finish};
+          const t = {key,sku,product,released,variant};
+          cards.push(cardPattern(t,sku));
+          catalog.set(key,{t,alternate:Object.keys(variants).some(v=>v.endsWith("reverse-holo"))});
+          break;
+        }
+      }
+    }
+  }
+  const serial = value => value.toLowerCase().replace(/^0+(?=\d)/,"");
+  for (const card of cards) {
+    const number = serial(card.t.product.number.split("/")[0]);
+    if (!byNumber.has(number)) byNumber.set(number,[]);
+    byNumber.get(number).push(card);
+  }
+  function candidates(title) {
+    const candidates = new Set();
+    for (const value of title.normalize("NFKC").match(/\b[a-z]*[0-9]+[a-z]*\b/gi) || []) {
+      for (const c of byNumber.get(serial(value)) || []) candidates.add(c);
+    }
+    return candidates;
+  }
+  return {catalog,candidates};
+}
+
+// Charts only. Keep prior matches as ambiguity checks, but never publish
+// a previous track again. A lone date remains a single observation.
+export function catalogDays({files,blocked,targets,facts,prior}, extra, index, products, comparisons) {
+  const checked = {...extra,...facts};
+  const {catalog,candidates} = catalogPatterns(targets,checked,index,products);
+  const groups = new Map(), counts = {seen:0,repeats:0};
+  const known = new Set(prior.map(([key,label])=>key+" "+label));
+  for (const sale of uniqueItems(files,new Set(blocked),counts)) {
+    const cents = amountInCents(sale);
+    if (!cents) continue;
+    const date = sale.last_sold.slice(0,10);
+    const hit = identify(sale,date,candidates(sale.title),checked);
+    if (!hit || !catalog.has(hit.key) || comparisons[hit.key]?.tracks[hit.label]) continue;
+    const {key,label} = hit, track = key+" "+label;
+    const {t,alternate} = catalog.get(key);
+    const title = sale.title.normalize("NFKC");
+    // Base Set Machamp carries a first-edition stamp on both print runs.
+    if (known.has(track) || (t.product.set === "english/base-set" && t.product.card === "8") ||
+        /\b(?:mirror|galaxy|cosmos?|holo bleed|parallel|jumbo|oversized)\b/i.test(title) ||
+        alternate && !/\b(?:holo(?:foil|graphic)?|foil)\b/i.test(title)) continue;
+    if (!groups.has(track)) groups.set(track,{t,label,entries:[]});
+    groups.get(track).entries.push({date,cents,time:sale.last_sold,title:normalize(title)});
+  }
+  const result = {};
+  for (const [,group] of [...groups].sort(([a],[b])=>a.localeCompare(b))) {
+    const {t,label,entries} = group;
+    const target = trendTarget("t"+t.sku,t.variant);
+    if (target?.key !== t.key || target.sku !== t.sku || target.released !== t.released ||
+        JSON.stringify(target.product) !== JSON.stringify(t.product)) throw new Error("Unresolved product " + t.key);
+    const days = [];
+    for (const date of [...new Set(entries.map(e=>e.date))].sort()) {
+      const rows = entries.filter(e=>e.date === date);
+      if (new Set(rows.map(e=>e.time)).size !== rows.length ||
+          new Set(rows.map(e=>e.title+" "+e.cents)).size !== rows.length) continue;
+      const values = rows.filter(e=>!extreme(e,entries)).map(e=>e.cents);
+      if (values.length) days.push([date,median(values),values.length]);
+    }
+    if (days.length) (result[t.key] ??= {sku:t.sku,tracks:{}}).tracks[label] = days;
+  }
+  return result;
+}
+
 async function reviewed(path, expected) {
-  const bytes = await readFile(path);
+  const data = await readFile(path);
+  const bytes = typeof path === "string" && path.endsWith(".gz") ? gunzipSync(data,{maxOutputLength:64000000}) : data;
   if (createHash("sha256").update(bytes).digest("hex") !== expected) throw new Error("Unreviewed source");
   return JSON.parse(bytes);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const studyMode = process.argv[2] === "--study";
-  const args = process.argv.slice(studyMode ? 3 : 2);
+  const catalogMode = process.argv[2] === "--catalog";
+  const args = process.argv.slice(studyMode || catalogMode ? 3 : 2);
   if (args.length !== 4 || args.some(p=>resolve(p).startsWith(resolve(".")+sep))) throw new Error("Use four private paths outside the checkout");
   const source = await reviewed(args[0],"a0ba90105df8e6fe5ac0b666a98b33cfac2fd9798b51d0fce6b07fc61c1fc969");
-  if (studyMode) {
-    const study = await reviewed(args[1],"9316da388fedcc1bf4a40d14f4f9627fdfa379582d19b0724807979d8a52b560");
+  if (studyMode || catalogMode) {
     const facts = await reviewed(args[2],"c8865a6ecafa2b81334ccea8b174673767ff86266a72fc3a7216749a0a00a7d6");
-    const results = studyComparisons(source,study,facts);
+    let results;
+    if (catalogMode) {
+      const index = await reviewed(new URL("../lib/trend-index.json",import.meta.url),"0c0c93821dfcfd6e1ba5913d8260f834e7b657d5d6c1b09991c60af30606d1b6");
+      const products = await reviewed(new URL("../lib/cardcorpus-index.json",import.meta.url),"42b4b3fe291ce423560a4df6c74afc29687e0faef92e9f2bcb549764bc8c3316");
+      const comparisons = await reviewed(args[1],"7d0a1de9482b8d60329a56a4728a5ccafba64727a43debadb960ba2c818f9cff");
+      results = catalogDays(source,facts,index,products,comparisons);
+    } else {
+      const study = await reviewed(args[1],"9316da388fedcc1bf4a40d14f4f9627fdfa379582d19b0724807979d8a52b560");
+      results = studyComparisons(source,study,facts);
+    }
     const lines = Object.entries(results).map(([key,value])=>"  "+JSON.stringify(key)+":"+JSON.stringify(value));
     await writeFile(args[3],"{\n"+lines.join(",\n")+"\n}\n",{flag:"wx",mode:0o600});
   } else {

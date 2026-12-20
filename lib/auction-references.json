@@ -128,6 +128,12 @@
           "amount": 18900,
           "venue": "PWCC",
           "url": "https://www.beckett.com/news/1999-pokemon-1st-edition-charizard-holo-sells-50000/"
+        },
+        {
+          "date": "2016-09-28",
+          "amount": 8800,
+          "venue": "PWCC",
+          "url": "https://www.elitefourum.com/t/highest-ever-sales-of-pokemon-cards/15231"
         }
       ]
     },
@@ -214,12 +220,21 @@
           "url": "https://cardtrack.com/pokemon/card/neo-genesis/lugia-9"
         },
         {
+          "date": "2021-01-26",
+          "amount": 95000,
+          "venue": "Rally purchase",
+          "url": "https://www.sec.gov/Archives/edgar/data/1768126/000176812621000004/rseaex6z208.htm",
+          "kind": "purchase"
+        },
+        {
           "date": "2020-11-26",
           "amount": 129000,
           "venue": "PWCC",
           "url": "https://theloadout.com/pokemon-tcg/base-set-charizard-record-sale"
         }
-      ]
+      ],
+      "catalogId": "neo1-9",
+      "printedTotal": "111"
     },
     {
       "name": "Charizard",
@@ -2832,6 +2847,76 @@
           "amount": 55650,
           "venue": "PWCC",
           "url": "https://www.beckett.com/news/1999-pokemon-1st-edition-charizard-holo-sells-50000/"
+        }
+      ]
+    },
+    {
+      "name": "Blastoise",
+      "set": "Base Set",
+      "number": "2",
+      "printedTotal": "102",
+      "edition": "shadowless",
+      "finish": "holofoil",
+      "catalogId": "base1-2",
+      "grader": "BGS",
+      "grade": "9",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2020-10-17",
+          "amount": 5520,
+          "venue": "Bruneau & Co.",
+          "url": "https://antiquesandthearts.com/travis-landry-talks-pokemon-following-surge-in-bruneau-cos-october-sale/"
+        }
+      ]
+    },
+    {
+      "name": "Charizard",
+      "set": "Base Set",
+      "number": "4",
+      "printedTotal": "102",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "catalogId": "base1-4",
+      "grader": "BGS",
+      "grade": "9",
+      "qualifier": "",
+      "language": "en",
+      "results": [
+        {
+          "date": "2020-10-17",
+          "amount": 5160,
+          "venue": "Bruneau & Co.",
+          "url": "https://antiquesandthearts.com/travis-landry-talks-pokemon-following-surge-in-bruneau-cos-october-sale/"
+        }
+      ]
+    },
+    {
+      "name": "Charizard-GX",
+      "sourceName": "Charizard GX",
+      "set": "Hidden Fates",
+      "number": "SV49",
+      "printedTotal": "SV94",
+      "edition": "unlimited",
+      "finish": "holofoil",
+      "catalogId": "sma-SV49",
+      "grader": "BGS",
+      "grade": "10",
+      "qualifier": "black label",
+      "language": "en",
+      "results": [
+        {
+          "date": "2019-09-18",
+          "amount": 4350,
+          "venue": "eBay",
+          "url": "https://www.pokeguardian.com/357752_column-modern-english-pokemon-tcg-products-don-t-fall-for-the-charizard-hype"
+        },
+        {
+          "date": "2019-09-12",
+          "amount": 6900,
+          "venue": "eBay",
+          "url": "https://www.pokeguardian.com/357752_column-modern-english-pokemon-tcg-products-don-t-fall-for-the-charizard-hype"
         }
       ]
     }
