@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=149";
+const appUrl = "/app.js?v=150";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -40,7 +40,7 @@ function openCatalog(page, overrides, signedIn) {
 }
 
 async function openDetail(page, overrides = {}, signedIn = false, saved = true) {
-  await page.route("**/app.js?v=149", (route) =>
+  await page.route("**/app.js?v=150", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -198,7 +198,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=149");
+        const { chartInstance } = await import("/app.js?v=150");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -2046,4 +2046,57 @@ test("All keeps actual dates and prices when a years-long gap is shortened", asy
   await chart.locator('[data-range="all"]').click();
   await expect.poll(async ()=>(await read()).dates).toEqual(state.dates);
   await expect(page.locator(".collection-price > strong")).not.toHaveText("$80.00");
+});
+
+test("the original 2015 auction stays first when the newer PSA 10 history arrives", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-20T04:00:00Z"));
+  const daily = [["2025-02-01",1000000,2],["2026-12-01",2000000,1]];
+  let resume;
+  const later = new Promise(resolve => { resume = resolve; });
+  await page.route("**/api/**", async route => {
+    if (!route.request().url().includes("/api/market-sales?")) return route.fulfill({json:{}});
+    await later;
+    return route.fulfill({json:{
+      product:{set:"english/ex-dragon-frontiers",language:"en",number:"100/101",names:["Charizard ☆ δ"],sets:["EX Dragon Frontiers"]},
+      currency:"USD",variant:"holo",track:"PSA 10",available:["PSA 10"],daily,
+      points:[["2026-06-01",3200000,3,90,"median"]],
+    }});
+  });
+  const card = {id:"tcgdex:en:ex15-100",externalIds:{tcgdex:"ex15-100",tcgplayer:84198},
+    cardState:"graded",name:"Charizard ☆ δ",set:"Dragon Frontiers",number:"100/101",
+    grade:"10",gradeQualifier:"",gradingCompany:"PSA",price:null};
+  const chart = page.locator("#cardPriceHistory");
+  const canvas = chart.locator("#positionChart");
+  const price = page.locator(".collection-price > strong");
+  const points = () => page.evaluate(() => fixtureApp.chartInstance?.data.datasets[0].data
+    .filter(p=>p.y!=null).map(p=>[new Date(p.x).toISOString().slice(0,10),p.y]));
+  let before;
+  try {
+    await openDetail(page,card);
+    await expect(chart.getByRole("link",{name:"PWCC archive"})).toBeVisible();
+    await expect.poll(async () => (await points())?.[0]).toEqual(["2015-09-28",665]);
+    await expect.poll(async () => (await points())?.at(-1)).toEqual(["2020-03-31",5182]);
+    before = await price.textContent();
+  } finally {
+    resume();
+  }
+  await expect.poll(async () => (await points())?.at(-1)).toEqual(["2026-12-01",20000]);
+  const all = await points();
+  expect(all[0]).toEqual(["2015-09-28",665]);
+  expect(all.length).toBe(new Set(all.map(([date])=>date)).size);
+  expect(all.every(([,v])=>v!==32000)).toBe(true);
+  await canvas.press("Home");
+  await expect(chart.locator("canvas + [role=status]")).toContainText(/665\.00.*Sep 28, 2015.*PWCC archive/);
+  await chart.locator('[data-range="5y"]').click();
+  await expect.poll(points).toEqual([["2025-02-01",10000],["2026-12-01",20000]]);
+  await expect(chart.getByRole("link",{name:"PWCC archive"})).toHaveCount(0);
+  await chart.locator('[data-range="all"]').click();
+  await expect.poll(points).toEqual(all);
+  await expect(price).toHaveText(before);
+  await expect(price).not.toContainText(/665|5,182|20,000/);
+  await expect(chart.locator("table")).toHaveCount(0);
+  await assertFits(page);
+  await page.evaluate(()=>{fixtureApp.state.detailValuationContext.grade="7";fixtureApp.renderDetail();});
+  await expect(chart.getByRole("link",{name:"PWCC archive"})).toHaveCount(0);
+  await expect(canvas).toHaveCount(0);
 });

@@ -1,5 +1,6 @@
 import { SCAN_PERMISSION, cloudPermission, withoutPhotoMetadata } from "./lib/cloud-scan.js";
-import { marketBucket, matchingMarketSales, combineSaleHistory, marketName, marketReferenceKey, matchingReferences, guidePrintings, matchedGuideTracks, matchedRawStart, trendLabel, matchedTrend, matchingCalendar, saleCalendar, extendGradedHistory } from "./lib/market-sales.js";
+import { marketBucket, matchingMarketSales, combineSaleHistory, marketName, marketReferenceKey, matchingReferences, guidePrintings, matchedGuideTracks, matchedRawStart, trendLabel, matchedTrend, matchingCalendar, saleCalendar, studyDays, historyWithStudy } from "./lib/market-sales.js";
+import saleStudy from "./lib/study-days.json" with { type: "json" };
 import auctionReferences from "./lib/auction-references.json" with { type: "json" };
 import { readGuideHistory, guideTrend } from "./lib/guide-history.js";
 import { savedPsaCopy, legacyDeckPrinting, standardLegacyHolo } from "./lib/psa-label.js";
@@ -4334,8 +4335,9 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
   const saleCount = dailySales ? points.reduce((sum, point) => sum + (point.saleCount || 1), 0) : 0;
   const trendLabel = model.rollingPoints ? "14-day median" : model.weeklyPoints ? "Weekly median" : "";
   const historyIncomplete = dailySales ? item.hasMore === true : ["partial", "unavailable", "error"].includes(item.historyStatus);
-  const extraDays = points.filter(point => ["pokeinvest","pkmnprices","compsapi"].includes(point.summarySource));
+  const extraDays = points.filter(point => ["pokeinvest","pkmnprices","compsapi","study"].includes(point.summarySource));
   const attribution = [
+    extraDays.some(p=>p.summarySource === "study") && '<a href="https://github.com/aidank1234/psa-grading-standards/tree/6f3c0a0500676deceb70a9a9166e04feb8b498a2" target="_blank" rel="noopener noreferrer">PWCC archive</a> · <a href="https://www.cardcorpus.com/docs/download" target="_blank" rel="noopener noreferrer">CardCorpus</a>',
     extraDays.some(p=>p.summarySource === "pokeinvest") && '<a href="https://www.pokeinvest.io" target="_blank" rel="noopener noreferrer">Prices by PokeInvest</a>',
     !compact && extraDays.some(p=>p.summarySource === "compsapi") && '<a href="https://compsapi.com" target="_blank" rel="noopener noreferrer">eBay via CompsAPI</a>',
     !compact && extraDays.some(p=>p.summarySource === "pkmnprices") && '<a href="https://www.pkmnprices.com" target="_blank" rel="noopener noreferrer">eBay via PkmnPrices</a>',
@@ -4356,7 +4358,7 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
     const time = dayOnly ? "" : ` <small>${esc(timeLabel.format(point.x))}</small>`;
     const settlement = point.settledAmount ? ` <small>· ${esc(point.settledAmount)} ${esc(point.settledCurrency)}</small>` : "";
     const native = point.nativeCurrency !== currency ? ` <small>· original ${money(point.nativeAmount, point.nativeCurrency)}</small>` : "";
-    const source = ["pokeinvest","pkmnprices","compsapi"].includes(point.summarySource) ?
+    const source = ["pokeinvest","pkmnprices","compsapi","study"].includes(point.summarySource) ?
       `${point.provider} · daily median · ${point.saleCount} ${point.saleCount === 1 ? "sale" : "sales"}` : point.provider || "Recorded source";
     return `<tr><td>${esc(date)}${time}</td><td>${esc(source)}</td><td><strong>${money(point.amount, currency)}</strong>${settlement}${native}</td></tr>`;
   }).join("");
@@ -4818,8 +4820,11 @@ async function mountPriceChart(item, history = historyForItem(item)) {
             title: items => items.length ? money(items[0].parsed.y, model.currency) : "",
             label: context => {
               const end = shortPortfolioDate(new Date(context.parsed.x).toISOString(), true);
+              const point = context.raw?.point;
+              if (!point) return end;
+              if (point.summarySource === "study") return [end,
+                point.saleCount === 1 ? "PWCC archive" : "PWCC archive · Median of " + point.saleCount];
               if (!grouped) return end;
-              const point = context.raw.point;
               if (model.dailyAverage) return [end, `7-day average · ${point.count} ${point.count === 1 ? "day" : "days"} with sales`,
                 `Daily median · ${money(point.daily,model.currency)}`];
               const start = shortPortfolioDate(new Date(point.windowStart ?? point.start).toISOString(), true);
@@ -11362,11 +11367,10 @@ function renderDetail() {
     currency: context.currency || baseItem.currency || "USD",
   };
   const recordedSalesHistory = context.cardState === "graded" ? completedSaleHistory(baseItem, context, sales || savedSaleEvidenceForContext(baseItem, context), true) : [];
-  let detailHistory = context.cardState !== "graded" ? historyForItem(valuationItem)
+  let receiptHistory = context.cardState !== "graded" ? historyForItem(valuationItem)
     : recordedSalesHistory.length ? recordedSalesHistory
     : detailContextKey(valuationContextForItem(baseItem)) === detailContextKey(context)
       ? recordedSlabPrices(baseItem, context) : [];
-  const savedHistoryOnly = (savedContextMatches || baseItem.watchlistId) && sales?.summaryOnly && detailHistory.length < 2;
   const historyFailed = baseItem.historyStatus === "unavailable" || ["error", "unconfigured", "plan_required"].includes(sales?.salesStatus);
   const detailRoot = $("#detailContent");
   const detailKey = String(item.uid || item.id || state.detailId);
@@ -11626,6 +11630,11 @@ function renderDetail() {
     ["PSA", "BGS", "CGC", "SGC"].includes(context.gradingCompany);
   const guideAvailable = !sealed && !item.catalogMatchPending && guideReference(item, printing);
   const productReference = !sealed && !confirmWatch && !confirmSaved && productGuideReference(item, printing, guideAvailable);
+  const study = !sealed && !confirmWatch && !confirmSaved && !identityNeedsReview && context.cardState === "graded"
+    ? studyDays(saleStudy, marketContext(baseItem, context), baseItem.externalIds?.tcgdex) : [];
+  let detailHistory = historyWithStudy(receiptHistory, null, study);
+  const savedHistoryOnly = (savedContextMatches || baseItem.watchlistId) && sales?.summaryOnly &&
+    detailHistory.length < 2 && !detailHistory[0]?.summarySource;
   const chartKey = productReference && JSON.stringify([detailKey, detailIdentityKey(item), detailContextKey(context)]);
   const activeHistory = historySources.get(detailRoot.querySelector(".detail-chart"));
   if (productReference?.key && productReference.selection.promoType === "none" &&
@@ -11769,7 +11778,6 @@ function renderDetail() {
 
     ${owned ? collectionAttachmentMarkup(item) : ""}</div>
     <p class="legal-copy">Prices are estimates.</p>`}`;
-  let receiptHistory = detailHistory;
   let archiveDays;
   let showAllRaw = productReference?.previewRaw;
   const toggleRaw = detailRoot.querySelector(".raw-history-switch button");
@@ -11805,7 +11813,7 @@ function renderDetail() {
   // transactions so late receipts take precedence on their actual day.
   function redrawHistory() {
     const raw = showAllRaw;
-    const next = !raw && rawSwitch ? receiptHistory : extendGradedHistory(raw ? [] : receiptHistory, archiveDays);
+    const next = !raw && rawSwitch ? receiptHistory : historyWithStudy(raw ? [] : receiptHistory, archiveDays, study);
     const root = detailRoot.querySelector("#cardPriceHistory");
     if (!root || next === detailHistory || (raw && next.length < 2)) return;
     if (raw || rawSwitch) detailRoot.querySelector('[data-history-source="selection"]').textContent = raw ? "All raw sales" : "Card prices";
