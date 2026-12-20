@@ -6,7 +6,7 @@ import {readFile, writeFile} from "node:fs/promises";
 import {resolve, sep} from "node:path";
 import {pathToFileURL} from "node:url";
 import {confirmedGrade, matches} from "./build-sale-days.mjs";
-import {identifyTrend, daySeriesKey} from "../lib/trend-source.js";
+import {identifyTrend, daySeriesKey, trendTarget} from "../lib/trend-source.js";
 
 const DAY = 86_400_000;
 const normalize = value => value.normalize("NFKD").toLowerCase().replace(/\p{Mark}/gu,"").replace(/[^a-z0-9]/g,"");
@@ -32,15 +32,16 @@ function slabIdentity(title) {
 // separate number beside an explicit set, then run the existing full
 // issuer, label, edition, language and canonical card checks.
 function dictionary(targets) {
-  return targets.map(raw => {
-    const t = identifyTrend(raw);
-    if (!t || !/^[a-z0-9]+(?:\/[a-z0-9]+)?$/i.test(t.product.number)) throw new Error("Unreviewed product");
-    const [n, total] = t.product.number.split("/");
-    const num = "\\b0*" + n.replace(/^0+/,"") + "\\b";
-    return {id:raw.pokeinvest_id, t, names:t.product.names.map(normalize), sets:t.product.sets.map(normalize),
-      full:total && new RegExp(num + "\\s*[/⁄]\\s*" + total + "\\b","i"),
-      number:new RegExp(num,"i")};
-  });
+  return targets.map(raw => cardPattern(identifyTrend(raw),raw.pokeinvest_id));
+}
+
+function cardPattern(t, id) {
+  if (!t || !/^[a-z0-9]+(?:\/[a-z0-9]+)?$/i.test(t.product.number)) throw new Error("Unreviewed product");
+  const [n, total] = t.product.number.split("/");
+  const num = "\\b0*" + n.replace(/^0+/,"") + "\\b";
+  return {id, t, names:t.product.names.map(normalize), sets:t.product.sets.map(normalize),
+    full:total && new RegExp(num + "\\s*[/⁄]\\s*" + total + "\\b","i"),
+    number:new RegExp(num,"i")};
 }
 
 function identify(sale, date, cards, facts) {
@@ -148,6 +149,54 @@ export function olderDays({files,blocked,targets,facts,prior}, calendars, curves
   return {output:[...rows.values()],counts};
 }
 
+// Separate from the rolling index. Some historical auctions have a
+// verified product, but no matching estimate series. Reuse the completed
+// sales checks and require a multi-year gap from the last known auction.
+export function studyComparisons({files,blocked,targets,facts}, study, catalog) {
+  const cards = dictionary(targets);
+  const indexed = new Set(cards.map(c=>c.t.key));
+  const byKey = new Map();
+  for (const [alias,variants] of Object.entries(study)) {
+    for (const [variant,record] of Object.entries(variants)) {
+      const t = trendTarget("t"+record.sku,variant);
+      if (!t || t.variant !== variant || t.sku !== record.sku || t.product.language !== "en" ||
+          byKey.has(t.key)) throw new Error("Unresolved study product " + alias);
+      if (indexed.has(t.key)) continue;
+      byKey.set(t.key,record);
+      cards.push(cardPattern(t,alias));
+    }
+  }
+  const checked = {...catalog,...facts};
+  const groups = new Map(), counts = {seen:0,repeats:0};
+  for (const sale of uniqueItems(files,new Set(blocked),counts)) {
+    const cents = amountInCents(sale);
+    if (!cents) continue;
+    const date = sale.last_sold.slice(0,10);
+    const hit = identify(sale,date,cards,checked);
+    if (!hit || hit.label === "RAW") continue;
+    const {key,label} = hit;
+    const card = byKey.get(key);
+    const last = card?.days[label]?.at(-1)?.[0];
+    if (!last || Date.parse(date)-Date.parse(last) < 3*365*DAY) continue;
+    const group = key+" "+label+" "+date;
+    if (!groups.has(group)) groups.set(group,{key,label,date,card,last,times:new Set(),values:[]});
+    const g = groups.get(group);
+    g.times.add(sale.last_sold);
+    g.values.push(cents);
+  }
+  const result = {};
+  for (const [,g] of [...groups].sort(([a],[b])=>a.localeCompare(b))) {
+    const {key,label,date,card,last,times,values} = g;
+    // Hold the entire date if indistinguishable closing times prevent
+    // proving that multiple listings represent different sales.
+    if (times.size !== values.length) continue;
+    const item = result[key] ??= {sku:card.sku,tracks:{}};
+    const track = item.tracks[label] ??= {last,days:[]};
+    track.days.push([date,median(values),values.length]);
+  }
+  return result;
+}
+
 async function reviewed(path, expected) {
   const bytes = await readFile(path);
   if (createHash("sha256").update(bytes).digest("hex") !== expected) throw new Error("Unreviewed source");
@@ -155,12 +204,21 @@ async function reviewed(path, expected) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const args = process.argv.slice(2);
+  const studyMode = process.argv[2] === "--study";
+  const args = process.argv.slice(studyMode ? 3 : 2);
   if (args.length !== 4 || args.some(p=>resolve(p).startsWith(resolve(".")+sep))) throw new Error("Use four private paths outside the checkout");
   const source = await reviewed(args[0],"a0ba90105df8e6fe5ac0b666a98b33cfac2fd9798b51d0fce6b07fc61c1fc969");
-  const calendars = await reviewed(args[1],"ff7f3067545eff99c64d1bdc3360a64289cc0ad04b86eaaf2dbc25c0c8863c51");
-  const curves = await reviewed(args[2],"23ac97213ee64ed9f460918f818c14adbaffe98ca48dfe9efe761bb24388b5c1");
-  const {output,counts} = olderDays(source,calendars,curves);
-  await writeFile(args[3],JSON.stringify(output),{flag:"wx",mode:0o600});
-  console.log(counts);
+  if (studyMode) {
+    const study = await reviewed(args[1],"9316da388fedcc1bf4a40d14f4f9627fdfa379582d19b0724807979d8a52b560");
+    const facts = await reviewed(args[2],"c8865a6ecafa2b81334ccea8b174673767ff86266a72fc3a7216749a0a00a7d6");
+    const results = studyComparisons(source,study,facts);
+    const lines = Object.entries(results).map(([key,value])=>"  "+JSON.stringify(key)+":"+JSON.stringify(value));
+    await writeFile(args[3],"{\n"+lines.join(",\n")+"\n}\n",{flag:"wx",mode:0o600});
+  } else {
+    const calendars = await reviewed(args[1],"ff7f3067545eff99c64d1bdc3360a64289cc0ad04b86eaaf2dbc25c0c8863c51");
+    const curves = await reviewed(args[2],"23ac97213ee64ed9f460918f818c14adbaffe98ca48dfe9efe761bb24388b5c1");
+    const {output,counts} = olderDays(source,calendars,curves);
+    await writeFile(args[3],JSON.stringify(output),{flag:"wx",mode:0o600});
+    console.log(counts);
+  }
 }

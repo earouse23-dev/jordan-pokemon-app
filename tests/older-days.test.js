@@ -1,8 +1,13 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {olderDays} from "../scripts/build-older-days.mjs";
-import {daySeriesKey, identifyTrend, trendProjection} from "../lib/trend-source.js";
-import {matchedTrend, extendGradedHistory, matchingMarketSales} from "../lib/market-sales.js";
+import {olderDays, studyComparisons} from "../scripts/build-older-days.mjs";
+import {trendTarget, daySeriesKey, identifyTrend, trendProjection} from "../lib/trend-source.js";
+import {studyDays, historyWithStudy, matchedTrend, extendGradedHistory, matchingMarketSales} from "../lib/market-sales.js";
+
+import study from "../lib/study-days.json" with {type:"json"};
+import comparisons from "../lib/study-comparisons.json" with {type:"json"};
+import archive from "../api/market-sales.js";
+import {responseCache} from "../lib/response-cache.js";
 
 const source = {currency:"USD",pokeinvest_id:"pi_1234",tcgplayer_id:"246723",
   name:"Umbreon VMAX #215",set_name:"Pokemon Evolving Skies"};
@@ -90,4 +95,106 @@ test("rejects out of window, overlapping or unordered archive days without dropp
   assert.equal(matchedTrend(context,rawView,"RAW",now).daily.length,2);
   assert.equal(matchedTrend(context,rawView,"PSA 10",now),null);
   assert.equal(rawView.daily,undefined);
+});
+
+test("each comparison starts with the same verified printing and grade and leaves valuation unchanged", async t => {
+  const rows = new Map();
+  const read = t.mock.method(responseCache,"read",async () => rows);
+  const network = t.mock.method(globalThis,"fetch",async () => {throw new Error("Unexpected provider request");});
+  const invoke = async query => {
+    const res={setHeader(){}, status(code){this.code=code;return this;},json(data){this.data=data;}};
+    await archive({method:"GET",headers:{},query},res);
+    return res;
+  };
+  let charts=0,dates=0,sales=0;
+  for (const [alias,variants] of Object.entries(study)) {
+    for (const [print,card] of Object.entries(variants)) {
+      const id = "t"+card.sku;
+      const target = trendTarget(id,print);
+      for (const track of Object.keys(card.days)) {
+        const expected = comparisons[target.key]?.tracks[track];
+        const projected = trendProjection(target, null, track);
+        if (!expected) {
+          assert.equal(projected,null);
+          continue;
+        }
+        const {code,data} = await invoke({trend:id,print,track});
+        assert.equal(code,200);
+        assert.deepEqual(data.comparison,expected);
+        assert.deepEqual(data.available,[]);
+        assert.deepEqual(data.points,[]);
+        assert.deepEqual(data.starts,[]);
+        assert.equal(data.stale,true);
+        assert.equal(data.stored,undefined);
+        assert.equal(data.credit,undefined);
+        assert.equal(data.daily,undefined);
+        assert.equal(data.older,undefined);
+        assert.doesNotMatch(JSON.stringify(data),/item_id|listing|serial|purchasePrice|seller|cert_num|\.com\/itm/);
+        assert.equal(trendProjection({...target,sku:"99999999"},null,track),null);
+        assert.equal(trendProjection({...target,variant:"non-holo"},null,track),null);
+        assert.equal(trendProjection(target,null,"RAW"),null);
+        const dex = alias.replace("ecard3-h","ecard3-H");
+        assert.deepEqual(trendProjection(trendTarget("d.en."+dex,print),null,track),projected);
+        const [grader,grade] = track.split(" ");
+        const ctx = {...context,cardState:"graded",canonicalId:"tcgdex:en:"+dex,tcgplayerId:card.sku,year:card.year,
+          set:card.set,name:card.name,number:dex.split("-")[1]+"/"+card.total,currency:"USD",grader,grade,
+          edition:print.startsWith("first-") ? "first_edition" : "unlimited",qualifier:""};
+        const original = studyDays(study,ctx,dex);
+        assert.equal(original.at(-1)?.recordedAt,expected.last);
+        const result = matchedTrend(ctx,data,track,Date.now(),original);
+        assert.deepEqual(result.points,[]);
+        assert.deepEqual(result.available,[]);
+        assert.deepEqual(result.daily.map(r=>[r.recordedAt,Math.round(r.amount*100),r.count]),expected.days);
+        assert.ok(result.daily.every(r=>r.venue==="eBay · CompsAPI"));
+        const combined = historyWithStudy([],result.daily,original);
+        assert.deepEqual(combined.map(r=>r.recordedAt),[...card.days[track],...expected.days].map(r=>r[0]));
+        assert.equal(combined.at(-1).summarySource,"compsapi");
+        assert.deepEqual(matchingMarketSales(ctx,combined),[]);
+        assert.deepEqual(matchedTrend(ctx,data,track).daily,[]);
+        assert.deepEqual(matchedTrend(ctx,data,track,Date.now(),[]).daily,[]);
+        assert.equal(matchedTrend(ctx,data,"RAW",Date.now(),original),null);
+        assert.equal(matchedTrend(ctx,data,"BGS "+grade,Date.now(),original),null);
+        assert.equal(matchedTrend({...ctx,edition:"unknown"},data,track,Date.now(),original),null);
+        for (const change of [{last:"2016-12-20"},{days:[["2024-02-31",145,1]]},{days:[["2024-01-17",0,1]]},
+          {days:[...expected.days,...expected.days]},{days:[["2024-06-02",145,1]]}]) {
+          const altered = {...data,comparison:{...expected,...change}};
+          assert.deepEqual(matchedTrend(ctx,altered,track,Date.now(),original).daily,[]);
+        }
+        const later = {key:target.key,id:"pi_245",series:{[track]:[["2025-01-17",99900,3,30,"median"]]}};
+        const fresh = trendProjection(target,later,track);
+        assert.deepEqual(matchedTrend(ctx,fresh,track,Date.now(),original).daily,result.daily);
+        assert.deepEqual(fresh.points,later.series[track]);
+        const base = {key:daySeriesKey(target.key),id:later.id,series:{[track]:expected.days}};
+        assert.equal(trendProjection(target,later,track,base).comparison,undefined);
+        charts++;
+        dates+=expected.days.length;
+        sales+=expected.days.reduce((n,v)=>n+v[2],0);
+      }
+    }
+  }
+  assert.deepEqual([Object.keys(comparisons).length,charts,dates,sales],[13,14,16,20]);
+  assert.equal(read.mock.callCount(),14);
+  assert.equal(network.mock.callCount(),0);
+});
+
+test("a sale for another grade, edition, printing or an ambiguous closing time never supplies a second date", () => {
+  const auction = (n,extra) => receipt(n,94,{title:"1999 Pokemon Jungle 1st Edition Vaporeon Holo 12/64 PSA 7",...extra});
+  function review(items,blocked=[]) {
+    const params={q:"Vaporeon",page:1,site:"US",completed:"only",item_price:1,best_offer:1,
+      start:"2023-12-22",end:"2024-06-01"};
+    const j={query:params.q,page:1,site:"US",source:"ebay",ok:true,item_price_info:{applied:true},
+      count:items.length,items,window:{start:params.start,end:params.end}};
+    return studyComparisons({files:[{params,j}],blocked,targets:[],facts:{"english/jungle":{era:"Base",codes:[],rarities:{12:"Holo Rare"}}}},
+      {"base2-12":study["base2-12"]},{});
+  }
+  const key = "market-trends:v1:english/jungle/12/first-edition-holo";
+  const observed = auction(5);
+  assert.deepEqual(review([observed,observed])[key].tracks,{"PSA 7":{last:"2018-03-29",days:[["2023-12-23",9400,1]]}});
+  assert.deepEqual(review([observed],[observed.item_id]),{});
+  assert.deepEqual(review([observed,auction(6)]),{});
+  for(const extra of [{best_offer:true},{completed:false},{units_sold:2},{total_sales:95},
+    {title:observed.title.replace("1st Edition","Unlimited")},{title:observed.title.replace("PSA 7","PSA 6")},
+    {title:observed.title.replace("PSA 7","CGC 7")},{title:observed.title.replace("12/64","12/102")}]) {
+    assert.deepEqual(review([auction(8,extra)]),{});
+  }
 });

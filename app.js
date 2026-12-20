@@ -3233,7 +3233,7 @@ async function savedCalendar(ref,track,session) {
 async function historySeries(ref,track,preview = false,skipStored = false) {
   const session = state.session;
   const data = await readTrend(ref,track,preview);
-  const base = matchedTrend(ref.selection,data,track);
+  const base = matchedTrend(ref.selection,data,track,Date.now(),preview && track === ref.track ? ref.study : undefined);
   if (skipStored || !data?.stored || !session?.access_token || state.session !== session) return {data,series:base};
   const saved = await savedCalendar(ref,track,session);
   const series = session === state.session ? matchingCalendar(ref.selection,saved,track,base) : base;
@@ -4829,8 +4829,10 @@ async function mountPriceChart(item, history = historyForItem(item)) {
               const end = shortPortfolioDate(new Date(context.parsed.x).toISOString(), true);
               const point = context.raw?.point;
               if (!point) return end;
-              if (point.summarySource === "study") return [end,
-                point.saleCount === 1 ? "PWCC archive" : "PWCC archive · Median of " + point.saleCount];
+              if (point.summarySource === "study" || point.summarySource === "compsapi") {
+                const venue = point.summarySource === "study" ? "PWCC archive" : "eBay";
+                return [end, point.saleCount === 1 ? venue : venue + " · Median of " + point.saleCount];
+              }
               if (!grouped) return end;
               if (model.dailyAverage) return [end, `7-day average · ${point.count} ${point.count === 1 ? "day" : "days"} with sales`,
                 `Daily median · ${money(point.daily,model.currency)}`];
@@ -11640,6 +11642,7 @@ function renderDetail() {
   const productReference = !sealed && !confirmWatch && !confirmSaved && productGuideReference(item, printing, guideAvailable);
   const study = !sealed && !confirmWatch && !confirmSaved && !identityNeedsReview && context.cardState === "graded"
     ? studyDays(saleStudy, marketContext(baseItem, context), baseItem.externalIds?.tcgdex) : [];
+  if (productReference && study.length) productReference.study = study;
   let detailHistory = historyWithStudy(receiptHistory, null, study);
   const savedHistoryOnly = (savedContextMatches || baseItem.watchlistId) && sales?.summaryOnly &&
     detailHistory.length < 2 && !detailHistory[0]?.summarySource;

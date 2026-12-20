@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=151";
+const appUrl = "/app.js?v=152";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -40,7 +40,7 @@ function openCatalog(page, overrides, signedIn) {
 }
 
 async function openDetail(page, overrides = {}, signedIn = false, saved = true) {
-  await page.route("**/app.js?v=151", (route) =>
+  await page.route("**/app.js?v=152", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -198,7 +198,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=151");
+        const { chartInstance } = await import("/app.js?v=152");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -2110,5 +2110,47 @@ test("the original 2015 auction stays first when the newer PSA 10 history arrive
   await assertFits(page);
   await page.evaluate(()=>{fixtureApp.state.detailValuationContext.grade="7";fixtureApp.renderDetail();});
   await expect(chart.getByRole("link",{name:"PWCC archive"})).toHaveCount(0);
+  await expect(canvas).toHaveCount(0);
+});
+
+test("a dated auction and the later matching sale span years without filling in missing prices", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-20T12:00:00Z"));
+  const seen = [];
+  await page.route("**/api/**", route => {
+    const url = new URL(route.request().url());
+    if (!url.searchParams.has("trend")) return route.fulfill({json:{}});
+    seen.push([url.searchParams.get("trend"),url.searchParams.get("print"),url.searchParams.get("track")]);
+    if (url.searchParams.get("track") !== "PSA 8") return route.fulfill({status:404,json:{}});
+    return route.fulfill({json:{
+      product:{set:"english/skyridge",card:"h5",language:"en",number:"H5/H32",names:["Crobat"],sets:["Skyridge"]},
+      currency:"USD",variant:"holo",track:"PSA 8",available:[],points:[],starts:[],stale:true,
+      comparison:{last:"2018-12-18",days:[["2024-01-17",14500,1]]},
+    }});
+  });
+  const card = {id:"tcgdex:en:ecard3-H05",externalIds:{tcgdex:"ecard3-H05",tcgplayer:84483},
+    cardState:"graded",name:"Crobat",set:"Skyridge",number:"H05/144",
+    grade:"8",gradeQualifier:"",gradingCompany:"PSA",price:null};
+  await openDetail(page,card);
+  const chart = page.locator("#cardPriceHistory");
+  const canvas = chart.locator("#positionChart");
+  const points = () => page.evaluate(() => fixtureApp.chartInstance?.data.datasets[0].data
+    .filter(p=>p.y!=null).map(p=>[new Date(p.x).toISOString().slice(0,10),p.y]));
+  const expected = [["2018-12-18",36.81],["2024-01-17",145]];
+  await expect.poll(points).toEqual(expected);
+  expect(seen).toEqual([["t84483","unlimited-holo","PSA 8"]]);
+  await expect(chart.getByRole("link",{name:"PWCC archive"})).toBeVisible();
+  await canvas.press("Home");
+  await expect(chart.locator("canvas + [role=status]")).toContainText(/36\.81.*Dec 18, 2018.*PWCC/);
+  await canvas.press("End");
+  await expect(chart.locator("canvas + [role=status]")).toContainText(/145\.00.*Jan 17, 2024.*eBay/);
+  await expect(page.locator(".collection-price > strong")).not.toContainText(/36\.81|145/);
+  await chart.locator('[data-range="5y"]').click();
+  await expect(chart.locator(".single-sale-day")).toContainText(/Jan 17, 2024.*145\.00/);
+  await expect(canvas).toHaveCount(0);
+  await chart.locator('[data-range="all"]').click();
+  await expect.poll(points).toEqual(expected);
+  await assertFits(page);
+  await page.evaluate(()=>{fixtureApp.state.detailValuationContext.grade="7";fixtureApp.renderDetail();});
+  await expect.poll(() => seen.at(-1)?.[2]).toEqual("PSA 7");
   await expect(canvas).toHaveCount(0);
 });
