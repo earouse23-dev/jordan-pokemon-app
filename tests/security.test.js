@@ -527,7 +527,7 @@ test("installation skips grading images and survives missing optional artwork", 
 
   assert.equal(skippedWaiting, true);
   assert.ok(coreAssets.includes("./index.html"));
-  assert.ok(coreAssets.includes("./app.js?v=147"));
+  assert.ok(coreAssets.includes("./app.js?v=148"));
   assert.equal(
     coreAssets.some((asset) => asset.includes("coach-")),
     false,
@@ -651,7 +651,7 @@ test("Mica synchronizes light and dark shell assets", () => {
   assert.match(themes, /--canvas:\s*#f6f7f4/i);
   assert.match(themes, /--pine:\s*#66785d/i);
   assert.match(vercelConfig, /img-src[^;]*https:\/\/images\.pkmnprices\.com(?: |;)/);
-  assert.match(serviceWorker, /mica-shell-design-202/);
+  assert.match(serviceWorker, /mica-shell-design-203/);
   assert.match(serviceWorker, /themes\.css\?v=135/);
 });
 

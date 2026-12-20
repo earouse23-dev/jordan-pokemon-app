@@ -9,6 +9,40 @@ archive = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/buil
 
 
 class RawArchive(unittest.TestCase):
+    def test_special_products_are_single_issues_and_dates_use_the_card_release(self):
+        single = archive["single_printing"]
+        regular = {"role": "standard", "finish": "cosmos_holo", "id": "cosmos-holo"}
+        self.assertTrue(single([regular], "holo", "cosmos-holo"))
+        self.assertFalse(single([regular], "reverse", "cosmos-holo"))
+        self.assertFalse(single([regular], "holo", "plain"))
+        self.assertFalse(single([regular, regular], "holo", "cosmos-holo"))
+        for patch in ({"stamp": "staff"}, {"role": "parallel"}, {"edition": "1st-edition"},
+                      {"finish": "non_holo"}, {"printRun": "limited"}):
+            self.assertFalse(single([{**regular, **patch}], "holo", "cosmos-holo"))
+        released = archive["released_by"]
+        self.assertEqual(released("2021"), "2021-12-31")
+        self.assertEqual(released("2020-02"), "2020-02-29")
+        self.assertEqual(released("2021-09-03"), "2021-09-03")
+        with self.assertRaises(ValueError):
+            released("2021-02-29")
+
+    def test_special_product_needs_the_reviewed_pack_and_card_title(self):
+        match = archive["snapshot_target"]
+        key = ("english/xy-black-star-promos", "xy89")
+        ids = {"108619": {"$kind": "card", "set": key[0], "id": key[1]}}
+        item = {"PRODUCT": "Pikachu (Collector Chest)", "pack": "xy-promos",
+                "card_urls": "https://shop.tcgplayer.com/pokemon/xy-promos/pikachu",
+                "img_urls": "https://product-images.tcgplayer.com/108619.jpg"}
+        card = {"set": key[0], "name": "Pikachu", "number": {"short": "XY89"}}
+        cards = {key: (card, "2015-12-31")}
+        scope = {key: ("xy-promos", "holo")}
+        self.assertEqual(match(item, ids, cards, reviewed=scope), ("/".join(key), "holo"))
+        self.assertIsNone(match(item, ids, cards))
+        for patch in ({"PRODUCT": "Pikachu (Staff)"}, {"PRODUCT": "Pikachu - XY88"},
+                      {"pack": "sm-promos", "card_urls": item["card_urls"].replace("xy-", "sm-")},
+                      {"img_urls": item["img_urls"].replace("108619", "108618")}):
+            self.assertIsNone(match({**item, **patch}, ids, cards, reviewed=scope))
+
     def test_qualifiers_are_specific_and_numbers_must_still_match(self):
         match = archive["title_matches"]
         card = {"name": "Altaria ex δ", "number": {"short": "90"}, "set": "english/ex-dragon-frontiers"}

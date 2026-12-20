@@ -2911,15 +2911,22 @@ function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend, {comp
     slider.setAttribute("aria-valuenow", String(index));
     slider.setAttribute("aria-valuetext", date(point) + ", " + price(point) + ", " + kind(point));
   }
+  // WebKit can fire a mouse move at a stationary cursor as it scrolls a
+  // focused chart into view. Keep keyboard control until a press or blur.
+  const group = plot.closest(".raw-comparison") || plot;
   slider.onkeydown = event => {
     if (event.altKey || event.metaKey || event.ctrlKey) return;
     const next = { Home:0, End:shown.length-1, ArrowLeft:index-1, ArrowDown:index-1,
       ArrowRight:index+1, ArrowUp:index+1, PageUp:index+30, PageDown:index-30 }[event.key];
     if (!Number.isInteger(next)) return;
     event.preventDefault();
+    slider.dataset.guideKeys = "";
     show(next);
   };
   slider.onpointerdown = slider.onpointermove = event => {
+    const keyboard = group.querySelector("[data-guide-keys]");
+    if (keyboard && event.type === "pointermove" && !event.buttons) return;
+    keyboard?.removeAttribute("data-guide-keys");
     const { left, width } = slider.getBoundingClientRect();
     if (width > 0) show(closestGuideDay(positions, 100 * (event.clientX-left)/width));
   };
@@ -2927,8 +2934,13 @@ function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend, {comp
     show(shown.length-1, false);
     onDate?.(null);
   }
-  slider.onpointerleave = e => { if (e.pointerType === "mouse") reset(); };
-  slider.onblur = reset;
+  slider.onpointerleave = e => {
+    if (e.pointerType === "mouse" && !group.querySelector("[data-guide-keys]")) reset();
+  };
+  slider.onblur = () => {
+    delete slider.dataset.guideKeys;
+    reset();
+  };
   show(shown.length-1, false);
   if (!onDate) return;
   const byDay = new Map(shown.map((p,i) => [p.recordedAt,i]));
@@ -11534,7 +11546,9 @@ function renderDetail() {
   const productReference = !sealed && !confirmWatch && !confirmSaved && productGuideReference(item, printing, guideAvailable);
   const chartKey = productReference && JSON.stringify([detailKey, detailIdentityKey(item), detailContextKey(context)]);
   const activeHistory = historySources.get(detailRoot.querySelector(".detail-chart"));
-  if (productReference?.key && ["en","ja"].includes(canonicalLanguage(productReference.selection.language)) &&
+  if (productReference?.key && productReference.selection.promoType === "none" &&
+      productReference.selection.finish !== "cosmos_holofoil" &&
+      ["en","ja"].includes(canonicalLanguage(productReference.selection.language)) &&
       !guidePrintings(productReference.selection)[0].endsWith("-ball"))
     productReference.track = trendLabel(context);
   // The raw archive covers multiple conditions. Only offer it in place of

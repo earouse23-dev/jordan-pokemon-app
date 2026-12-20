@@ -6,6 +6,7 @@ or extraction to disk. Licenses and rebuild notes in docs/MICA_HISTORY_DEPTH.md.
 """
 import argparse
 import base64
+from calendar import monthrange
 from collections import Counter, defaultdict
 import csv
 from datetime import date
@@ -74,6 +75,8 @@ ADDITIONAL_DAILY = re.compile(
 # infer a finish from a substring, the default copy, or a price.
 FINISH_LINKS = "10d32bc0b87774d8ef0e4d01e70d62537fe88949c6fdac9f8c4bb84f2b594557"
 HGSS = "english/hgss-black-star-promos"
+SPECIAL_SETS = re.compile(r"english/(?:pokemon-rumble|(?:nintendo|dp|wizards|bw)-black-star-promos)")
+SET_LINKS = "1bbf4cdcbc9f8a6240d799e5af81686b3aee6989d8f67d5e87df4bd8f8df54c2"
 
 
 def linked_finish(variants, finish, variant):
@@ -114,6 +117,52 @@ def finish_links(snapshot, aliases, cards):
     return links
 
 
+def released_by(value):
+    # Individual promos can come years after the start of the set.
+    if len(value) == 4:
+        value += "-12"
+    if len(value) == 7:
+        value += f"-{monthrange(*map(int, value.split('-')))[1]:02d}"
+    return date.fromisoformat(value).isoformat()
+
+
+def single_printing(variants, finish, variant):
+    allowed = {"normal": {None, "non_holo"}, "reverse": {None, "reverse_holo"},
+               "holo": {None, "holo", "cosmos_holo", "pixel_cosmos_holo", "cracked_ice_holo",
+                        "sheen_holo", "tinsel_holo", "vertical_line_holo"}}
+    if len(variants) != 1:
+        return False
+    copy = variants[0]
+    return (copy["id"] == variant and copy["role"] == "standard" and copy.get("finish") in allowed.get(finish, ())
+            and not copy.get("edition") and not copy.get("stamp") and copy.get("printRun") in (None, "unlimited"))
+
+
+def set_printings(snapshot, aliases, cards):
+    """Exact single-print products corroborated by both marketplaces and TCGdex."""
+    path = ROOT / "scripts" / "raw-sets.csv"
+    if hashlib.sha256(path.read_bytes()).hexdigest() != SET_LINKS:
+        raise ValueError("Unreviewed set links")
+    with ZipFile(snapshot) as z:
+        sources = [json.loads(z.read(PREFIX + "ids/" + name + ".json"))["cards"]
+                   for name in ("tcgplayer", "cardmarket")]
+    counts = [Counter((p["set"], p.get("card", p["id"])) for p in items.values()) for items in sources]
+    result = {}
+    with path.open(encoding="ascii", newline="") as stream:
+        for alias, finish, variant, sku, cm, pack, total in list(csv.reader(stream))[1:]:
+            ref = aliases[alias]
+            key = ref["set"], ref["id"]
+            card, start = cards[key]
+            published = card["number"].get("printed", "").partition("/")[2]
+            if not total.isdigit() or int(total) < 1 or published and serial(published) != total:
+                raise ValueError("Contradictory set size")
+            if (alias in result or ref["$kind"] != "card" or sources[0].get(sku) != ref or sources[1].get(cm) != ref
+                    or any(c[key] != 1 for c in counts) or serial(alias.split("-")[-1]) != serial(card["number"]["short"])
+                    or not single_printing(card["variants"], finish, variant)):
+                raise ValueError("Ambiguous printing " + alias)
+            result[alias] = (finish, variant, pack, total, max(released_by(start), released_by(card["released"]["date"])))
+    return result
+
+
 def products(snapshot, provider):
     with snapshot.open("rb") as handle:
         if hashlib.sha256(handle.read()).hexdigest() != SNAPSHOT:
@@ -125,7 +174,8 @@ def products(snapshot, provider):
         cards = {}
         for item in load("sets/english")["sets"]:
             if (item["type"] not in ("expansion", "special_expansion") and
-                    not (provider == "tcgdex" and (item["id"] == HGSS or ADDITIONAL_DAILY.fullmatch(item["id"])))):
+                    not (provider == "tcgdex" and (item["id"] == HGSS or SPECIAL_SETS.fullmatch(item["id"]) or
+                                                  ADDITIONAL_DAILY.fullmatch(item["id"])))):
                 continue
             group = load("sets/" + item["id"])
             if group["id"] != item["id"] or group["language"] != "en":
@@ -137,12 +187,22 @@ def products(snapshot, provider):
 
 def catalog(snapshot, *, links=None):
     aliases, cards = products(snapshot, "tcgdex")
+    reviewed = {}
     if links is not None:
         links.update(finish_links(snapshot, aliases["en"], cards))
+        reviewed = set_printings(snapshot, aliases["en"], cards)
+        for alias, (finish, source, _, _, _) in reviewed.items():
+            if links.setdefault(alias, (finish, source)) != (finish, source):
+                raise ValueError("Disagreeing finish links")
     result = {}
     for key, ref in aliases["en"].items():
         product = ref["set"], ref["id"]
         if ref["$kind"] != "card" or product not in cards:
+            continue
+        if key in reviewed:
+            result[key] = (*product, [], reviewed[key][4])
+            continue
+        if SPECIAL_SETS.fullmatch(product[0]):
             continue
         card, released = cards[product]
         if serial(key.split("-")[-1]) == serial(card["number"]["short"]):
@@ -234,7 +294,8 @@ def build(archive, snapshot):
             if surfaces or any(v["id"] in (target, "unlimited-" + target) for v in variants):
                 raise ValueError("Conflicting finish link")
             surfaces[finish] = target
-            names[key] = {target: source}
+            if source != target:
+                names[key] = {target: source}
         histories = daily(data, variants, released, counts, surfaces=surfaces)
         if alias in links and not set(surfaces.values()) <= histories.keys():
             raise ValueError("Missing reviewed history")
@@ -294,6 +355,26 @@ def records(path, kind):
 # A title can distinguish two forms with the same printed name. Keep these
 # reviewed Sutton aliases local to the pinned export, set and collector number.
 SNAPSHOT_TITLES = {
+    "bw-black-star-promos/BW74": ("Giratina (Team Plasma)", "Giratina"),
+    "bw-black-star-promos/BW76": ("Electrode (Team Plasma)", "Electrode"),
+    "bw-black-star-promos/BW79": ("Landorus (Team Plasma)", "Landorus"),
+    "bw-black-star-promos/BW81": ("Thundurus EX (Team Plasma)", "Thundurus-EX"),
+    "bw-black-star-promos/BW82": ("Deoxys EX (Team Plasma)", "Deoxys-EX"),
+    "bw-black-star-promos/BW83": ("Lugia EX (Team Plasma)", "Lugia-EX"),
+    "xy-black-star-promos/XY149": ("Xerneas EX - XY149 (Shiny)", "Xerneas-EX"),
+    "xy-black-star-promos/XY74": ("Reshiram (Full Art Promo)", "Reshiram"),
+    "xy-black-star-promos/XY75": ("Palkia (Full Art Promo)", "Palkia"),
+    "xy-black-star-promos/XY76": ("Zekrom (Full Art Promo)", "Zekrom"),
+    "xy-black-star-promos/XY77": ("Dialga (Full Art Promo)", "Dialga"),
+    "xy-black-star-promos/XY78": ("Latias (Full Art Promo)", "Latias"),
+    "xy-black-star-promos/XY79": ("Latios (Full Art Promo)", "Latios"),
+    "xy-black-star-promos/XY80": ("Black Kyurem (Full Art Promo)", "Black Kyurem"),
+    "xy-black-star-promos/XY81": ("White Kyurem (Full Art Promo)", "White Kyurem"),
+    "xy-black-star-promos/XY82": ("Regigigas (Full Art Promo)", "Regigigas"),
+    "xy-black-star-promos/XY85": ("Hoopa EX (Collection Promo)", "Hoopa-EX"),
+    "xy-black-star-promos/XY88": ("Chespin (Collector Chest)", "Chespin"),
+    "xy-black-star-promos/XY89": ("Pikachu (Collector Chest)", "Pikachu"),
+    "xy-black-star-promos/XY90": ("Hoopa (Collector Chest)", "Hoopa"),
     "base-set-2/82": ("Nidoran F", "Nidoran ♀"),
     "base-set-2/83": ("Nidoran M", "Nidoran ♂"),
     "base-set/55": ("Nidoran M", "Nidoran ♂"),
@@ -390,7 +471,7 @@ def title_matches(text, card):
     return not match[4] or card["number"].get("printed", "").endswith("/" + match[4])
 
 
-def snapshot_target(row, ids, cards, *, include_product=False):
+def snapshot_target(row, ids, cards, *, include_product=False, reviewed=None):
     pack = row["pack"]
     if not row["card_urls"].startswith(f"https://shop.tcgplayer.com/pokemon/{pack}/"):
         return None
@@ -399,6 +480,12 @@ def snapshot_target(row, ids, cards, *, include_product=False):
     if not ref or ref["$kind"] not in ("card", "variant"):
         return None
     key = ref["set"], ref["id"] if ref["$kind"] == "card" else ref["card"]
+    if reviewed and key in reviewed:
+        allowed_pack, variant = reviewed[key]
+        if (pack != allowed_pack or ref["$kind"] != "card" or
+                not title_matches(row["PRODUCT"], cards[key][0])):
+            return None
+        return "/".join(key), variant
     actual = key[0].removeprefix("english/")
     pack = PACK_NAMES.get(pack, re.sub(r"^(?:swsh0[1-7]|sm|xy)-", "", pack))
     if key not in cards or actual not in {pack, "ex-" + pack}:
@@ -444,9 +531,20 @@ def matches_may(row, metadata, card, released):
 
 def snapshots(meta, prices, snapshot, may):
     ids, cards = products(snapshot, "tcgplayer")
+    aliases, extra = products(snapshot, "tcgdex")
+    reviewed, printings = {}, {}
+    for alias, (finish, source, pack, total, release) in set_printings(snapshot, aliases["en"], extra).items():
+        ref = aliases["en"][alias]
+        key = ref["set"], ref["id"]
+        if key in cards:
+            raise ValueError("Duplicate printing")
+        cards[key] = (extra[key][0], release)
+        variant = FINISH[finish].replace("_", "-")
+        reviewed[key] = (pack, variant)
+        printings["/".join(key)] = [alias, source, variant, total]
     metadata, matches, seen = {}, {}, set()
     for row in records(meta, "metadata"):
-        dest = snapshot_target(row, ids, cards, include_product=True)
+        dest = snapshot_target(row, ids, cards, include_product=True, reviewed=reviewed)
         if row["card_urls"] in matches or dest in seen:
             raise ValueError("Ambiguous 2021 product")
         metadata[row["card_urls"]] = row
@@ -471,6 +569,8 @@ def snapshots(meta, prices, snapshot, may):
             raise ValueError("Invalid 2021 price")
         cents = int(Decimal(val) * 100)
         key, variant = target
+        if stamp < cards[tuple(key.rsplit("/", 1))][1]:
+            raise ValueError("Pre-release quote")
         rows = products_only[key] if variant is None else blocks[key].setdefault(variant, {})
         if not 0 < cents <= 10**10 or stamp in rows:
             raise ValueError("Invalid or duplicate quote")
@@ -497,9 +597,11 @@ def snapshots(meta, prices, snapshot, may):
         counts["productPoints" if variant is None else "points"] += 1
     if products_only.keys() & blocks.keys():
         raise ValueError("Conflicting product and printing snapshots")
+    if any(variant not in blocks.get("/".join(key), {}) for key, (_, variant) in reviewed.items()):
+        raise ValueError("Missing reviewed quote")
     days = sorted({day for track in products_only.values() for day in track})
     return {"revision": REV21, "mayRevision": MAY_REV, "cards": len(blocks), "counts": dict(counts),
-            "productDays": days, "productPrices": {k: [t.get(d) for d in days] for k, t in products_only.items()},
+            "printings": printings, "productDays": days, "productPrices": {k: [t.get(d) for d in days] for k, t in products_only.items()},
             "credit": "Will Sutton (MIT). Product mapping adapted from CardCorpus (CC BY 4.0).",
             "blocks": {k: {v: sorted(x.items()) for v, x in tracks.items()} for k, tracks in blocks.items()}}
 

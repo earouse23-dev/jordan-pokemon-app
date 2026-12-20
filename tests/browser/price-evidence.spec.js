@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=147";
+const appUrl = "/app.js?v=148";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -40,7 +40,7 @@ function openCatalog(page, overrides, signedIn) {
 }
 
 async function openDetail(page, overrides = {}, signedIn = false, saved = true) {
-  await page.route("**/app.js?v=147", (route) =>
+  await page.route("**/app.js?v=148", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -198,7 +198,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=147");
+        const { chartInstance } = await import("/app.js?v=148");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -1305,6 +1305,13 @@ test("a raw archive is a different chart, survives a refresh and keeps multi-yea
   expect(await slider.evaluate(el=>getComputedStyle(el).color))
     .not.toBe(await eur.getByRole("slider").evaluate(el=>getComputedStyle(el).color));
   await slider.press("Home");
+  // Simulate a stationary pointer crossing either plot as keyboard focus
+  // scrolls the chart into view. An explicit press takes control again.
+  for (const plot of [slider,eur.getByRole("slider")]) {
+    const event = {pointerType:"mouse",clientX:1400,buttons:0};
+    await plot.dispatchEvent("pointermove",event);
+    await plot.dispatchEvent("pointerleave",event);
+  }
   await expect(usd.locator("b")).toHaveText("$308.90");
   await expect(guide.locator(".source-credit,.guide-sources,a")).toHaveCount(0);
   await expect(guide).not.toContainText(/CardCorpus|TCGdex|Sutton/);
@@ -1315,6 +1322,9 @@ test("a raw archive is a different chart, survives a refresh and keeps multi-yea
   await slider.press("ArrowRight");
   await expect(usd.locator("b")).toHaveText("$443.00");
   await expect(eur.locator("b")).toHaveText("€260.00");
+  await slider.dispatchEvent("pointerdown",{pointerType:"touch",buttons:1,clientX:1400});
+  await expect(usd.locator("b")).toHaveText("$965.00");
+  await expect(eur.locator("b")).toHaveText("€650.00");
   await expect(usd.locator("figcaption")).not.toContainText("%");
   await expect(slider).toHaveAttribute("aria-valuemax","5");
   await expect(usd.locator(".guide-scale svg > g")).toHaveCount(3);

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { gzipSync } from "node:zlib";
 import archive from "../api/market-sales.js";
 import { readGuideHistory, guideTrend } from "../lib/guide-history.js";
-import { matchedGuideTracks, marketReferenceKey, matchingReferences } from "../lib/market-sales.js";
+import { matchedRawStart, matchedGuideTracks, marketReferenceKey, matchingReferences } from "../lib/market-sales.js";
 import { cardProduct, publicCardHistory, rawHistoryStart } from "../lib/cardcorpus-guide.js";
 
 const guide = (days, series, currency = "EUR") => ({asOf:"2026-12-16T01:02:00Z",currency,
@@ -299,5 +299,63 @@ test("one-product promos with the same catalog finish name retain their own foil
     assert.ok(!body.copies[mismatch]);
     assert.ok(rawHistoryStart(key,"unlimited-" + match));
     assert.equal(rawHistoryStart(key,"unlimited-" + mismatch),undefined);
+  }
+});
+
+test("numbered Black Star guides keep a single product, currency and set total", async t => {
+  t.mock.method(Date,"now",()=>now);
+  const product = cardProduct("t227029");
+  const selection = {...blastoise, canonicalId:"tcgdex:en:swshp-SWSH058", name:"Alcremie",
+    set:"SWSH Black Star Promos", number:"SWSH058/307", variant:"Cosmos Holofoil · Black Star",
+    finish:"cosmos_holofoil", promoType:"black_star"};
+  const copies = {"cosmos-holo":{tcgplayer:[1.15,1.61],cardmarket:[0.85,null]}};
+  t.mock.method(globalThis,"fetch", async () => Response.json({set:product.set,card:product.card,
+    days:["2024-02-08","2026-12-15"],through:"2026-12-15",currency:data.currency,copies}));
+  const {body} = await publicCardHistory("t227029");
+  const [usd,eur] = matchedGuideTracks(selection,body,now);
+  assert.equal(usd.snapshotCount,12);
+  assert.deepEqual(usd.points[0],{recordedAt:"2021-05-21",amount:3.17,currency:"USD",snapshot:true});
+  assert.equal(usd.points.at(-1).amount,1.61);
+  assert.deepEqual(eur.points,[{recordedAt:"2024-02-08",amount:.85,currency:"EUR"}]);
+  const preview = rawHistoryStart("d.en.swshp-SWSH058","unlimited-holo");
+  assert.equal(matchedRawStart(selection,preview),"2021-05-21");
+  for (const change of [{number:"SWSH058/306"},{number:"SWSH058/"},{number:"SWSH058/307/1"},
+      {canonicalId:"tcgdex:en:swshp-SWSH059"},{set:"SM Black Star Promos"},{promoType:"staff"},
+      {edition:"first_edition"},{variant:"Holofoil"},{variant:"Cosmos Holofoil · Staff"},
+      {variant:"Prerelease · Cosmos Holofoil"},{variant:"Jumbo · Cosmos Holofoil"}]) {
+    const other = {...selection,...change};
+    assert.deepEqual(matchedGuideTracks(other,body,now),[]);
+    assert.equal(matchedRawStart(other,preview),null);
+  }
+  assert.deepEqual(matchedGuideTracks(selection,{...body,printing:undefined},now),[]);
+  assert.deepEqual(matchedGuideTracks(selection,{...body,printing:{...body.printing,source:"plain"}},now),[]);
+  copies.holo = {tcgplayer:[12,15]};
+  const conflict = await publicCardHistory("m516314");
+  assert.equal(conflict.body.snapshots,undefined);
+  assert.deepEqual(matchedGuideTracks(selection,conflict.body,now),[]);
+});
+
+test("reverse snapshots require a checked printing and do not leak to ordinary holos", async t => {
+  t.mock.method(Date,"now",()=>now);
+  t.mock.method(globalThis,"fetch",async () => { throw new TypeError("offline"); });
+  const selection = {...blastoise,set:"Southern Islands",name:"Mew",number:"1/18",
+    canonicalId:"tcgdex:en:si1-1",finish:"reverse_holofoil",variant:"Reverse Holofoil"};
+  const {body} = await publicCardHistory("t46466");
+  const [usd] = matchedGuideTracks(selection,body,now);
+  assert.equal(usd.points[0].recordedAt,"2021-05-21");
+  assert.equal(usd.points[0].amount,128.42);
+  assert.ok(!matchedGuideTracks(selection,{...body,printing:undefined},now).some(t => t.snapshotCount));
+  for (const patch of [{finish:"holofoil",variant:"Holofoil"},{variant:"Holofoil"},{number:"1/17"},
+      {set:"Base Set"},{variant:"Reverse Holofoil · Promo"}])
+    assert.deepEqual(matchedGuideTracks({...selection,...patch},body,now),[]);
+  const issued = rawHistoryStart("t247295","unlimited-holo");
+  assert.equal(issued.first,"2021-09-04");
+  for (const key of ["t110406","t89378"]) {
+    const {body} = await publicCardHistory(key);
+    const {sets,names,number,set} = body.product;
+    const card = {...blastoise,name:names[0],number,set:"McDonald's Collection " + set.slice(-4)};
+    assert.notEqual(card.set,sets[0]);
+    assert.equal(matchedGuideTracks(card,body,now)[0].points[0].recordedAt,"2021-05-21");
+    assert.deepEqual(matchedGuideTracks({...card,set:"McDonald's Collection 2019"},body,now),[]);
   }
 });
