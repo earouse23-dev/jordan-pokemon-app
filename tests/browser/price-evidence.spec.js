@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=145";
+const appUrl = "/app.js?v=146";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -40,7 +40,7 @@ function openCatalog(page, overrides, signedIn) {
 }
 
 async function openDetail(page, overrides = {}, signedIn = false, saved = true) {
-  await page.route("**/app.js?v=145", (route) =>
+  await page.route("**/app.js?v=146", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -198,7 +198,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=145");
+        const { chartInstance } = await import("/app.js?v=146");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -1883,4 +1883,73 @@ test("collection shows the seven-sale mean and return together, with grades and 
   await page.locator("#editCancel").click();
   await expect(card.locator(".collection-price > strong")).toHaveText("$150.00");
   expect(requests).toEqual(["population"]);
+});
+
+const savedRawCard = {
+  id:"swsh7-215", name:"Umbreon VMAX", set:"Evolving Skies", number:"215/203",
+  externalIds:{tcgplayer:246723}, price:125, costBasis:100, pricingStatus:"live",
+  pricingUpdatedAt:"2026-12-18T12:00:00Z",
+};
+function rawCardDay(day, amount) {
+  return {recordedAt:"2026-12-" + day, provider:"tcgplayer", condition:"Near Mint",
+    finish:"holofoil", currency:"USD", amount};
+}
+async function rawDailyPreview(page, variant = "holo") {
+  const requests = [], paid = [];
+  await page.clock.setFixedTime(new Date("2026-12-19T18:00:00Z"));
+  await page.route("**/api/market-sales?*", route => {
+    const url = new URL(route.request().url());
+    requests.push([Object.fromEntries(url.searchParams), !!route.request().headers().authorization]);
+    return route.fulfill({json:{
+      product:{language:"en",number:"215/203",names:["Umbreon VMAX"],sets:["Evolving Skies"]},
+      currency:"USD", variant, track:"RAW", stored:true, available:["RAW"],
+      points:[["2023-10-22",8204,3,365,"median"]],
+      daily:[["2024-01-01",6080,1],["2026-12-15",12160,3]],
+    }});
+  });
+  await page.route(/\/api\/(?:pricing|sales|prices|price-history)(?:[/?]|$)/, route => {
+    paid.push(route.request().url());
+    return route.abort();
+  });
+  return {requests,paid};
+}
+
+test("raw collection replaces a sparse chart with public daily sales while preserving the copy's value", async ({page}) => {
+  const {requests,paid} = await rawDailyPreview(page);
+  await openDetail(page, {...savedRawCard, priceHistory:[rawCardDay(18,125)]}, true);
+  const tab = page.locator('[data-history-source="selection"]');
+  await expect(tab).toHaveText("All raw sales");
+  await expect(page.locator("#cardPriceHistory canvas")).toHaveAccessibleName(/Ungraded sales across all conditions/);
+  const plotted = () => page.evaluate(() => fixtureApp.chartInstance?.data.datasets[0].data.filter(p => p.y != null).map(p => p.y));
+  await expect.poll(plotted).toEqual([60.8,121.6]);
+  expect(requests).toEqual([[{trend:"t246723", print:"unlimited-holo", track:"RAW"}, false]]);
+  await page.locator('[data-history-source="trend"]').click();
+  await expect(page.locator("#trendHistory select")).toHaveValue("RAW");
+  await tab.click();
+  await expect.poll(plotted).toEqual([60.8,121.6]);
+  await expect(page.locator(".collection-price > strong")).toHaveText("$125.00");
+  await expect(page.locator(".detail-performance strong")).toHaveText("+25%");
+  expect(await page.evaluate(() => fixtureApp.state.detailCard.priceHistory.map(p => p.amount))).toEqual([125]);
+  expect(paid).toEqual([]);
+});
+
+test("raw collection preserves existing condition-specific dates without any preview", async ({page}) => {
+  const {requests,paid} = await rawDailyPreview(page);
+  await openDetail(page, {...savedRawCard, priceHistory:[rawCardDay(14,92),rawCardDay(18,125)]}, true);
+  await expect.poll(() => page.evaluate(() => fixtureApp.chartInstance?.data.datasets[0].data.map(p => p.y))).toEqual([92,125]);
+  await expect(page.locator('[data-history-source="selection"]')).toHaveText("Card prices");
+  expect(requests).toEqual([]);
+  expect(paid).toEqual([]);
+});
+
+test("raw collection rejects public dates for a different finish", async ({page}) => {
+  const {requests,paid} = await rawDailyPreview(page, "reverse-holo");
+  await openDetail(page, savedRawCard, true);
+  await expect.poll(() => requests.length).toBe(1);
+  await page.locator('[data-history-source="trend"]').click();
+  await expect(page.locator("#trendHistory")).toContainText(/unavailable|No market trend/);
+  await page.locator('[data-history-source="selection"]').click();
+  await expect(page.locator("#cardPriceHistory canvas")).toHaveCount(0);
+  await expect(page.locator(".collection-price > strong")).toHaveText("$125.00");
+  expect(paid).toEqual([]);
 });

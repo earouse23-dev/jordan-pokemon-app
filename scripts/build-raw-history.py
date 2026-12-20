@@ -69,6 +69,51 @@ ADDITIONAL_DAILY = re.compile(
 )
 
 
+# A few older printings have a serial or foil pattern in the variant ID.
+# This list is reviewed against the independent TCGdex card database. Never
+# infer a finish from a substring, the default copy, or a price.
+FINISH_LINKS = "10d32bc0b87774d8ef0e4d01e70d62537fe88949c6fdac9f8c4bb84f2b594557"
+HGSS = "english/hgss-black-star-promos"
+
+
+def linked_finish(variants, finish, variant):
+    if finish == "reverse":
+        eligible = [v for v in variants if v["role"] == "parallel"]
+        allowed = {"reverse_holo", "energy_symbol"}
+    else:
+        eligible = variants if len(variants) == 1 and variants[0]["role"] == "standard" else []
+        allowed = {None} if finish == "normal" else {None, "cosmos_holo", "cracked_ice_holo", "pixel_cosmos_holo"}
+    if len(eligible) != 1 or finish not in FINISH:
+        return False
+    copy = eligible[0]
+    return (copy["id"] == variant and copy.get("finish") in allowed
+            and not copy.get("edition") and not copy.get("stamp") and copy.get("printRun") in (None, "unlimited")
+            and sum(v.get("finish") == copy.get("finish") for v in variants) == 1)
+
+
+def finish_links(snapshot, aliases, cards):
+    path = ROOT / "scripts" / "raw-finishes.csv"
+    if hashlib.sha256(path.read_bytes()).hexdigest() != FINISH_LINKS:
+        raise ValueError("Unreviewed finish links")
+    with ZipFile(snapshot) as z:
+        tcg, market = [json.loads(z.read(PREFIX + "ids/" + name + ".json"))["cards"]
+                       for name in ("tcgplayer", "cardmarket")]
+    counts = Counter((v["set"], v.get("card", v["id"])) for v in tcg.values())
+    links = {}
+    with path.open(encoding="ascii", newline="") as stream:
+        for alias, finish, variant, sku, cm in list(csv.reader(stream))[1:]:
+            ref = aliases[alias]
+            key = ref["set"], ref["id"]
+            card = cards[key][0]
+            if (alias in links or ref["$kind"] != "card" or tcg.get(sku) != ref or market.get(cm) != ref
+                    or counts[key] != 1 or serial(alias.split("-")[-1]) != serial(card["number"]["short"])
+                    or card["released"]["date"][:4] >= str(START.year)
+                    or not linked_finish(card["variants"], finish, variant)):
+                raise ValueError("Ambiguous finish " + alias)
+            links[alias] = (finish, variant)
+    return links
+
+
 def products(snapshot, provider):
     with snapshot.open("rb") as handle:
         if hashlib.sha256(handle.read()).hexdigest() != SNAPSHOT:
@@ -80,7 +125,7 @@ def products(snapshot, provider):
         cards = {}
         for item in load("sets/english")["sets"]:
             if (item["type"] not in ("expansion", "special_expansion") and
-                    not (provider == "tcgdex" and ADDITIONAL_DAILY.fullmatch(item["id"]))):
+                    not (provider == "tcgdex" and (item["id"] == HGSS or ADDITIONAL_DAILY.fullmatch(item["id"])))):
                 continue
             group = load("sets/" + item["id"])
             if group["id"] != item["id"] or group["language"] != "en":
@@ -90,8 +135,10 @@ def products(snapshot, provider):
     return aliases, cards
 
 
-def catalog(snapshot):
+def catalog(snapshot, *, links=None):
     aliases, cards = products(snapshot, "tcgdex")
+    if links is not None:
+        links.update(finish_links(snapshot, aliases["en"], cards))
     result = {}
     for key, ref in aliases["en"].items():
         product = ref["set"], ref["id"]
@@ -99,7 +146,8 @@ def catalog(snapshot):
             continue
         card, released = cards[product]
         if serial(key.split("-")[-1]) == serial(card["number"]["short"]):
-            variants = card["variants"]
+            # Only specifically reviewed finishes from HGSS promos qualify.
+            variants = [] if product[0] == HGSS else card["variants"]
             # McDonald's 2021 needs both surfaces, including the parallel,
             # checked together in anniversary().
             if ADDITIONAL_DAILY.fullmatch(product[0]) and product[0] != "english/mcdonald-s-25th-anniversary-2021":
@@ -170,7 +218,8 @@ def encode(data):
 
 
 def build(archive, snapshot):
-    known = catalog(snapshot)
+    links, names = {}, {}
+    known = catalog(snapshot, links=links)
     counts, blocks = Counter(), defaultdict(dict)
     for alias, data in files(archive):
         if alias not in known:
@@ -178,10 +227,19 @@ def build(archive, snapshot):
             continue
         series, card, variants, released = known[alias]
         surfaces = anniversary(alias, series, card, variants)
+        key = series + "/" + card
+        if alias in links:
+            finish, source = links[alias]
+            target = FINISH[finish].replace("_", "-")
+            if surfaces or any(v["id"] in (target, "unlimited-" + target) for v in variants):
+                raise ValueError("Conflicting finish link")
+            surfaces[finish] = target
+            names[key] = {target: source}
         histories = daily(data, variants, released, counts, surfaces=surfaces)
+        if alias in links and not set(surfaces.values()) <= histories.keys():
+            raise ValueError("Missing reviewed history")
         if not histories:
             continue
-        key = series + "/" + card
         if key in blocks:
             raise ValueError("Conflicting identities")
         # Independent blocks keep each request small. Store day differences
@@ -198,6 +256,7 @@ def build(archive, snapshot):
     if not blocks or any(len(encode(record)) > 65536 for record in blocks.values()):
         raise ValueError("Unexpected record size")
     return {"revision": REV, "start": START.isoformat(), "end": END.isoformat(),
+            "finishes": names,
             "credit": "TCGdex/price-history (MIT). Product mapping adapted from CardCorpus (CC BY 4.0).",
             "cards": len(blocks), "counts": dict(counts),
             "blocks": {key: base64.b64encode(zlib.compress(encode(value), 9)).decode("ascii")

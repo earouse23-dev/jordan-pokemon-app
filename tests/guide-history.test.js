@@ -254,3 +254,50 @@ test("ungraded SKU guides never change a finish chart, the start date or EUR", a
   for (const patch of [{number:"105/203"},{edition:"first_edition"},{name:"Altaria ex"},{set:"Base Set"}])
     assert.equal(matchedGuideTracks({...card,...patch},body,now).length,0);
 });
+
+test("reviewed EX reverse printings expose both market guides and earlier USD dates, without crossing finishes", async t => {
+  t.mock.method(Date,"now",()=>now);
+  const key = "t83691";
+  const product = cardProduct(key);
+  assert.deepEqual(product,cardProduct("d.en.ex3-23"));
+  assert.deepEqual(product,cardProduct("m275900"));
+  const selection = {...blastoise, set:"EX Dragon", name:"Bagon", number:"23/97", finish:"reverse_holofoil", variant:"Reverse Holofoil"};
+  const copies = {
+    "reverse-holo-wh7-vh0-dux":{tcgplayer:[3.4,3.8], cardmarket:[2.1,null]},
+    "non-holo-wh7-vh0-dux":{tcgplayer:[0.18,0.19]},
+  };
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    set:product.set, card:product.card, currency:data.currency, through:"2026-12-15",
+    days:["2024-02-08","2026-12-15"], copies,
+  }));
+  const {body} = await publicCardHistory(key);
+  const [tcg,market] = matchedGuideTracks(selection,body,now);
+  assert.equal(tcg.points.length,4);
+  assert.equal(tcg.points[0].recordedAt,"2022-12-15");
+  assert.deepEqual(tcg.points.slice(-2).map(p=>p.amount),[3.4,3.8]);
+  assert.equal(market.currency,"EUR");
+  assert.deepEqual(market.points.map(p=>p.amount),[2.1]);
+  assert.equal(rawHistoryStart(key,"unlimited-reverse-holo").first,"2022-12-15");
+  assert.equal(rawHistoryStart(key,"first-edition-reverse-holo"),undefined);
+  for (const other of [{edition:"first_edition"},{variant:"Staff"},{finish:"non_holo",variant:"Normal"},
+      {number:"23/100"},{set:"EX Emerald"},{language:"ja"}])
+    assert.deepEqual(matchedGuideTracks({...selection,...other},body,now),[]);
+  // The new generic key must never inherit the old ID's price or archive.
+  copies["reverse-holo"] = {tcgplayer:[12,15]};
+  const conflict = await publicCardHistory("m275900");
+  const [track] = matchedGuideTracks(selection,conflict.body,now);
+  assert.deepEqual(track.points.map(p=>p.amount),[12,15]);
+});
+
+test("one-product promos with the same catalog finish name retain their own foil treatment", async t => {
+  t.mock.method(Date,"now",()=>now);
+  t.mock.method(globalThis,"fetch",async () => { throw new TypeError("offline"); });
+  for (const [key,match,mismatch] of [["t205465","holo","non-holo"],["t151973","non-holo","holo"],
+      ["t86125","holo","reverse-holo"],["t85438","reverse-holo","non-holo"]]) {
+    const {body} = await publicCardHistory(key);
+    assert.ok(body.copies[match].averages.length);
+    assert.ok(!body.copies[mismatch]);
+    assert.ok(rawHistoryStart(key,"unlimited-" + match));
+    assert.equal(rawHistoryStart(key,"unlimited-" + mismatch),undefined);
+  }
+});

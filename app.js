@@ -3172,11 +3172,11 @@ async function savedCalendar(ref,track,session) {
   return flight;
 }
 
-async function historySeries(ref,track,preview = false,estimatesOnly = false) {
+async function historySeries(ref,track,preview = false,skipStored = false) {
   const session = state.session;
   const data = await readTrend(ref,track,preview);
   const base = matchedTrend(ref.selection,data,track);
-  if (estimatesOnly || !data?.stored || !session?.access_token || state.session !== session) return {data,series:base};
+  if (skipStored || !data?.stored || !session?.access_token || state.session !== session) return {data,series:base};
   const saved = await savedCalendar(ref,track,session);
   const series = session === state.session ? matchingCalendar(ref.selection,saved,track,base) : base;
   return {data,series};
@@ -3370,8 +3370,8 @@ function bindProductGuide(chart, ref, view, onReturn, currentHistory, onDays) {
   // rolling estimates, which stay on the comparison tab.
   if (!trend) return;
   if (compact) {
-    if (ref.track !== "RAW") {
-      void historySeries(ref, ref.track, true).then(({series}) => {
+    if (ref.track !== "RAW" || ref.previewRaw) {
+      void historySeries(ref, ref.track, true, ref.previewRaw).then(({series}) => {
         if (sales.isConnected && series?.daily.length) onDays(series.daily);
       });
     }
@@ -4243,7 +4243,8 @@ function renderInteractiveHistory(item, currentPrice = item.price, history = his
   const { summary, points, currency } = model;
   const insufficientHistory = points.length < 2 && !model.observations.length;
   const controls = historyRangeControls("cardHistoryRange", "Price history timeframe", periods, model.range);
-  const context =
+  const marketWide = item.cardState === "raw" && history[0]?.summarySource === "pokeinvest";
+  const context = marketWide ? "Ungraded sales across all conditions" :
     item.cardState === "sealed"
       ? "Unopened"
       : item.gradingCompany
@@ -11544,6 +11545,10 @@ function renderDetail() {
   if (productReference?.key && ["en","ja"].includes(canonicalLanguage(productReference.selection.language)) &&
       !guidePrintings(productReference.selection)[0].endsWith("-ball"))
     productReference.track = trendLabel(context);
+  // The raw archive covers multiple conditions. Only offer it in place of
+  // a missing chart, never append it to a particular copy's prices.
+  if (collectionCard && productReference?.track === "RAW" && valuationItem.currency === "USD" && detailHistory.length < 2)
+    productReference.previewRaw = true;
   const historyView = activeHistory?.key === chartKey ? activeHistory :
     { key:chartKey, source:"selection", range:"all", trend:{range:"all"} };
   const guide = guideAvailable ? `<details class="cardmarket-guide" data-detail-tool="cardmarket-guide"><summary>Cardmarket ungraded guide</summary><div data-guide-body>Loading guide…</div><a href="https://www.cardmarket.com/en/Pokemon/Data/Price-Guide" target="_blank" rel="noopener noreferrer">Cardmarket price guide</a></details>` : "";
@@ -11671,9 +11676,11 @@ function renderDetail() {
   // Both archives arrive independently. Always rebuild from the original
   // transactions so late receipts take precedence on their actual day.
   function redrawHistory() {
-    const next = extendGradedHistory(receiptHistory, archiveDays);
+    const raw = productReference?.previewRaw;
+    const next = extendGradedHistory(raw ? [] : receiptHistory, archiveDays);
     const root = detailRoot.querySelector("#cardPriceHistory");
-    if (!root || next === detailHistory) return;
+    if (!root || next === detailHistory || (raw && next.length < 2)) return;
+    if (raw) detailRoot.querySelector('[data-history-source="selection"]').textContent = "All raw sales";
     detailHistory = next;
     const current = document.activeElement;
     const rangeFocus = root.contains(current) && current.closest("#cardHistoryRange") && current.getAttribute("aria-label");
@@ -11695,7 +11702,7 @@ function renderDetail() {
   }
   const onReceipts = productReference && bindProductGuide(detailRoot.querySelector(".detail-chart"), productReference, historyView,
     () => void mountPriceChart(valuationItem, detailHistory), () => detailHistory, days => {
-      if (context.cardState !== "graded" || valuationItem.currency !== "USD" || archiveDays) return;
+      if (archiveDays || valuationItem.currency !== "USD" || (context.cardState !== "graded" && !productReference.previewRaw)) return;
       archiveDays = days;
       redrawHistory();
     });

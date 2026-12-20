@@ -93,6 +93,23 @@ class RawArchive(unittest.TestCase):
             card["variants"].append({**regular, "role": "special", "id": "stamped"})
             self.assertEqual(catalog(None)["pop1-1"][2], [])
 
+    def test_reviewed_serial_and_promo_links_reject_new_competitors(self):
+        check = archive["linked_finish"]
+        rev = {"id": "reverse-holo-wh7-vh0-dux", "role": "parallel", "finish": "reverse_holo"}
+        regular = {"id": "non-holo-wh7-vh0-dux", "role": "standard", "finish": "non_holo"}
+        self.assertTrue(check([rev, regular], "reverse", rev["id"]))
+        self.assertFalse(check([rev], "reverse", regular["id"]))
+        for change in ({"stamp": "winner"}, {"edition": "first"}, {"printRun": "limited"},
+                       {"role": "special"}, {"finish": "non_holo"}):
+            self.assertFalse(check([{**rev, **change}], "reverse", rev["id"]))
+        for extra in ({"id": "other", "role": "parallel"}, {**rev, "role": "special"}):
+            self.assertFalse(check([rev, extra], "reverse", rev["id"]))
+        promo = {"id": "cosmos-holo", "role": "standard", "finish": "pixel_cosmos_holo"}
+        self.assertTrue(check([promo], "holo", promo["id"]))
+        self.assertFalse(check([promo], "normal", promo["id"]))
+        self.assertFalse(check([promo, regular], "holo", promo["id"]))
+
+
     def test_anniversary_requires_the_exact_set_and_print_list(self):
         surfaces = archive["anniversary"]
         group = "english/mcdonald-s-25th-anniversary-2021"
