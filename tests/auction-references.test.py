@@ -223,5 +223,48 @@ class Auctions(unittest.TestCase):
         self.assertTrue(any(s["venue"] == "Fanatics Collect" and s["amount"] == 1020000 for s in mudkip["results"]))
 
 
+class FrenchArchive(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        source = importlib.util.spec_from_file_location("french", ROOT / "scripts/build-fr-guide.py")
+        cls.archive = importlib.util.module_from_spec(source)
+        source.loader.exec_module(cls.archive)
+
+    def test_months_require_distinct_consistent_days_and_half_up_rounding(self):
+        rows = {}
+
+        def month(key, amounts):
+            rows.update({f"{key}-{day:02}": {"avg": cents, "min": cents, "max": cents, "count": 1}
+                         for day, cents in enumerate(amounts, 1)})
+
+        month("2022-10", [100, 100, 100])
+        month("2023-01", [101, 101, 102, 102])
+        month("2023-02", [101, 102])
+        month("2023-03", [100, 100, 600, 800])
+        month("2023-04", [2, 100, 100, 140])
+        month("2023-05", [150, 150, 150])
+        rows["2023-05-03"]["min"] = 70
+        month("2023-06", [107, 107, 107])
+        rows["2023-06-02"]["count"] = 0
+        month("2024-01", [150, 200, 155])
+        month("2025-01", [5, 5, 5])
+        self.assertEqual(self.archive.monthly(rows, "2022-09-01"),
+                         [["2023-01", 102, 4], ["2023-04", 100, 4], ["2024-01", 155, 3]])
+        self.assertEqual(self.archive.monthly(rows, "2023-02-01"), [])
+        month("2024-07", [251, 251, 251])
+        self.assertEqual(self.archive.monthly(rows, "2022-09-01"), [])
+
+    def test_unreviewed_tarballs_cannot_replace_the_guide(self):
+        with self.assertRaisesRegex(ValueError, "Unreviewed archive"):
+            self.archive.history(Path(__file__))
+
+    def test_catalog_crosswalk_matches_the_slot_and_both_product_ids(self):
+        agrees = self.archive.crosswalk()
+        self.assertTrue(agrees("swsh7-215", "215/203", "246723", "574273"))
+        self.assertFalse(agrees("swsh7-215", "215/202", "246723", "574273"))
+        self.assertFalse(agrees("swsh7-215", "215/203", "246723", "574274"))
+        self.assertFalse(agrees("swsh7-214", "215/203", "246723", "574273"))
+
+
 if __name__ == "__main__":
     unittest.main()

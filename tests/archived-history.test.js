@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { guideChart } from "../lib/price-history.js";
 import { inflateSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import { cardProduct, publicCardHistory, rawHistoryStart } from "../lib/cardcorpus-guide.js";
@@ -217,4 +218,69 @@ test("2024 field sales require the raw printing, correct language and original E
   }
   assert.equal(count, 110);
   assert.equal(Object.keys(eur).length, 94);
+});
+
+test("French monthly guides are local and only match the exact French holo", async t=>{
+  const french = JSON.parse(readFileSync(new URL("../lib/fr-guide.json",import.meta.url)));
+  const fetch = t.mock.method(globalThis,"fetch",async()=>{throw Error("Unexpected guide request")});
+  let months = 0, days = 0, early = 0;
+  const products = new Set(), markets = new Set();
+  for (const [id,[name,set,number,release,sku,market,rows]] of Object.entries(french)) {
+    const context = {...base,...printing("holo"),canonicalId:"tcgdex:fr:"+id,name,set,number,
+      language:"fr",year:Number(release.slice(0,4)),tcgplayerId:sku,cardmarketId:market};
+    const key = "d.fr."+id;
+    assert.equal(cardProduct(key),null);
+    const {status,body} = await publicCardHistory(key);
+    assert.equal(status,200);
+    assert.equal(body.days,undefined);
+    assert.equal(body.copies,undefined);
+    assert.equal(body.archived,undefined);
+    assert.equal(body.frGuide.condition,"Good");
+    assert.equal(body.through,rows.at(-1)[0]);
+    const [track] = matchedGuideTracks(context,body,now);
+    assert.equal(track.label,"eBay France · Good");
+    assert.equal(track.currency,"EUR");
+    assert.ok(track.points.every(row=>row.monthly && row.currency==="EUR" && row.recordedAt.endsWith("-01")));
+    assert.deepEqual(track.points.map(p=>[p.recordedAt.slice(0,7),Math.round(p.amount*100),p.count]),rows);
+    assert.ok(rows.at(-1)[0].startsWith("2024-"));
+    assert.ok(2*Math.max(...rows.map(r=>r[1]))<=5*Math.min(...rows.map(r=>r[1])));
+    months+=rows.length;
+    days+=rows.reduce((sum,r)=>sum+r[2],0);
+    if (rows[0][0].startsWith("2022-")) early++;
+    products.add(sku);
+    markets.add(market);
+    assert.deepEqual(matchedGuideTracks({...context,language:"en"},body,now),[]);
+    assert.deepEqual(matchedGuideTracks({...context,edition:"first_edition"},body,now),[]);
+    assert.deepEqual(productGuideHistory(context,body,now),[]);
+    assert.deepEqual(editionGuideHistory(context,body,now),[]);
+    assert.equal(matchedTrend(context,body,"RAW",now),null);
+  }
+  assert.equal(fetch.mock.callCount(),0);
+  assert.deepEqual([Object.keys(french).length,products.size,markets.size,months,early,days],[239,239,239,1133,159,8765]);
+});
+
+test("Noctali chart rejects mixed language, edition, currency, bad months and conflicting product IDs",async ()=>{
+  const context={...base,...printing("holo"),canonicalId:"tcgdex:fr:swsh7-215",language:"fr",
+    name:"Noctali VMAX",set:"Évolution Céleste",number:"215/203"};
+  const {body} = await publicCardHistory("d.fr.swsh7-215");
+  const [track] = matchedGuideTracks(context,body,now);
+  assert.deepEqual(track.points.map(p=>[p.recordedAt.slice(0,7),p.amount]),[
+    ["2022-11",664],["2022-12",701.75],["2023-01",680.69],["2024-09",722.45],
+  ]);
+  const chart = guideChart(track.points,false,null,"EUR");
+  assert.deepEqual(chart.time.breaks,[3]);
+  assert.equal(chart.time.compressed,false);
+  assert.ok(chart.positions[2].x<10);
+  assert.deepEqual(matchedGuideTracks({...context,canonicalId:"swsh7-215",number:"215"},body,now),[track]);
+  for(const change of [{name:"Umbreon VMAX"},{set:"Evolving Skies"},{number:"215/204"},{number:"214/203"},
+    {catalogMatchPending:true},{identityStatus:"needs_review"},{canonicalId:"tcgdex:en:swsh7-215"},
+    {dexId:"swsh7-214"},{tcgplayerId:123},{cardmarketId:123},{year:2020},{promoType:"promo"},
+    {finish:"non_holo"},{variant:"Stamped"},{variant:"Cosmos Holofoil"},{edition:"unknown"}])
+    assert.deepEqual(matchedGuideTracks({...context,...change},body,now),[]);
+  for(const change of [{unit:"euros"},{currency:"USD"},{dexId:"swsh7-1"},{condition:"Mint"},{months:[]},
+    {months:[null]},{months:[["2023-13",123,4]]},{release:"2024-04-01"},
+    {months:[["2023-01",300,7],["2024-09",500,2]]},{months:[["2023-02",300,29],["2024-09",500,5]]},
+    {months:[["2023-02",300,5],["2023-02",300,5],["2024-09",500,5]]}])
+    assert.deepEqual(matchedGuideTracks(context,{...body,frGuide:{...body.frGuide,...change}},now),[]);
+  assert.deepEqual(matchedGuideTracks(context,body,Date.parse("2023-01-01")),[]);
 });

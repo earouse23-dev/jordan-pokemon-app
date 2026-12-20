@@ -44,7 +44,7 @@ export async function packageNotices(metafile, native) {
   }
   sections.push(section("Cardmarket trend snapshots adapted from ZyzyThePizi/pokemon-price-data\nhttps://github.com/ZyzyThePizi/pokemon-price-data/tree/7fe24f246be6f43f0623ffa62ed388d1f6bcb141",
     await read(join(root, "scripts/pokemon-price-data.LICENSE"))));
-  sections.push(section("Ungraded TCGplayer daily averages adapted from TCGdex/price-history\nhttps://github.com/tcgdex/price-history/tree/a1edbb96a4d5eac727bf77ab6bd2a28fadc919b5",
+  sections.push(section("Ungraded TCGplayer daily averages and French eBay monthly guides adapted from TCGdex/price-history\nhttps://github.com/tcgdex/price-history/tree/a1edbb96a4d5eac727bf77ab6bd2a28fadc919b5",
     await read(join(root, "scripts/tcgdex-price-history.LICENSE"))));
   sections.push(section("Card text checks adapted from TCGdex/cards-database\nhttps://github.com/tcgdex/cards-database/tree/53ef0d2faf7edbc273d84412fcded747402bd8e2",
     await read(join(root, "scripts/tcgdex-cards.LICENSE"))));

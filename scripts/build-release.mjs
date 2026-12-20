@@ -76,6 +76,7 @@ const changes = [
   "lib/cardcorpus-guide.js",
   "lib/cardcorpus-index.json",
   "lib/raw-history.json",
+  "lib/fr-guide.json",
   "lib/raw-2021.json",
   "lib/trend-source.js",
   "lib/trend-cache.js",

@@ -2856,6 +2856,17 @@ function productGuideReference(item, printing, fallback) {
   const prefix = "tcgdex:" + language + ":";
   const cardId = String(item.id || "");
   const catalog = item.externalIds?.tcgdex || (cardId.startsWith(prefix) ? cardId.slice(prefix.length) : cardId);
+  // Only numbered French expansions use language-first lookup. Keep
+  // the existing SKU path for other products.
+  if (language === "fr" && selection.edition === "unlimited" && selection.finish === "holofoil" &&
+      selection.promoType === "none" && /^(?:swsh|bw|hgss|sm|ex|pl|ecard|dv)\d+(?:\.\d+)?-\d{1,4}$/.test(catalog)) {
+    const conflictingMarketId = !fallback && (item.externalIds?.cardmarket || printing.metadata?.crossReferences?.cardmarket);
+    if ((cardId !== catalog && cardId !== prefix + catalog) || conflictingMarketId) return null;
+    selection.dexId = catalog;
+    selection.cardmarketId = fallback?.id;
+    selection.year = /^(\d{4})/.exec(item.release || item.releaseYear || item.year || "")?.[1];
+    return { selection, key:"d.fr." + catalog, fallback };
+  }
   const key = product ? "t" + product : fallback?.id ? "m" + fallback.id :
     /^[A-Za-z0-9.]{1,40}-[A-Za-z0-9]{1,24}$/.test(catalog) ? "d." + language + "." + catalog : null;
   return key || fallback ? { selection, key, fallback } : null;
@@ -2874,7 +2885,7 @@ function readProductGuide(key) {
     }
     if (!response.ok) throw new Error("Guide unavailable");
     const data = await response.json();
-    if (!data?.product || !data.days?.length || previous?.data?.through > data.through)
+    if (!data?.product || !(data.frGuide?.months?.length || data.days?.length) || previous?.data?.through > data.through)
       throw new Error("Invalid guide");
     if (data.archive?.only) entry.until = Date.now() + 300_000;
     entry.data = data;
@@ -2891,10 +2902,11 @@ function readProductGuide(key) {
 }
 
 function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend, {compact, currency, onDate} = {}) {
+  const monthly = shown[0].monthly === true;
   const daily = shown[0].basis === "daily";
   const { paths, bridges, positions, high, low, gapDays, axis, time } = guideChart(shown, trend && !daily, null, compact ? currency : null);
   const auction = plot.hasAttribute("data-auction-plot");
-  const fill = plot.hasAttribute("data-edition-plot") ? "editionFill" : auction ? "auctionFill" + plot.dataset.auctionPlot : trend ? "trendFill" : compact ? "guideFill" + label : "guideFill";
+  const fill = monthly ? "monthlyGuideFill" : plot.hasAttribute("data-edition-plot") ? "editionFill" : auction ? "auctionFill" + plot.dataset.auctionPlot : trend ? "trendFill" : compact ? "guideFill" + label : "guideFill";
   const first = shown[0], last = shown.at(-1);
   const archive = shown.findLast(p => p.archive);
   const snapshot = !!first.snapshot;
@@ -2902,20 +2914,21 @@ function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend, {comp
   const date = p => formatDay.format(Date.parse(p.recordedAt));
   const leftDate = date(first), rightDate = first === last ? "" : date(last);
   const price = p => moneyFormat(p.amount);
-  const kind = p => daily ? (p.count === 1 ? "1 sale" : "Median · " + p.count + " sales") + (p.venue ? " · " + p.venue : "")
+  const kind = p => monthly ? "Monthly guide median, " + p.count + " days of prices"
+    : daily ? (p.count === 1 ? "1 sale" : "Median · " + p.count + " sales") + (p.venue ? " · " + p.venue : "")
     : trend ? (p.basis === "last" ? "Last sale" : "Median") +
     " · " + p.count + (p.count === 1 ? " sale" : " sales") + " in " + p.windowDays.toLocaleString("en-US") + " days"
     : p.snapshot ? "2021 market price" : p.archive ? "Historical average" : label + " market";
-  // Isolated auctions are discrete events. Use the original calendar
-  // scale and a short tick at each result, even when gaps span years.
-  const lines = auction ? positions.map(({x,y}) =>
+  // Keep isolated auctions and archived monthly medians discrete. The
+  // marks represent actual observations, even when gaps span years.
+  const lines = auction || monthly ? positions.map(({x,y}) =>
     `<path d="M${x},${y}V40" stroke="currentColor" stroke-opacity=".28" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
      <path d="M${x},${y}v.02" stroke="currentColor" stroke-width="6" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`).join("") :
     paths.map(p => p.stroke
     ? `<g class="${p.archive ? "early-guide" : ""}"><path d="${p.area}" fill="url(#${fill})"/>
         <path d="${p.stroke}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></g>`
     : `<line x1="${p.x}" y1="${p.y}" x2="${p.x}" y2="${p.y+.02}" stroke="currentColor" stroke-width="5" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`).join("");
-  const caption = auction ? shown.length + " sale dates" : !mixed && gapDays < 365 && shown.length > 1 ?
+  const caption = monthly ? "" : auction ? shown.length + " sale dates" : !mixed && gapDays < 365 && shown.length > 1 ?
     new Intl.NumberFormat("en-US", {style:"percent",signDisplay:"exceptZero",maximumFractionDigits:1}).format(last.amount / first.amount - 1) : "";
   const scaleMarkup = () => {
     const y = amount => (axis.max - amount) / (axis.max - axis.min);
@@ -2934,11 +2947,11 @@ function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend, {comp
   const scale = compact && scaleMarkup();
   plot.insertAdjacentHTML("afterbegin", `<div class="market-guide-value"><b></b><span></span></div>
     <figure class="reference-chart${compact ? " price-plot" : ""}">
-      <div class="guide-scale" role="slider"${compact && time.compressed ? ' aria-description="Long gaps in reporting are shortened. Use arrow keys for exact dates."' : ""} tabindex="0" aria-label="${esc(label)} ${daily ? "daily sale medians" : trend ? "market estimates" : "daily raw prices"}" aria-valuemin="0" aria-valuemax="${shown.length-1}">
+      <div class="guide-scale" role="slider"${compact && time.compressed ? ' aria-description="Long gaps in reporting are shortened. Use arrow keys for exact dates."' : ""} tabindex="0" aria-label="${esc(label)} ${daily ? "daily sale medians" : trend ? "market estimates" : monthly ? "monthly raw guide" : "daily raw prices"}" aria-valuemin="0" aria-valuemax="${shown.length-1}">
         <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
           <defs><linearGradient id="${fill}" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".16"/><stop offset="1" stop-color="currentColor" stop-opacity=".02"/></linearGradient></defs>
           <path d="${compact ? scale.rules : "M0,3H100M0,20H100M0,37H100"}" stroke="var(--line)" vector-effect="non-scaling-stroke" fill="none"/>
-          ${!auction && bridges ? `<path d="${bridges}" data-reporting-gaps fill="none" stroke="currentColor" stroke-opacity=".52" ${compact ? 'stroke-dasharray="3 4" stroke-linecap="round"' : ""} stroke-width="1.35" vector-effect="non-scaling-stroke"/>` : ""}
+          ${!auction && !monthly && bridges ? `<path d="${bridges}" data-reporting-gaps fill="none" stroke="currentColor" stroke-opacity=".52" ${compact ? 'stroke-dasharray="3 4" stroke-linecap="round"' : ""} stroke-width="1.35" vector-effect="non-scaling-stroke"/>` : ""}
           ${lines}
         </svg>
         <i aria-hidden="true"></i>
@@ -2951,8 +2964,8 @@ function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend, {comp
         ${mixed ? '<span class="guide-key"><span>Historical average</span><span>Market price</span></span>' : `<strong>${esc(caption)}</strong>`}
         <span>${esc(rightDate)}</span></figcaption>`}
     </figure>
-    ${!compact && gapDays ? `<small>Longest gap · ${gapDays.toLocaleString("en-US")} days without a ${auction ? "recorded auction" : daily ? "recorded sale" : "published price"}.${!auction && bridges ? " Lighter lines connect gaps." : ""}</small>` : ""}
-    ${trend || compact ? "" : `<p class="guide-sources">Ungraded prices across conditions.
+    ${!compact && !monthly && gapDays ? `<small>Longest gap · ${gapDays.toLocaleString("en-US")} days without a ${auction ? "recorded auction" : daily ? "recorded sale" : "published price"}.${!auction && bridges ? " Lighter lines connect gaps." : ""}</small>` : ""}
+    ${trend || compact || monthly ? "" : `<p class="guide-sources">Ungraded prices across conditions.
     ${snapshot ? `2021 market prices from <a href="https://github.com/wjsutton/pokemon_tcg_stockmarket" target="_blank" rel="noopener noreferrer">Will Sutton</a>${first.recordedAt === "2021-05-21" ? ' · <a href="https://github.com/wjsutton/top_pkmn_tcg" target="_blank" rel="noopener noreferrer">May snapshot</a>' : ""}.` : ""}
     ${archive ? `Historical averages through ${esc(date(archive))} from
       <a href="https://github.com/tcgdex/price-history" target="_blank" rel="noopener noreferrer">TCGdex</a>.` : ""}
@@ -2976,7 +2989,7 @@ function drawGuideChart(plot, shown, label, moneyFormat, formatDay, trend, {comp
     slider.style.setProperty("--cursor-y", positions[index].y * 2.5 + "%");
     slider.toggleAttribute("data-inspect", notify);
     value.firstElementChild.textContent = price(point);
-    value.lastElementChild.textContent = compact ? date(point) + (auction && point.count > 1 ? " · Median" : "") : date(point) + " · " + kind(point);
+    value.lastElementChild.textContent = monthly ? date(point) + " · Monthly median" : compact ? date(point) + (auction && point.count > 1 ? " · Median" : "") : date(point) + " · " + kind(point);
     slider.setAttribute("aria-valuenow", String(index));
     slider.setAttribute("aria-valuetext", date(point) + ", " + price(point) + ", " + kind(point));
   }
@@ -3405,6 +3418,19 @@ function bindProductGuide(chart, ref, view, onReturn, currentHistory, onDays) {
       return;
     }
     const tracks = matchedGuideTracks(ref.selection, data);
+    if (tracks[0]?.points[0]?.monthly) {
+      const [{points, label, currency}] = tracks;
+      body.innerHTML = '<div class="raw-comparison"><section class="market-guide-plot" data-guide="EUR"></section></div>';
+      const plot = body.querySelector(".market-guide-plot");
+      const money = new Intl.NumberFormat("en-US", {style:"currency", currency}).format;
+      drawGuideChart(plot, points, label, money, date, false, {compact, currency});
+      const title = document.createElement("h3");
+      title.textContent = label + " · " + currency;
+      plot.prepend(title);
+      view.first = points[0].recordedAt;
+      dates();
+      return;
+    }
     const editions = editionGuideHistory(ref.selection, data);
     const finishes = compact || !tracks.length ? productGuideHistory(ref.selection, data) : [];
     if (!tracks.length) body.textContent = editions.length || finishes.length ? "" : "No raw market history matches this printing.";

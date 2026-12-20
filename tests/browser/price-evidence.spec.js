@@ -4,7 +4,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const appUrl = "/app.js?v=153";
+const appUrl = "/app.js?v=154";
 let instrumentedApp;
 test.use({ serviceWorkers: "block" });
 
@@ -40,7 +40,7 @@ function openCatalog(page, overrides, signedIn) {
 }
 
 async function openDetail(page, overrides = {}, signedIn = false, saved = true) {
-  await page.route("**/app.js?v=153", (route) =>
+  await page.route("**/app.js?v=154", (route) =>
     route.fulfill({
       contentType: "application/javascript",
       body: instrumentedApp,
@@ -198,7 +198,7 @@ test("consecutive daily prices retain their connecting trend line", async ({
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { chartInstance } = await import("/app.js?v=153");
+        const { chartInstance } = await import("/app.js?v=154");
         return chartInstance
           ?.getDatasetMeta(0)
           .dataset.segments.map(({ start, end }) => ({ start, end }));
@@ -2361,4 +2361,46 @@ test("historic archive keeps September 2019 Shiny Vault reports exclusive to BGS
     },gradeQualifier);
     await expect(archive).toHaveCount(0);
   }
+});
+
+test("historic archive shows only recorded French guide months, separate from saved valuation",async ({page})=>{
+  await page.clock.setFixedTime(new Date("2026-12-20T18:00:00Z"));
+  const archive = JSON.parse(await readFile(new URL("../../lib/fr-guide.json",import.meta.url),"utf8"));
+  const dexId = "swsh7-215";
+  const [name,set,number,release,sku,market,months] = archive[dexId];
+  const guides = [];
+  await page.route("**/api/**",route=>route.fulfill({json:{}}));
+  await page.route("**/api/market-sales?guide=*",route=>{
+    guides.push(new URL(route.request().url()).searchParams.get("guide"));
+    return route.fulfill({json:{
+      product:{names:[name],sets:[set],number,language:"fr",variant:"holo"},
+      through:months.at(-1)[0],
+      frGuide:{dexId,release,sku,market,months,currency:"EUR",unit:"cents",condition:"Good"},
+    }});
+  });
+  await openDetail(page,{id:"tcgdex:fr:"+dexId, externalIds:{tcgdex:dexId,tcgplayer:sku,cardmarket:market},
+    name,set,number,release,language:"fr",cost:1500});
+  const price = page.locator(".detail-identity");
+  const before = await price.innerText();
+  await page.locator('[data-history-source="raw"]').click();
+  const raw = page.locator("[data-product-guide]");
+  const slider = raw.getByRole("slider",{name:/eBay France · Good monthly raw guide/});
+  await expect(slider).toBeVisible();
+  expect(guides).toEqual(["d.fr.swsh7-215"]);
+  await expect(raw).toContainText("EUR");
+  await expect(raw.locator("[data-reporting-gaps], #guideHistoryRange")).toHaveCount(0);
+  await expect(slider).toHaveAttribute("aria-valuemax","3");
+  await slider.press("Home");
+  await expect(slider).toHaveAttribute("aria-valuetext","Nov 2022, €664.00, Monthly guide median, 4 days of prices");
+  await slider.press("ArrowRight");
+  await expect(slider).toHaveAttribute("aria-valuetext",/Dec 2022, €701.75/);
+  await slider.press("ArrowRight");
+  await expect(slider).toHaveAttribute("aria-valuetext",/Jan 2023, €680.69/);
+  await slider.press("ArrowRight");
+  await expect(slider).toHaveAttribute("aria-valuetext",/Sep 2024, €722.45/);
+  await assertFits(page);
+  await page.locator('[data-history-source="selection"]').click();
+  await expect(raw).toBeHidden();
+  expect(await price.innerText()).toBe(before);
+  await expect(page.locator("#selectedHistory")).not.toContainText("€722.45");
 });
