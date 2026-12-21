@@ -4,7 +4,7 @@
 import {gunzipSync} from "node:zlib";
 import {createHash} from "node:crypto";
 import {readFile, writeFile} from "node:fs/promises";
-import {resolve, sep} from "node:path";
+import {dirname, resolve, sep} from "node:path";
 import {pathToFileURL} from "node:url";
 import {confirmedGrade, matches} from "./build-sale-days.mjs";
 import {identifyTrend, daySeriesKey, trendTarget} from "../lib/trend-source.js";
@@ -156,7 +156,7 @@ export function olderDays({files,blocked,targets,facts,prior}, calendars, curves
 // Separate from the rolling index. Some historical auctions have a
 // verified product, but no matching estimate series. Reuse the completed
 // sales checks and require a multi-year gap from the last known auction.
-export function studyComparisons({files,blocked,targets,facts}, study, catalog) {
+export function studyComparisons({files,blocked,targets,facts}, study, catalog, photos = {}) {
   const cards = dictionary(targets);
   const indexed = new Set(cards.map(c=>c.t.key));
   const byKey = new Map();
@@ -172,28 +172,51 @@ export function studyComparisons({files,blocked,targets,facts}, study, catalog) 
   }
   const checked = {...catalog,...facts};
   const groups = new Map(), counts = {seen:0,repeats:0};
+  const reviewedIds = new Set(), certs = new Set();
   for (const sale of uniqueItems(files,new Set(blocked),counts)) {
     const cents = amountInCents(sale);
     if (!cents) continue;
     const date = sale.last_sold.slice(0,10);
-    const hit = identify(sale,date,cards,checked);
+    const photo = photos[sale.item_id];
+    let hit = identify(sale,date,cards,checked);
+    if (photo) {
+      // The frozen listing supplies the price and time. A pinned photo can
+      // resolve a missing number, but cannot override a conflicting match.
+      const label = identify({...sale,title:photo.transcript},date,cards,checked);
+      const slab = slabIdentity(sale.title);
+      const product = label && cards.find(c=>c.t.key===label.key);
+      const printed = sale.title.match(/(?:#\s*)?\b\d+\s*[/⁄]\s*\d+\b/g) || [];
+      if (unsafe.test(sale.title) || !product || !slab || slab.grader !== "PSA" || label.label !== "PSA "+slab.grade ||
+          !product.names.some(n=>n.length>=3 && normalize(sale.title).includes(n)) ||
+          printed.some(n=>!product.full?.test(n)) ||
+          /\b1st edition\b/i.test(sale.title) !== /\b1st edition\b/i.test(photo.transcript) ||
+          (hit && (hit.key !== label.key || hit.label !== label.label)) ||
+          byKey.get(label.key)?.sku !== photo.sku || typeof photo.cert !== "string" || !/^[1-9]\d{7}$/.test(photo.cert) ||
+          certs.has(photo.cert)) throw new Error("Conflicting study photo");
+      certs.add(photo.cert);
+      hit = label;
+    }
     if (!hit || hit.label === "RAW") continue;
     const {key,label} = hit;
     const card = byKey.get(key);
     const last = card?.days[label]?.at(-1)?.[0];
     if (!last || Date.parse(date)-Date.parse(last) < 3*365*DAY) continue;
     const group = key+" "+label+" "+date;
-    if (!groups.has(group)) groups.set(group,{key,label,date,card,last,times:new Set(),values:[]});
+    if (!groups.has(group)) groups.set(group,{key,label,date,card,last,times:new Set(),values:[],verified:0});
     const g = groups.get(group);
     g.times.add(sale.last_sold);
+    if (photo) {
+      g.verified++;
+      reviewedIds.add(sale.item_id);
+    }
     g.values.push(cents);
   }
+  if (reviewedIds.size !== Object.keys(photos).length) throw new Error("Missing reviewed listing");
   const result = {};
   for (const [,g] of [...groups].sort(([a],[b])=>a.localeCompare(b))) {
-    const {key,label,date,card,last,times,values} = g;
-    // Hold the entire date if indistinguishable closing times prevent
-    // proving that multiple listings represent different sales.
-    if (times.size !== values.length) continue;
+    const {key,label,date,card,last,times,values,verified} = g;
+    // Simultaneous closings need a different photographed slab for every sale.
+    if (times.size !== values.length && verified !== values.length) continue;
     const item = result[key] ??= {sku:card.sku,tracks:{}};
     const track = item.tracks[label] ??= {last,days:[]};
     track.days.push([date,median(values),values.length]);
@@ -300,11 +323,22 @@ async function reviewed(path, expected) {
   return JSON.parse(bytes);
 }
 
+async function checkedPhotos(path) {
+  const photos = await reviewed(path,"2e0fc8e75db902f43f285e761f76c85cbebd79d29134f7eefbe7911aa7dbc259");
+  for (const [id,photo] of Object.entries(photos)) {
+    const bytes = await readFile(resolve(dirname(path),id+".jpg"));
+    if (createHash("sha256").update(bytes).digest("hex") !== photo.sha256)
+      throw new Error("Unreviewed study photo");
+  }
+  return photos;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const studyMode = process.argv[2] === "--study";
   const catalogMode = process.argv[2] === "--catalog";
   const args = process.argv.slice(studyMode || catalogMode ? 3 : 2);
-  if (args.length !== 4 || args.some(p=>resolve(p).startsWith(resolve(".")+sep))) throw new Error("Use four private paths outside the checkout");
+  if (!(args.length === 4 || studyMode && args.length === 5) ||
+      args.some(p=>resolve(p).startsWith(resolve(".")+sep))) throw new Error("Use private paths outside the checkout");
   const source = await reviewed(args[0],"a0ba90105df8e6fe5ac0b666a98b33cfac2fd9798b51d0fce6b07fc61c1fc969");
   if (studyMode || catalogMode) {
     const facts = await reviewed(args[2],"c8865a6ecafa2b81334ccea8b174673767ff86266a72fc3a7216749a0a00a7d6");
@@ -312,11 +346,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (catalogMode) {
       const index = await reviewed(new URL("../lib/trend-index.json",import.meta.url),"0c0c93821dfcfd6e1ba5913d8260f834e7b657d5d6c1b09991c60af30606d1b6");
       const products = await reviewed(new URL("../lib/cardcorpus-index.json",import.meta.url),"42b4b3fe291ce423560a4df6c74afc29687e0faef92e9f2bcb549764bc8c3316");
-      const comparisons = await reviewed(args[1],"7d0a1de9482b8d60329a56a4728a5ccafba64727a43debadb960ba2c818f9cff");
+      const comparisons = await reviewed(args[1],"d0764c35d79af3db1452ebeb258d862e80a5f9bd1dba4ad5d3b8373993bfc972");
       results = catalogDays(source,facts,index,products,comparisons);
     } else {
       const study = await reviewed(args[1],"9316da388fedcc1bf4a40d14f4f9627fdfa379582d19b0724807979d8a52b560");
-      results = studyComparisons(source,study,facts);
+      results = studyComparisons(source,study,facts,args[4] ? await checkedPhotos(args[4]) : {});
     }
     const lines = Object.entries(results).map(([key,value])=>"  "+JSON.stringify(key)+":"+JSON.stringify(value));
     await writeFile(args[3],"{\n"+lines.join(",\n")+"\n}\n",{flag:"wx",mode:0o600});

@@ -1,4 +1,8 @@
 {
+  "market-trends:v1:english/base-set/1/first-edition-holo":{"sku":"106996","tracks":{"PSA 8":{"last":"2019-04-25","days":[["2023-12-30",95999,1]]}}},
+  "market-trends:v1:english/ex-deoxys/5/holo":{"sku":"84334","tracks":{"PSA 10":{"last":"2017-05-24","days":[["2024-01-11",8000,1]]}}},
+  "market-trends:v1:english/ex-deoxys/9/holo":{"sku":"86327","tracks":{"PSA 9":{"last":"2019-12-24","days":[["2024-01-03",6750,1]]}}},
+  "market-trends:v1:english/ex-deoxys/97/holo":{"sku":"84772","tracks":{"PSA 8":{"last":"2020-08-28","days":[["2024-01-05",11450,3]]}}},
   "market-trends:v1:english/ex-emerald/93/holo":{"sku":"84773","tracks":{"PSA 9":{"last":"2018-08-30","days":[["2024-01-05",25000,1]]}}},
   "market-trends:v1:english/ex-holon-phantoms/3/holo":{"sku":"84760","tracks":{"PSA 9":{"last":"2019-12-24","days":[["2024-01-15",7600,1]]}}},
   "market-trends:v1:english/jungle/1/first-edition-holo":{"sku":"45120","tracks":{"PSA 9":{"last":"2018-06-27","days":[["2023-12-22",16500,1],["2023-12-25",12900,1]]}}},

@@ -185,26 +185,41 @@ test("each comparison starts with the same verified printing and grade and leave
       }
     }
   }
-  assert.deepEqual([Object.keys(comparisons).length,charts,dates,sales],[13,14,16,20]);
-  assert.equal(read.mock.callCount(),14);
+  assert.deepEqual([Object.keys(comparisons).length,charts,dates,sales],[17,18,20,26]);
+  assert.equal(read.mock.callCount(),18);
   assert.equal(network.mock.callCount(),0);
 });
 
 test("a sale for another grade, edition, printing or an ambiguous closing time never supplies a second date", () => {
   const auction = (n,extra) => receipt(n,94,{title:"1999 Pokemon Jungle 1st Edition Vaporeon Holo 12/64 PSA 7",...extra});
-  function review(items,blocked=[]) {
+  function review(items,blocked=[],photos={}) {
     const params={q:"Vaporeon",page:1,site:"US",completed:"only",item_price:1,best_offer:1,
       start:"2023-12-22",end:"2024-06-01"};
     const j={query:params.q,page:1,site:"US",source:"ebay",ok:true,item_price_info:{applied:true},
       count:items.length,items,window:{start:params.start,end:params.end}};
     return studyComparisons({files:[{params,j}],blocked,targets:[],facts:{"english/jungle":{era:"Base",codes:[],rarities:{12:"Holo Rare"}}}},
-      {"base2-12":study["base2-12"]},{});
+      {"base2-12":study["base2-12"]},{},photos);
   }
   const key = "market-trends:v1:english/jungle/12/first-edition-holo";
   const observed = auction(5);
   assert.deepEqual(review([observed,observed])[key].tracks,{"PSA 7":{last:"2018-03-29",days:[["2023-12-23",9400,1]]}});
   assert.deepEqual(review([observed],[observed.item_id]),{});
   assert.deepEqual(review([observed,auction(6)]),{});
+  const other = auction(6,{price:98,total_sales:98});
+  const proof = {sku:study["base2-12"]["first-edition-holo"].sku,transcript:observed.title,cert:"10000001"};
+  const first = {[observed.item_id]:proof};
+  const photos = {...first,[other.item_id]:{...proof,cert:"10000002"}};
+  assert.deepEqual(review([observed,other],[],first),{});
+  assert.deepEqual(review([observed,other],[],photos)[key].tracks["PSA 7"].days,[["2023-12-23",9600,2]]);
+  assert.throws(()=>review([observed,other],[],{...first,[other.item_id]:proof}),/Conflicting/);
+  assert.throws(()=>review([observed],[],photos),/Missing/);
+  assert.throws(()=>review([observed],[observed.item_id],first),/Missing/);
+  for (const change of [{sku:"0"},{cert:""},{cert:10000001},{transcript:proof.transcript.replace("PSA 7","PSA 8")}]) {
+    assert.throws(()=>review([observed],[],{[observed.item_id]:{...proof,...change}}),/Conflicting/);
+  }
+  for (const [before,after] of [["12/64","12/102"],["Vaporeon","Jolteon"],["1st Edition","Unlimited"],["PSA 7","PSA 9"]]) {
+    assert.throws(()=>review([{...observed,title:observed.title.replace(before,after)}],[],first),/Conflicting/);
+  }
   for(const extra of [{best_offer:true},{completed:false},{units_sold:2},{total_sales:95},
     {title:observed.title.replace("1st Edition","Unlimited")},{title:observed.title.replace("PSA 7","PSA 6")},
     {title:observed.title.replace("PSA 7","CGC 7")},{title:observed.title.replace("12/64","12/102")}]) {

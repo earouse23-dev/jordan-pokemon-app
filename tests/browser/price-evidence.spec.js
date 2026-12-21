@@ -2159,6 +2159,36 @@ test("a dated auction and the later matching sale span years without filling in 
   await expect(canvas).toHaveCount(0);
 });
 
+test("PSA 10 Claydol compares two verified dates and keeps the PSA 9 sale separate", async ({page}) => {
+  await page.clock.setFixedTime(new Date("2026-12-21T12:00:00Z"));
+  const {trendTarget,trendProjection} = await import("../../lib/trend-source.js");
+  const seen=[];
+  await page.route("**/api/**",route=>{
+    const q=new URL(route.request().url()).searchParams;
+    if (!q.has("trend")) return route.fulfill({json:{}});
+    const product=trendTarget(q.get("trend"),q.get("print"));
+    const chart=trendProjection(product,null,q.get("track"));
+    seen.push(q.get("track"));
+    return route.fulfill({status:chart ? 200 : 404,json:chart || {}});
+  });
+  await openDetail(page,{id:"tcgdex:en:ex8-5",externalIds:{tcgdex:"ex8-5",tcgplayer:84334},
+    cardState:"graded",name:"Claydol",set:"Deoxys",number:"5/107",year:2005,
+    grade:"10",gradeQualifier:"",gradingCompany:"PSA",price:null});
+  const chart=page.locator("#cardPriceHistory");
+  const canvas=chart.locator("#positionChart");
+  const focus=chart.locator("canvas + [role=status]");
+  await expect(canvas).toBeVisible();
+  await canvas.press("Home");
+  await expect(focus).toContainText(/26\.54.*May 24, 2017/);
+  await canvas.press("End");
+  await expect(focus).toContainText(/80\.00.*Jan 11, 2024/);
+  await expect(page.locator(".collection-price > strong")).not.toContainText(/26\.54|80\.00/);
+  await page.evaluate(()=>{fixtureApp.state.detailValuationContext.grade="9";fixtureApp.renderDetail();});
+  await expect(chart.locator(".single-sale-day")).toContainText(/Dec 24, 2019.*11\.50/);
+  await expect(canvas).toHaveCount(0);
+  expect(seen).toEqual(["PSA 10","PSA 9"]);
+});
+
 test("historic archive separates the 2017 promo sale from later premium-inclusive auctions", async ({page}) => {
   await page.clock.setFixedTime(new Date("2026-12-20T18:00:00Z"));
   await page.route("**/api/**",route=>route.fulfill({json:{}}));
