@@ -23586,6 +23586,7 @@ function clearCollectionFilters() {
   else renderCollection();
 }
 
+let appEventsBound = false;
 let sheetEventsBound = false;
 function bindSheetEvents() {
   if (sheetEventsBound) return;
@@ -23597,7 +23598,8 @@ function bindSheetEvents() {
       closeSheet({ fromHistory: true });
       return;
     }
-    if (!$("#authGate").hidden || firstScan.visible) return;
+    // Guest sheets also use browser history, before the private workspace mounts.
+    if (!appEventsBound || !$("#authGate").hidden || firstScan.visible) return;
     const route =
       event.state?.route ||
       (location.pathname === "/profile"
@@ -23614,6 +23616,8 @@ function bindSheetEvents() {
 }
 
 function bindEvents() {
+  if (appEventsBound) return;
+  appEventsBound = true;
   $("#otherAlertSettings")?.addEventListener("click", openNotificationPreferencesSheet);
   const secondarySettings = $("#profileCollectionTools");
   $("#withdrawPhotoResearch").addEventListener("click", openPhotoResearchWithdrawal);
@@ -23958,7 +23962,6 @@ function validateImage(file) {
   void showProcessing(file);
 }
 
-let appEventsBound = false;
 let pendingConfirmationEmail = "";
 
 function authMessage(message, error = false) {
@@ -25205,10 +25208,7 @@ async function applySession(session) {
     destroyPortfolioHistoryChart();
     return;
   }
-  if (!appEventsBound) {
-    bindEvents();
-    appEventsBound = true;
-  }
+  bindEvents();
   ensureProfileAccount();
   void loadGradingResearchConsent(supabase)
     .then((consent) => {
