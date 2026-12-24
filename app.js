@@ -23597,7 +23597,7 @@ function bindSheetEvents() {
       closeSheet({ fromHistory: true });
       return;
     }
-    if (!state.session || firstScan.visible) return;
+    if (!$("#authGate").hidden || firstScan.visible) return;
     const route =
       event.state?.route ||
       (location.pathname === "/profile"
