@@ -540,6 +540,7 @@ test("first scan keeps graded guest results separate from raw prices and saves t
   page,
 }) => {
   await setup(page, { signedOut: true });
+  await page.evaluate(() => localStorage.setItem("mica:first-scan:guest", "1"));
   await page.route("**/api/catalog?**", (r) =>
     r.fulfill({ json: { cards: [exactCard(confirmedPrinting())] } }),
   );
@@ -554,7 +555,7 @@ test("first scan keeps graded guest results separate from raw prices and saves t
     return r.fulfill({ status: 404, json: {} });
   });
   await page.locator("#tryCardSearch").click();
-  await practiceFirstScan(page, true);
+  await expect(page.locator("#firstScan")).toBeHidden();
   await page.locator("#publicCatalogType").selectOption("slab");
   await page.locator("#publicCatalogQuery").fill("Pikachu");
   await page.locator("#publicCatalogQuery").press("Enter");
@@ -569,6 +570,15 @@ test("first scan keeps graded guest results separate from raw prices and saves t
   await page.locator("#guestLabel").selectOption("Black Label");
   await page.getByRole("button", { name: "See card" }).click();
   await expect(page.locator(".fs-tag")).toHaveText("BGS Black Label 10");
+  await expect(page.locator("[data-first=explore]")).toHaveText("Explore catalog");
+  await page.locator("#firstScan").getByRole("button",{name:"Change match"}).click();
+  await expect(page.locator("#publicCatalogQuery")).toHaveValue("Pikachu");
+  await expect(page.locator("#appShell")).toBeHidden();
+  await card.getByText("View card").click();
+  await page.locator("#guestGrader").selectOption("BGS");
+  await page.locator("#guestGradeValue").fill("10");
+  await page.locator("#guestLabel").selectOption("Black Label");
+  await page.getByRole("button",{name:"See card"}).click();
   await expect(page.locator(".fs-market")).toContainText("No matching price history");
   expect(prices).toEqual([["BGS Black Label 10", "GET", false]]);
   await expect(page.locator(".fs-market a")).toHaveAttribute("href", /LH_Sold=1/);
