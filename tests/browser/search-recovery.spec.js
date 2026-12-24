@@ -670,6 +670,9 @@ test("public card search works before sign-in and preserves the selected card", 
   );
   await page.goto("/");
   await page.locator("#tryCardSearch").click();
+  await page.locator('[data-first=sample]').click();
+  await page.locator('[data-first=shutter]').click();
+  await page.locator('[data-first=explore]').click();
   await page.locator("#publicCatalogQuery").fill("Pikachu");
   await page
     .locator("#publicCatalogForm")

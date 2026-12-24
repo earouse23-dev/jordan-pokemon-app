@@ -290,56 +290,420 @@ async function initializeAccount(page, activeOwnerId) {
   );
 }
 
-test("first lookup survives email confirmation in another tab and saves one visible card", async ({page, context}) => {
+async function practiceFirstScan(page, guest = false) {
+  const screen = page.locator("#firstScan");
+  await expect(screen.getByRole("heading", { name: "What’s your card worth?" })).toBeVisible();
+  await expect(page.locator("#appShell")).toBeHidden();
+  await expect(page.locator("#authGate")).toBeHidden();
+  await expect(screen.locator(".fs-fan i").first()).toBeVisible();
+  await screen.getByRole("button", { name: "Try a sample card" }).click();
+  await expect(screen.locator(".fs-summit")).toBeVisible();
+  await screen.getByRole("button", { name: "Take photo" }).click();
+  await expect(screen.getByRole("heading", { name: "The Summit" })).toBeVisible();
+  await expect(screen.locator(".fs-price")).toHaveText("$125.00");
+  await expect(screen.locator(".fs-tag")).toHaveText("Practice card");
+  await expect(screen.getByText("Add to collection")).toHaveCount(0);
+  const slider = screen.getByRole("slider");
+  await slider.press("ArrowLeft");
+  await expect(screen.locator(".fs-price")).not.toHaveText("$125.00");
+  await slider.press("End");
+  await expect(screen.locator(".fs-price")).toHaveText("$125.00");
+  await screen.getByRole("button", { name: "1M", exact: true }).click();
+  await expect(screen.getByRole("button", { name: "1M", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  const action = screen.getByRole("button", { name: guest ? "Explore catalog" : "Explore Mica" });
+  expect((await action.boundingBox()).y).toBeGreaterThanOrEqual(
+    (await slider.boundingBox()).y + (await slider.boundingBox()).height,
+  );
+  await action.click();
+  await expect(screen).toBeHidden();
+}
+
+test("first scan starts after a guest choice, protects sample data and remembers a completed guest", async ({
+  page,
+}) => {
+  const outbound = [];
+  await setup(page, { signedOut: true });
+  await page.route("**/api/**", (route) => {
+    outbound.push(new URL(route.request().url()).pathname);
+    return route.abort();
+  });
+  await page.addInitScript(() => {
+    window.cameraOpened = false;
+  });
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: () => {
+          window.cameraOpened = true;
+          throw new Error("Unexpected camera");
+        },
+      },
+    }),
+  );
+  await expect(page.locator("#firstScan")).toBeHidden();
+  const start = page.getByRole("button", { name: "Continue as guest" });
+  await start.click();
+  await page.getByRole("button", { name: "Try a sample card" }).click();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("button", { name: "Back to sign in" }).click();
+  await start.click();
+  await practiceFirstScan(page, true);
+  await expect(page.locator("#publicCatalogQuery")).toBeVisible();
+  expect(outbound).toEqual([]);
+  expect(await page.evaluate(() => Boolean(window.cameraOpened))).toBe(false);
+  expect(await page.evaluate(() => sessionStorage.getItem("mica:public-card"))).toBeNull();
+  await page.locator("#publicCatalogBack").click();
+  await start.click();
+  await expect(page.locator("#publicCatalog")).toBeVisible();
+  await expect(page.locator("#firstScan")).toBeHidden();
+});
+
+test("first scan waits for a result, survives interruption, and never replays on a completed account", async ({
+  page,
+  browser,
+}) => {
+  const profiles = { [ownerId]: {}, [otherOwnerId]: {} };
+  const writes = [];
+  const fixture = {
+    signedOut: true,
+    accountProfiles: profiles,
+    onSupabase: async (route) => {
+      if (route.request().method() === "POST")
+        writes.push([new URL(route.request().url()).pathname, route.request().postDataJSON()]);
+      return false;
+    },
+  };
+  await setup(page, fixture);
+  await page.evaluate(() => localStorage.setItem("mica:first-scan:guest", "1"));
+  await initializeAccount(page, ownerId);
+  const first = page.locator("#firstScan");
+  await expect(first).toHaveAttribute("data-stage", "welcome");
+  await first.getByText("Try a sample card").click();
+  await initializeAccount(page, ownerId);
+  await expect(first).toHaveAttribute("data-stage", "practice");
+  expect(writes.filter(([path]) => path.endsWith("/profiles"))).toHaveLength(0);
+  await page.evaluate(async (url) => (await import(url)).applySession(null), appUrl);
+  await expect(first).toBeHidden();
+  await initializeAccount(page, ownerId);
+  await practiceFirstScan(page);
+  await expect(page.locator("#appShell")).toBeVisible();
+  await expect.poll(() => Boolean(profiles[ownerId].onboardingCompletedAt)).toBe(true);
+  expect(writes.filter(([path]) => path.endsWith("/profiles"))).toEqual([
+    ["/rest/v1/profiles", { id: ownerId, onboarding_completed_at: expect.any(String) }],
+  ]);
+  expect(writes.filter(([path]) => path.includes("collection_position"))).toHaveLength(0);
+  await initializeAccount(page, otherOwnerId);
+  await expect(first).toHaveAttribute("data-stage", "welcome");
+  const fresh = await browser.newContext({ baseURL: "http://127.0.0.1:4189", serviceWorkers: "block" });
+  try {
+    const returning = await fresh.newPage();
+    await setup(returning, fixture);
+    await initializeAccount(returning, ownerId);
+    await expect(returning.locator("#firstScan")).toBeHidden();
+    await expect(returning.locator("#appShell")).toBeVisible();
+    expect(writes.filter(([path]) => path.endsWith("/profiles"))).toHaveLength(1);
+  } finally {
+    await fresh.close();
+  }
+});
+
+test("first scan offers search and a camera-free sample when a guest denies access", async ({ page }) => {
+  await setup(page, { signedOut: true });
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: async () => {
+          throw new DOMException("Denied", "NotAllowedError");
+        },
+      },
+    }),
+  );
+  await page.getByRole("button", { name: "Continue as guest" }).click();
+  await page.getByRole("button", { name: "Scan my card" }).click();
+  await expect(page.locator("#deviceCameraHelp")).toContainText("Camera access is off");
+  await page.locator("#deviceCameraSearch").click();
+  await expect(page.locator("#publicCatalog")).toBeVisible();
+  await expect(page.locator("#appShell")).toBeHidden();
+  await page.locator("#publicCatalogBack").click();
+  await page.getByRole("button", { name: "Scan my card" }).click();
+  await page.locator("#deviceCameraHelp").getByText("Try a sample card").click();
+  await expect(page.locator("#bottomSheet")).toBeHidden();
+  await expect(page.locator("#firstScan")).toHaveAttribute("data-stage", "practice");
+});
+
+test("first scan lets a signed-in member correct a match and add the real card", async ({ page }) => {
+  const profiles = { [ownerId]: {} };
+  await setup(page, { signedOut: true, accountProfiles: profiles });
+  await page.route("**/api/catalog?**", (route) => route.fulfill({ json: { cards: [exactCard()] } }));
+  await initializeAccount(page, ownerId);
+  await page.getByRole("button", { name: "Scan my card" }).click();
+  await page.locator("#deviceCameraSearch").click();
+  await page.locator("#catalogQuery").fill("Pikachu");
+  await page.locator("[data-catalog-id]").first().click();
+  await expect(page.locator("#firstScan")).toBeHidden();
+  await expect(page.locator("#detailContent h1")).toContainText("Pikachu");
+  await expect.poll(() => Boolean(profiles[ownerId].onboardingCompletedAt)).toBe(true);
+  await page.getByRole("button", { name: "Change match" }).click();
+  await page.locator("[data-catalog-id]").first().click();
+  await page.locator("#addLibraryButton").click();
+  await expect(page.locator("#positionForm")).toBeVisible();
+});
+
+test("first scan recovers from a profile outage without skipping a new account", async ({ page }) => {
+  const profiles = { [ownerId]: {} };
+  let failed = true;
+  await setup(page, {
+    signedOut: true,
+    accountProfiles: profiles,
+    onSupabase: async (route) => {
+      if (failed && new URL(route.request().url()).pathname.endsWith("/profiles")) {
+        await route.fulfill({ status: 403, json: { message: "profile unavailable" } });
+        return true;
+      }
+      return false;
+    },
+  });
+  await initializeAccount(page, ownerId);
+  await expect(page.locator("#appShell")).toBeHidden();
+  const screen = page.locator("#firstScan");
+  await expect(screen.getByText("Try again")).toBeVisible();
+  failed = false;
+  await screen.getByText("Try again").click();
+  await expect(screen).toHaveAttribute("data-stage", "welcome");
+  expect(profiles[ownerId].onboardingCompletedAt).toBeUndefined();
+  await practiceFirstScan(page);
+  await expect.poll(() => Boolean(profiles[ownerId].onboardingCompletedAt)).toBe(true);
+});
+
+test("first scan retries only the current owner's interrupted completion and respects existing inventories", async ({
+  page,
+  context,
+}) => {
+  const profiles = { [ownerId]: {}, [otherOwnerId]: {} };
+  const writes = [];
+  const fixture = {
+    signedOut: true,
+    accountProfiles: profiles,
+    onSupabase: async (route) => {
+      const req = route.request(),
+        path = new URL(req.url()).pathname;
+      if (path.endsWith("/profiles") && req.method() === "POST") {
+        writes.push(req.postDataJSON().id);
+        if (writes.length === 1) {
+          await route.fulfill({ status: 403, json: { message: "try again" } });
+          return true;
+        }
+      }
+      if (path.endsWith("/collection_items") && req.url().includes(otherOwnerId)) {
+        await route.fulfill({
+          json: [
+            {
+              id: "77777777-7777-4777-8777-777777777777",
+              user_id: otherOwnerId,
+              identity_snapshot: exactCard(),
+              quantity: 1,
+              status: "owned",
+              card_state: "raw",
+              currency: "USD",
+            },
+          ],
+        });
+        return true;
+      }
+      return false;
+    },
+  };
+  await setup(page, fixture);
+  await initializeAccount(page, ownerId);
+  await practiceFirstScan(page);
+  await expect.poll(() => writes.length).toBe(1);
+  await initializeAccount(page, otherOwnerId);
+  await expect(page.locator("#firstScan")).toBeHidden();
+  await expect.poll(() => writes.length).toBe(2);
+  const retry = await context.newPage();
+  await setup(retry, fixture);
+  await initializeAccount(retry, ownerId);
+  await expect(retry.locator("#firstScan")).toBeHidden();
+  await expect.poll(() => Boolean(profiles[ownerId].onboardingCompletedAt)).toBe(true);
+  expect(writes).toEqual([ownerId, otherOwnerId, ownerId]);
+  await expect
+    .poll(() => retry.evaluate((id) => localStorage.getItem("mica:first-scan:pending:" + id), ownerId))
+    .toBeNull();
+});
+
+test("first scan keeps graded guest results separate from raw prices and saves the chosen label", async ({
+  page,
+}) => {
+  await setup(page, { signedOut: true });
+  await page.route("**/api/catalog?**", (r) =>
+    r.fulfill({ json: { cards: [exactCard(confirmedPrinting())] } }),
+  );
+  const prices = [];
+  await page.route("**/api/market-sales?**", (r) => {
+    const request = r.request();
+    prices.push([
+      new URL(request.url()).searchParams.get("track"),
+      request.method(),
+      !!request.headers().authorization,
+    ]);
+    return r.fulfill({ status: 404, json: {} });
+  });
+  await page.locator("#tryCardSearch").click();
+  await practiceFirstScan(page, true);
+  await page.locator("#publicCatalogType").selectOption("slab");
+  await page.locator("#publicCatalogQuery").fill("Pikachu");
+  await page.locator("#publicCatalogQuery").press("Enter");
+  const card = page.locator(".public-card").first();
+  await card.getByText("View card").click();
+  await page.locator("#guestGrader").selectOption("BGS");
+  await page.locator("#guestGradeValue").fill("10.0");
+  await expect(page.locator("#guestLabel")).toBeVisible();
+  await page.getByRole("button", { name: "See card" }).click();
+  await expect(page.locator("#guestGrade")).toBeVisible();
+  expect(prices).toEqual([]);
+  await page.locator("#guestLabel").selectOption("Black Label");
+  await page.getByRole("button", { name: "See card" }).click();
+  await expect(page.locator(".fs-tag")).toHaveText("BGS Black Label 10");
+  await expect(page.locator(".fs-market")).toContainText("No matching price history");
+  expect(prices).toEqual([["BGS Black Label 10", "GET", false]]);
+  await expect(page.locator(".fs-market a")).toHaveAttribute("href", /LH_Sold=1/);
+  await page.locator("[data-first=save]").click();
+  const selection = await page.evaluate(() => JSON.parse(sessionStorage.getItem("mica:public-card")));
+  expect(selection.prefill).toEqual({
+    cardState: "graded",
+    grader: "BGS",
+    grade: "10",
+    gradeQualifier: "Black Label",
+  });
+  expect(selection.card.name).toBe("Pikachu");
+  expect(JSON.stringify(selection)).not.toMatch(/data:image|blob:/);
+});
+
+test("first scan cancels local photo work, offers a retry and lets guests search without an upload", async ({
+  page,
+}) => {
+  await setup(page, { signedOut: true });
+  const network = [];
+  await page.route("**/api/**", (route) => {
+    network.push(new URL(route.request().url()).pathname);
+    return route.abort();
+  });
+  await page.locator("#tryCardSearch").click();
+  const payload = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 820;
+    canvas.height = 1150;
+    const g = canvas.getContext("2d");
+    g.fillStyle = "#fff";
+    g.fillRect(0, 0, 820, 1150);
+    return canvas.toDataURL().split(",")[1];
+  });
+  const file = { name: "empty.png", mimeType: "image/png", buffer: Buffer.from(payload, "base64") };
+  await page.locator("#firstPhoto").setInputFiles(file);
+  await page.locator("[data-first=welcome]").click();
+  await expect(page.locator("#firstScan")).toHaveAttribute("data-stage", "welcome");
+  await page.locator("#firstPhoto").setInputFiles(file);
+  await expect(page.locator("#firstScan")).toHaveAttribute("data-stage", "fallback", { timeout: 17000 });
+  await expect(page.locator("#firstScan img")).toHaveAttribute("src", /^blob:/);
+  await page.locator("[data-first=search]").click();
+  await expect(page.locator("#publicCatalog")).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("mica:first-scan:guest"))).toBeNull();
+  expect(network).toEqual([]);
+});
+
+test("first lookup survives email confirmation in another tab and saves one visible card", async ({
+  page,
+  context,
+}) => {
   const copyId = "77777777-7777-4777-8777-777777777777";
   const writes = [];
   let markerWrites = 0;
   const fixture = {
     signedOut: true,
     accountProfiles: { [ownerId]: {} },
-    onSupabase: async route => {
+    onSupabase: async (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path.endsWith("/profiles") && route.request().method() === "POST") {
         markerWrites++;
-        expect(Object.keys(route.request().postDataJSON()).sort()).toEqual(["id", "onboarding_completed_at"]);
-        await route.fulfill({status: 403, contentType: "application/json", body: '{"message":"marker unavailable"}'});
+        expect(Object.keys(route.request().postDataJSON()).sort()).toEqual([
+          "id",
+          "onboarding_completed_at",
+        ]);
+        await route.fulfill({
+          status: 403,
+          contentType: "application/json",
+          body: '{"message":"marker unavailable"}',
+        });
       } else if (path.endsWith("/rpc/create_collection_position")) {
         writes.push(route.request().postDataJSON());
-        await route.fulfill({json: copyId});
+        await route.fulfill({ json: copyId });
       } else if (path.endsWith("/collection_items") && writes.length) {
-        await route.fulfill({json: [{id: copyId, user_id: ownerId, identity_snapshot: writes[0].p_identity, quantity: 1, status: "owned", card_state: "raw", currency: "USD"}]});
+        await route.fulfill({
+          json: [
+            {
+              id: copyId,
+              user_id: ownerId,
+              identity_snapshot: writes[0].p_identity,
+              quantity: 1,
+              status: "owned",
+              card_state: "raw",
+              currency: "USD",
+            },
+          ],
+        });
       } else if (path.endsWith("/signup")) {
-        await route.fulfill({json: {id: ownerId, email: "fixture@example.test"}});
+        await route.fulfill({ json: { id: ownerId, email: "fixture@example.test" } });
       } else return false;
       return true;
     },
   };
   await setup(page, fixture);
-  await page.route("**/api/catalog?**", route => route.fulfill({json: {cards: [exactCard()]}}));
-  await page.getByRole("button", {name: "Look up your first card"}).click();
+  await page.route("**/api/catalog?**", (route) => route.fulfill({ json: { cards: [exactCard()] } }));
+  await page.getByRole("button", { name: "Continue as guest" }).click();
+  await practiceFirstScan(page, true);
   await page.locator("#publicCatalogQuery").fill("Pikachu");
   await page.locator("#publicCatalogQuery").press("Enter");
-  await page.locator(".public-card").filter({hasText:"Reverse Holo"}).getByRole("button", {name:"Save to my collection"}).click();
+  await page
+    .locator(".public-card")
+    .filter({ hasText: "Reverse Holo" })
+    .getByRole("button", { name: "Save to my collection" })
+    .click();
   await page.locator("#passwordSignUp").click();
   await page.locator("#authEmail").fill("fixture@example.test");
   await page.locator("#authPassword").fill("fixture-only-password");
   await page.locator("#passwordSignIn").click();
   await expect(page.locator("#authMessage")).toContainText("Check your email");
   const otherKey = await page.evaluate(async () => {
-    const recipient = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("second@example.test"))), byte => byte.toString(16).padStart(2,"0")).join("");
+    const recipient = Array.from(
+      new Uint8Array(
+        await crypto.subtle.digest("SHA-256", new TextEncoder().encode("second@example.test")),
+      ),
+      (byte) => byte.toString(16).padStart(2, "0"),
+    ).join("");
     const key = "mica:public-card:" + recipient;
-    localStorage.setItem(key, JSON.stringify({recipient,card:{name:"Second collector’s card"},savedAt:Date.now()}));
+    localStorage.setItem(
+      key,
+      JSON.stringify({ recipient, card: { name: "Second collector’s card" }, savedAt: Date.now() }),
+    );
     return key;
   });
   const other = await context.newPage();
   await setup(other, fixture);
-  await other.evaluate(async ({url,id}) => {
-    const app = await import(url);
-    const user = { id, email: "other@example.test" };
-    app.testSupabase.auth.getUser = async () => ({data:{user}});
-    await app.applySession({user});
-  }, {url:appUrl, id:otherOwnerId});
-  await expect(other.getByRole("button", {name: "Scan your first card"})).toBeVisible();
+  await other.evaluate(
+    async ({ url, id }) => {
+      const app = await import(url);
+      const user = { id, email: "other@example.test" };
+      app.testSupabase.auth.getUser = async () => ({ data: { user } });
+      await app.applySession({ user });
+    },
+    { url: appUrl, id: otherOwnerId },
+  );
+  await expect(other.locator("#firstScan h1")).toHaveText("What’s your card worth?");
   await expect(other.locator("#onboardingDialog, #positionForm")).toHaveCount(0);
   await other.close();
   const confirmed = await context.newPage();
@@ -347,17 +711,25 @@ test("first lookup survives email confirmation in another tab and saves one visi
   await initializeAccount(confirmed, ownerId);
   await expect(confirmed.locator("#positionForm")).toBeVisible();
   expect(writes).toHaveLength(0);
-  await confirmed.locator("#positionState").selectOption("raw");
-  await confirmed.getByRole("button", {name:"Add card", exact:true}).filter({visible:true}).last().click();
+  await expect(confirmed.locator("#positionState")).toHaveValue("raw");
+  await expect(confirmed.locator("#positionDate")).toHaveValue("");
+  await confirmed.getByRole("button", { name: "Save card", exact: true }).click();
+  await expect(confirmed.locator("#firstScan h1")).toHaveText("Pikachu added");
+  expect(writes[0].p_identity.acquisitionDateKnown).toBe(false);
+  await confirmed.getByRole("button", { name: "View collection" }).click();
   await expect(confirmed.locator("#firstSaveReceipt")).toHaveText("Pikachu added.");
   await expect(confirmed.locator(".ledger-row").first()).toContainText("Pikachu");
   expect(writes).toHaveLength(1);
   expect(writes[0].p_identity.acquisitionCostKnown).toBe(false);
-  expect(markerWrites).toBe(2);
-  await confirmed.getByRole("button", {name:"Scan another"}).click();
+  expect(markerWrites).toBe(1);
+  await confirmed.getByRole("button", { name: "Scan another" }).click();
   await expect(confirmed.locator("#deviceCameraSearch")).toBeVisible();
   await expect(confirmed.locator("#deviceCameraUpload")).toBeAttached();
-  expect(await confirmed.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("mica:public-card")))).toEqual([otherKey]);
+  expect(
+    await confirmed.evaluate(() =>
+      Object.keys(localStorage).filter((key) => key.startsWith("mica:public-card")),
+    ),
+  ).toEqual([otherKey]);
 });
 
 async function openCard(page, card = exactCard(), preferOwned = false) {

@@ -60,6 +60,7 @@ const changes = [
   "assets/mica-foothills.svg",
   "assets/mica-valley.svg",
   "assets/ocr/README.md",
+  "lib/first-scan.js",
   "lib/card-ocr.js",
   "lib/cloud-scan.js",
   "lib/psa-label.js",

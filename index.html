@@ -42,10 +42,6 @@
           <span class="wordmark-gem" aria-hidden="true"><i></i></span
           ><span>Mica</span>
         </div>
-        <div id="welcomeLookup">
-          <p>Explore the card catalog before you sign in.</p>
-          <button class="primary" type="button" id="tryCardSearch">Look up your first card <span aria-hidden="true">→</span></button>
-        </div>
         <h1 id="authTitle">Sign in to Mica</h1>
         <p id="authDescription">
           Save cards and track their value.
@@ -100,6 +96,9 @@
             Create account
           </button>
         </form>
+        <div id="welcomeLookup" class="returning-lookup">
+          <button class="primary" type="button" id="tryCardSearch">Continue as guest</button>
+        </div>
         <p class="auth-legal-copy" id="authLegalCopy" hidden>
           By creating an account, you agree to Mica’s
           <button type="button" data-auth-legal="terms">Terms</button> and
@@ -125,11 +124,16 @@
       </div>
       <section id="publicCatalog" class="public-catalog" hidden aria-labelledby="publicCatalogTitle">
         <button type="button" class="secondary" id="publicCatalogBack">Back to sign in</button>
+        <div class="guest-tools">
+          <button class="primary" type="button" id="publicCatalogScan">Scan a card</button>
+          <button class="secondary" type="button" id="publicCatalogSample" hidden>Try a sample card</button>
+        </div>
         <h1 id="publicCatalogTitle">Find your cards</h1>
         <form id="publicCatalogForm" class="form-grid">
           <div class="field full"><label for="publicCatalogQuery">Card name or number</label><input id="publicCatalogQuery" type="search" placeholder="Pikachu 58/102" minlength="2" maxlength="80" required></div>
           <div class="field"><label for="publicCatalogLanguage">Language</label><select id="publicCatalogLanguage"><option value="en">English</option><option value="ja">Japanese</option><option value="de">German</option><option value="fr">French</option><option value="es">Spanish</option><option value="it">Italian</option><option value="pt">Portuguese</option><option value="zh-tw">Traditional Chinese</option><option value="id">Indonesian</option><option value="th">Thai</option></select></div>
           <div class="field"><label for="publicCatalogSet">Set name · optional</label><input id="publicCatalogSet" type="search" placeholder="All sets"></div>
+          <div class="field"><label for="publicCatalogType">Card type</label><select id="publicCatalogType"><option value="raw">Raw card</option><option value="slab">Graded slab</option></select></div>
           <button class="primary" type="submit">Search cards</button>
         </form>
         <p id="publicCatalogStatus" role="status" aria-live="polite"></p>
@@ -1412,6 +1416,7 @@
       </div>
     </div>
 
+    <main id="firstScan" aria-label="Your first card" hidden></main>
     <div class="sheet-backdrop" id="sheetBackdrop" hidden></div>
     <section
       class="bottom-sheet"

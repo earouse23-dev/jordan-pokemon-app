@@ -28,6 +28,7 @@ const files = [
   "lib/collection-organization.js",
   "lib/core.js",
   "lib/domain.js",
+  "lib/first-scan.js",
   "lib/env.js",
   "lib/gateway-models.js",
   "lib/grading-pilot-api.js",

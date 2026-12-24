@@ -278,6 +278,9 @@ test("CLIENT-05I form saves to disposable database and fresh browser login reope
     await page.locator("#authPassword").fill(password);
     await page.locator("#passwordAuthForm button[type=submit]").click();
     await expect(page.locator("#authGate")).toBeHidden();
+    await page.locator('[data-first=sample]').click();
+    await page.locator('[data-first=shutter]').click();
+    await page.locator('[data-first=explore]').click();
     await expect.poll(() => page.evaluate(async (url) => Boolean((await import(url)).state.profile?.onboardingCompletedAt), appUrl)).toBe(true);
     await expect(page.locator("#onboardingDialog")).toHaveCount(0);
     const card = normalizeTcgdexCard(

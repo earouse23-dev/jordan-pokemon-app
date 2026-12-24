@@ -1,3 +1,4 @@
+import { createFirstScan } from "./lib/first-scan.js";
 import { SCAN_PERMISSION, cloudPermission, withoutPhotoMetadata } from "./lib/cloud-scan.js";
 import { marketBucket, matchingMarketSales, combineSaleHistory, marketName, marketReferenceKey, matchingReferences, guidePrintings, productGuideHistory, editionGuideHistory, matchedGuideTracks, matchedRawStart, trendLabel, matchedTrend, matchingCalendar, saleCalendar, studyDays, fieldSales, historicalSales, historyWithStudy } from "./lib/market-sales.js";
 import rawStudy from "./lib/raw-field-sales.json" with { type: "json" };
@@ -4564,6 +4565,16 @@ const historyChartCursor = {
     chart.$cursorEvents = events;
     chart.$cursorStatus = status;
     const { signal } = events;
+    if (firstResult && canvas.id === "positionChart" && canvas.closest(".chart-wrap")) {
+      const hint = document.createElement("p");
+      hint.className = "first-history-hint";
+      hint.textContent = "Drag to see past prices.";
+      canvas.closest(".chart-wrap").after(hint);
+      chart.$firstHint = hint;
+      const done = () => hint.remove();
+      canvas.addEventListener("pointerdown", done, {once:true,signal});
+      canvas.addEventListener("keydown", done, {once:true,signal});
+    }
     canvas.addEventListener("keydown", inspect, { signal });
     canvas.addEventListener("blur", dismiss, { signal });
     document.addEventListener("pointerdown", dismiss, { capture: true, signal });
@@ -4572,6 +4583,7 @@ const historyChartCursor = {
   afterDestroy(chart) {
     chart.$cursorEvents?.abort();
     chart.$cursorStatus?.remove();
+    chart.$firstHint?.remove();
   },
   afterDatasetsDraw(chart) {
     const active = chart.tooltip?.getActiveElements?.() || [];
@@ -6381,6 +6393,7 @@ function rememberDetailOrigin(origin) {
 }
 
 function routeTo(route, options = {}) {
+  if (route !== "detail") firstResult = false;
   if (route !== "scan" && route !== "detail") pendingVisionSearch = null;
   if (state.route === "collection") saveCollectionViewState();
   if (route === "insights") {
@@ -9883,6 +9896,11 @@ function openAnotherPhysicalCopy(item) {
 
 function openCardDetail(card, preferOwned = false, initialContext = null, scanDraft = null, origin = null) {
   if (!card) return;
+  if (firstScan.member && !preferOwned) {
+    firstResult = true;
+    firstScan.hide();
+    completeFirstScan(false);
+  }
   clearDetailFx();
   state.detailScanDraft = scanDraft;
   // Catalog research stays a catalog profile. Collection entry points opt in
@@ -11637,7 +11655,9 @@ function renderDetail() {
   const favorite =
     owned &&
     (item.tags || []).some((tag) => String(tag).toLowerCase() === "favorites");
-  const primaryActions = owned
+  const primaryActions = firstResult && !owned
+    ? '<div class="detail-sticky-action scan-add-action"><button id="addLibraryButton" type="button">Add to collection</button></div>'
+    : owned
     ? `<div class="owned-actions"><button class="favorite-heart${favorite ? " selected" : ""}" id="favoriteCopyButton" type="button" aria-pressed="${String(favorite)}" aria-label="${favorite ? "Remove from favorites" : "Add to favorites"}">${favoriteIcon}</button><button id="editCopyButton" type="button">Edit</button><button id="duplicateCopyButton" type="button">Add copy</button></div>`
     : state.detailScanDraft ? `<div class="detail-sticky-action scan-add-action"><button id="addLibraryButton" type="button">${sealed ? "Add product" : "Add card"}</button></div>` : `<div class="detail-sticky-action split"><button class="secondary" id="watchCardButton" type="button">${watched ? "Edit watch" : sealed ? "Watch product" : "Watch card"}</button><button id="addLibraryButton" type="button">Add card</button></div>`;
   const holding = !owned ? "" : physicalCopy
@@ -11814,7 +11834,7 @@ function renderDetail() {
   const results = collectionCard ? `<div class="collection-results">
     ${returnForCard(quote)}${population}</div>` : "";
   $("#detailContent").innerHTML =
-    `<div class="detail-navigation"><button class="detail-back" id="detailBack" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg><span>${backLabel}</span></button>${photo || physicalCopy ? '<button type="button" class="detail-back" id="scanNextFromResult"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M3 12h18"/></svg><span>Scan next</span></button>' : ""}${primaryActions}</div>
+    `<div class="detail-navigation"><button class="detail-back" id="detailBack" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg><span>${firstResult ? "Explore Mica" : backLabel}</span></button>${firstResult ? '<button type="button" class="detail-back" id="firstChangeMatch">Change match</button>' : photo || physicalCopy ? '<button type="button" class="detail-back" id="scanNextFromResult"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3M3 12h18"/></svg><span>Scan next</span></button>' : ""}${primaryActions}</div>
     <div class="detail-identity"><div class="detail-image"><img${privatePhoto ? " data-private-photo" : ""} ${photo ? "" : `src="${esc(privatePhoto || cover.image)}"`} data-fallback="${esc(cover.thumb)}" alt="${esc(item.name)} from ${esc(item.set)}"><span aria-hidden="true">Image unavailable</span><button type="button" id="inspectArtwork" aria-label="Enlarge card image" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></button></div><div class="detail-identity-content"><p class="eyebrow">${esc(sealed ? "Unopened product" : item.rarity || "Pokémon card")}</p><div class="detail-title-block"><h1 id="detailTitle">${titleMarkup}</h1><button class="detail-copy-title" id="copyCardTitle" type="button" aria-label="Copy full card title"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg><span class="sr-only" aria-live="polite">Copy title</span></button>${comparison}</div>${sealed ? `<p class="detail-set">${esc(item.set || "Set unknown")}</p>` : ""}${copyNavigation}${priceMarkup}${results}</div></div>
     <section class="detail-section detail-chart"${confirmWatch ? " hidden" : ""}>
       ${productReference ? `<div role="group" aria-label="Price history source" class="history-source">
@@ -12038,8 +12058,9 @@ function renderDetail() {
     tool.open = openTools.has(tool.dataset.detailTool);
   });
   $("#scanNextFromResult")?.addEventListener("click", () => void openAutoCapture());
+  $("#firstChangeMatch")?.addEventListener("click", () => openManualSearch({initialQuery:item.name,initialLanguage:item.language,scanOptions:state.detailScanDraft?.options}));
   $("#detailBack").addEventListener("click", () =>
-    state.detailCanPop
+    firstResult ? routeTo("dashboard", {history:"replace"}) : state.detailCanPop
       ? history.back()
       : routeTo(state.detailReturnRoute || (owned ? "collection" : "scan")),
   );
@@ -12154,6 +12175,7 @@ function renderDetail() {
       return;
     }
     openPositionSheet(baseItem, {
+      firstVisit: firstResult,
       exactSelection: true,
       profileIntent: true,
       prefill: {
@@ -13204,6 +13226,7 @@ async function saveCardAddDraft(
       receipt.textContent = `${card.name} added.`;
       receipt.hidden = false;
       $("#firstScanAnother").hidden = false;
+      if (draft.firstVisit) firstScan.saved(card, input, scanPreviewPhoto(draft));
     };
     if (photoPending || refreshPending) {
       draft.afterRefresh = showFirstCard;
@@ -13307,7 +13330,7 @@ export function openPositionSheet(card, options = {}) {
   const initialState = prefill.cardState === "graded" ? "graded" : prefill.cardState === "raw" || options.visionAnalysis?.mode === "grade" ? "raw" : "graded";
   const initialQuantity = Number(prefill.quantity) > 0 ? prefill.quantity : 1;
   const initialDate =
-    prefill.acquisitionDateKnown === false ? "" : prefill.transactionDate || today;
+    prefill.acquisitionDateKnown === false ? "" : prefill.transactionDate || (options.firstVisit ? "" : today);
   const initialTotal = prefill.totalAcquisitionCost ?? "";
   const idempotencyKey = options.idempotencyKey || crypto.randomUUID();
   const previewPhoto = scanPreviewPhoto(options);
@@ -13331,6 +13354,14 @@ export function openPositionSheet(card, options = {}) {
     <div class="sheet-actions"><button class="secondary" type="button" id="positionCancel">Cancel</button><button class="primary" type="submit">Add card</button></div></form>`);
   if (previewPhoto) $("#sheetContent .position-photo").src = previewPhoto;
   const form = $("#positionForm");
+  if (options.firstVisit) {
+    $("#sheetTitle").textContent = "Save your first card";
+    form.querySelector("button[type=submit]").textContent = "Save card";
+    for (const id of ["positionTotalCost","positionDate"]) {
+      const label = form.querySelector(`label[for="${id}"]`);
+      label.insertAdjacentHTML("beforeend",' <span class="optional-label">Optional</span>');
+    }
+  }
   // Purchase facts lead; existing identity controls remain editable and submit unchanged.
   const grid = form.querySelector(".form-grid");
   const purchaseDetails = $("#positionPurchaseDetails");
@@ -13567,6 +13598,7 @@ export function openPositionSheet(card, options = {}) {
     const draft = {
       card,
       input,
+      firstVisit: options.firstVisit,
       queueEntryKey: options.queueEntryKey,
       queueOwner: options.queueOwner,
       acquisitionCostKnown,
@@ -14375,6 +14407,26 @@ function openPrintingConfirmationSheet(item) {
   const questions = { printingFinish: "Which finish is this?", printingEdition: "Which edition is this?", printingPromo: "Which promo marking is on the card?", printingQualifier: "Which qualifier is on the slab?" };
   const title = scan && needsChoice.length ? questions[needsChoice[0].id] : "Confirm card version";
   openSheet(`<div class="sheet-heading"><div><h2 id="sheetTitle">${title}</h2><p>${esc(item.name)} · ${esc(item.set)} · ${esc(item.number)}</p></div><button class="sheet-close" aria-label="Close">×</button></div><form id="confirmPrintingForm"><p>${copy}</p><div class="form-grid">${needsChoice.map(choices).join("")}${known}<p class="form-error" id="printingError" role="alert"></p></div><div class="sheet-actions"><button class="secondary" type="button" id="printingCancel">Cancel</button><button class="primary" type="submit">Confirm version</button></div></form>`);
+  if (firstResult && scan && needsChoice.length) {
+    const hint = $("#confirmPrintingForm p");
+    if (scanPreviewPhoto(scan.options)) {
+      const preview = document.createElement("img");
+      preview.src = scan.options.photoDataUrl;
+      preview.alt = "Your scan";
+      preview.className = "first-printing-preview";
+      hint.before(preview);
+    }
+    if (!conflicts.length && needsChoice[0].id === "printingEdition" &&
+        item.set === "Base Set" && item.language === "en") {
+      hint.textContent = "Check for a 1st Edition stamp below the artwork. If there’s no stamp, look for a shadow along the right edge of the artwork.";
+    }
+    const change = document.createElement("button");
+    change.type = "button";
+    change.className = "secondary";
+    change.textContent = "Change match";
+    change.onclick = () => { closeSheet({discardHistory:true}); $("#firstChangeMatch")?.click(); };
+    $("#confirmPrintingForm .form-grid").after(change);
+  }
   if (focusMissing && needsChoice.length) document.getElementById(needsChoice[0].id)?.focus();
   $("#printingCancel").addEventListener("click", closeSheet);
   $("#confirmPrintingForm").addEventListener("submit", async event => {
@@ -14809,6 +14861,8 @@ function openSheet(content, trigger = document.activeElement) {
   }
   $("#bottomSheet").scrollTop = 0;
   $("#sheetContent").scrollTop = 0;
+  $("#firstScan").inert = true;
+  $("#authGate").inert = true;
   $("#sheetBackdrop").hidden = false;
   $("#bottomSheet").hidden = false;
   $("#appShell").inert = true;
@@ -14836,6 +14890,8 @@ function closeSheet(options = {}) {
   if ($("#bottomSheet").dataset.lockClose === "true" && !options.force) return;
   const sensitive = $("#bottomSheet").dataset.sensitive === "true";
   restoreSecondaryPanel?.();
+  $("#firstScan").inert = false;
+  $("#authGate").inert = false;
   $("#sheetBackdrop").hidden = true;
   $("#bottomSheet").hidden = true;
   document.body.style.overflow = "";
@@ -14849,7 +14905,7 @@ function closeSheet(options = {}) {
     history.replaceState(
       { route: state.route },
       "",
-      state.route === "collection"
+      !state.session || state.route === "collection"
         ? `${location.pathname}${location.search}`
         : `#${state.route}`,
     );
@@ -15143,6 +15199,17 @@ function showCameraRecovery(help, retry, error) {
   </div>`;
   // Reuse the real retry button and its existing stream cleanup.
   help.firstElementChild.append(retry);
+  if (firstScan.visible) {
+    const sample = document.createElement("button");
+    sample.type = "button";
+    sample.className = "fs-recovery";
+    sample.textContent = "Try a sample card";
+    sample.onclick = () => {
+      closeSheet({discardHistory:true});
+      firstScan.practice();
+    };
+    help.firstElementChild.append(sample);
+  }
 }
 
 async function openDeviceCamera({
@@ -15247,6 +15314,7 @@ async function openDeviceCamera({
     search.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><span>Search</span>';
     search.addEventListener("click", () => {
       closeSheet({ discardHistory: true });
+      if (!ownerId) return showGuestCatalog();
       openManualSearch({ returnToCamera: () => {
         if (accountRequestIsCurrent(ownerId, loadVersion))
           void openDeviceCamera({ kind, automatic, onPhoto, captureRequest, experience, stepIndex, stepTotal, gradingMode, reportId });
@@ -15306,7 +15374,7 @@ async function openDeviceCamera({
     (!nativeBuild || nativeAppActive) &&
     $("#bottomSheet").dataset.cameraOperation === operationId &&
     !$("#bottomSheet").hidden &&
-    (ownerId ? accountRequestIsCurrent(ownerId, loadVersion) : true);
+    (ownerId ? accountRequestIsCurrent(ownerId, loadVersion) : !state.session && firstScan.visible);
 
   const clearMonitor = () => {
     if (activeCameraTimer) clearInterval(activeCameraTimer);
@@ -16157,8 +16225,10 @@ async function openDeviceCamera({
     status.textContent =
       "This browser does not support a live in-app camera. Choose a saved photo instead.";
     help.hidden = false;
-    help.textContent =
-      "Try the latest Safari, Chrome, or Edge on an HTTPS connection.";
+    if (experience === "intake" && firstScan.visible) {
+      showCameraRecovery(help,retryButton,{name:"NotFoundError"});
+      retryButton.hidden = true;
+    } else help.textContent = "Try the latest Safari, Chrome, or Edge on an HTTPS connection.";
     logIngestionEvent({
       sessionId: operationId,
       channel: "camera",
@@ -17754,6 +17824,10 @@ function openScannedCardDetail(card, options) {
 function openVisionSearchFallback(query = "", language = "en", options = null) {
   pendingVisionSearch = options ? { ownerId: state.session?.user?.id, loadVersion: sessionLoadVersion, options } : null;
   closeSheet({ discardHistory: true, force: true });
+  if (firstScan.member) {
+    pendingVisionSearch = null;
+    return openManualSearch({initialQuery:query, initialLanguage:visionLanguage(language),scanOptions:options});
+  }
   routeTo("scan", { focus: false });
   const input = $("#quickCardSearch");
   $("#quickSearchLanguage").value = visionLanguage(language);
@@ -19261,7 +19335,7 @@ function beginCatalogPage(root, firstNewIndex) {
   };
 }
 
-function openManualSearch({ returnToCamera = null } = {}) {
+function openManualSearch({ returnToCamera = null, initialQuery, initialLanguage, scanOptions } = {}) {
   openSheet(
     `<div class="sheet-heading"><div><h2 id="sheetTitle">Find a card</h2></div><button class="sheet-close" aria-label="Close">×</button></div><div class="form-grid"><label class="search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg><input id="catalogQuery" type="search" placeholder="Charizard 4/102" aria-label="Search by card name and bottom number"></label><div class="field"><label for="catalogLanguage">Language on the card</label><select id="catalogLanguage"><option value="en">English</option><option value="ja">Japanese</option><option value="fr">French</option><option value="de">German</option><option value="es">Spanish</option><option value="it">Italian</option><option value="pt">Portuguese</option><option value="zh-tw">Traditional Chinese</option><option value="id">Indonesian</option><option value="th">Thai</option></select></div><div class="field full"><label for="catalogSet">Set name · optional</label><input id="catalogSet" type="search" placeholder="All sets"></div></div><div class="manual-results" id="manualResults" aria-live="polite"><div class="unavailable-panel">Type at least two characters to search.</div></div>`,
   );
@@ -19280,8 +19354,8 @@ function openManualSearch({ returnToCamera = null } = {}) {
   }
   const language = $("#catalogLanguage");
   const resultsNode = $("#manualResults");
-  input.value = $("#quickCardSearch")?.value || "";
-  language.value = $("#quickSearchLanguage")?.value || "en";
+  input.value = initialQuery ?? $("#quickCardSearch")?.value ?? "";
+  language.value = initialLanguage ?? $("#quickSearchLanguage")?.value ?? "en";
   let timer;
   let requestId = 0;
   let allResults = [];
@@ -19333,7 +19407,8 @@ function openManualSearch({ returnToCamera = null } = {}) {
       button.addEventListener("click", () => {
         const card = visible[index];
         closeSheet({ discardHistory: true });
-        openCardDetail(card);
+        if (scanOptions) openScannedCardDetail(card,scanOptions);
+        else openCardDetail(card);
       }),
     );
     restoreFocus();
@@ -21682,7 +21757,7 @@ function openActionDestination(item) {
 }
 
 function applyPendingActionDestination() {
-  if (pendingActionDestinationApplied) return;
+  if (pendingActionDestinationApplied || firstScan.visible) return;
   const parameters = new URLSearchParams(location.search);
   const route = parameters.get("actionRoute");
   const id = parameters.get("actionId");
@@ -23511,6 +23586,33 @@ function clearCollectionFilters() {
   else renderCollection();
 }
 
+let sheetEventsBound = false;
+function bindSheetEvents() {
+  if (sheetEventsBound) return;
+  sheetEventsBound = true;
+  $("#sheetBackdrop").addEventListener("click", closeSheet);
+  document.addEventListener("keydown", handleDialogKeydown);
+  window.addEventListener("popstate", (event) => {
+    if (!$("#bottomSheet").hidden) {
+      closeSheet({ fromHistory: true });
+      return;
+    }
+    if (!state.session || firstScan.visible) return;
+    const route =
+      event.state?.route ||
+      (location.pathname === "/profile"
+        ? "profile"
+        : ["dashboard", "collection", "scan", "trade"].includes(
+              location.hash.slice(1),
+            )
+          ? location.hash.slice(1)
+          : "dashboard");
+    state.detailCanPop = false;
+    if (route === "trade") renderTrade();
+    routeTo(route, { instant: true, history: "none" });
+  });
+}
+
 function bindEvents() {
   $("#otherAlertSettings")?.addEventListener("click", openNotificationPreferencesSheet);
   const secondarySettings = $("#profileCollectionTools");
@@ -23701,7 +23803,6 @@ function bindEvents() {
     event.target.value = "";
     validateImage(file);
   });
-  $("#sheetBackdrop").addEventListener("click", closeSheet);
   $("#exportButton").addEventListener("click", downloadAccountBackup);
   $("#exportCsvButton").addEventListener("click", downloadCollectionCsv);
   $("#addImportButton").addEventListener("click", () => $("#csvInput").click());
@@ -23820,25 +23921,7 @@ function bindEvents() {
       button.disabled = false;
     }
   });
-  document.addEventListener("keydown", handleDialogKeydown);
-  window.addEventListener("popstate", (event) => {
-    if (!$("#bottomSheet").hidden) {
-      closeSheet({ fromHistory: true });
-      return;
-    }
-    const route =
-      event.state?.route ||
-      (location.pathname === "/profile"
-        ? "profile"
-        : ["dashboard", "collection", "scan", "trade"].includes(
-              location.hash.slice(1),
-            )
-          ? location.hash.slice(1)
-          : "dashboard");
-    state.detailCanPop = false;
-    if (route === "trade") renderTrade();
-    routeTo(route, { instant: true, history: "none" });
-  });
+  bindSheetEvents();
   bindQuickCardSearch();
   bindTradeUI();
   applyWorkspaceMode(workspaceMode);
@@ -23934,16 +24017,6 @@ function bindAuthUI() {
   const form = $("#passwordAuthForm");
   const submit = $("#passwordSignIn");
   const switchMode = $("#passwordSignUp");
-  const configureReturningVisit = () => {
-    const lookup = $("#welcomeLookup");
-    try {
-      if (!localStorage.getItem("mica:visited-collection")) return;
-      form.after(lookup);
-      lookup.classList.add("returning-lookup");
-      $("#tryCardSearch").textContent = "Search the catalog";
-    } catch { /* Storage is optional. */ }
-  };
-  configureReturningVisit();
   const setAuthMode = creating => {
     creatingAccount = creating;
     $("#welcomeLookup").hidden = creating && !$("#welcomeLookup").dataset.cardName;
@@ -23966,7 +24039,7 @@ function bindAuthUI() {
     authMessage("");
   };
   document.addEventListener("mica:visited-collection", () => {
-    configureReturningVisit();
+    $("#tryCardSearch").textContent = "Continue as guest";
     setAuthMode(false);
   });
   switchMode.addEventListener("click", () => {
@@ -23997,6 +24070,7 @@ function bindAuthUI() {
     const password = String(data.get("password"));
     $("#resendConfirmation").classList.add("hidden");
     await runAuthRequest(creatingAccount ? "Creating your account…" : "Signing in…", async () => {
+      await prepareGuestHandoff(email,creatingAccount);
       const { data: result, error } = creatingAccount
         ? await signUpWithPassword(supabase, email, password)
         : await signInWithPassword(supabase, email, password);
@@ -24852,6 +24926,9 @@ async function retryAccountLoad() {
     state.storageStatus = "cloud";
     state.accountLoadError = "";
     state.accountLoading = false;
+    ensureProfileAccount();
+    renderWorkflowDefaults();
+    document.dispatchEvent(new Event("mica:visited-collection"));
     renderCollection();
     renderInsights();
     renderTrade();
@@ -24868,6 +24945,7 @@ async function retryAccountLoad() {
     state.watchlist = [];
     state.actionCenter = emptyActionCenter("local");
     state.storageStatus = "error";
+    if (firstScan.visible) firstScan.unavailable();
     state.accountLoadError = error.message || "Saved collection unavailable";
     state.accountLoading = false;
     renderCollection();
@@ -24899,8 +24977,19 @@ async function applySession(session) {
     pendingProfileAction(ownerId);
   }
   if (previousOwnerId !== ownerId) {
+    state.profile = null;
+    firstResult = false;
+    firstScan.hide();
+    guestSignupReady = false;
+    if (session) {
+      if (!$("#publicCatalog").hidden) exitGuest();
+      firstScan.pending();
+    } else if ($("#signOutButton")) $("#signOutButton").disabled = false;
     cancelCloudRequest();
-    if (previousOwnerId) scanPermission.revoke(previousOwnerId);
+    if (previousOwnerId) {
+      scanPermission.revoke(previousOwnerId);
+      guestFinished = false;
+    }
     renderCloudPermission();
     if (previousOwnerId) try {
       localStorage.removeItem(`mica:portfolio-view:${previousOwnerId}`);
@@ -25213,6 +25302,7 @@ async function applySession(session) {
     state.actionCenter = emptyActionCenter("local");
     state.storageStatus = "error";
     state.accountLoading = false;
+    if (firstScan.visible) firstScan.unavailable();
     state.accountLoadError = error.message || "Saved collection unavailable";
     renderCollection();
     renderInsights();
@@ -25222,29 +25312,257 @@ async function applySession(session) {
   }
 }
 
+// A guest visit is local to this browser. Account state is always scoped to
+// the signed-in user and survives both storage loss and switching devices.
+const guestVisitKey = "mica:first-scan:guest";
+const pendingVisitKey = (id) => "mica:first-scan:pending:" + id;
+let guestFinished = false;
+let guestSignupReady = false;
+let showGuestCatalog, exitGuest, saveGuestCard;
+let firstResult = false;
+// The tab that confirms a signup can finish while its original tab still
+// holds an older profile. A short receipt bridges that race only for this ID.
+const recentVisitKey = (id) => "mica:first-scan:confirmed:" + id;
+function recentlyCompleted(id) {
+  try {
+    const key = recentVisitKey(id);
+    const age = Date.now() - Number(localStorage.getItem(key));
+    if (age >= 0 && age < 60000) return true;
+    localStorage.removeItem(key);
+  } catch {}
+  return false;
+}
+
+function hasVisit(key) {
+  try {
+    return localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+function finishedGuestVisit() {
+  return guestFinished || hasVisit(guestVisitKey);
+}
+function completeFirstScan(guest) {
+  if (guest) {
+    guestFinished = true;
+    try {
+      localStorage.setItem(guestVisitKey, "1");
+    } catch {}
+    return;
+  }
+  const owner = state.session?.user?.id;
+  if (!owner || state.profile?.id !== owner || state.profile.onboardingCompletedAt) return;
+  // Make navigation instant. A failed or interrupted write is retried on
+  // the next load of this same account without replaying the first visit.
+  state.profile.onboardingCompletedAt = new Date().toISOString();
+  try {
+    localStorage.setItem(pendingVisitKey(owner), "1");
+  } catch {}
+  void markFirstVisit(owner, sessionLoadVersion);
+}
+
+const firstScan = createFirstScan($("#firstScan"), {
+  drawChart: drawGuideChart,
+  complete: completeFirstScan,
+  exit(guest) {
+    if (guest) exitGuest();
+    else $("#signOutButton").click();
+  },
+  scan(guest) {
+    state.visionDestination = null;
+    if (guest)
+      void openDeviceCamera({
+        kind: "card",
+        automatic: true,
+        experience: "intake",
+        onPhoto: readGuestPhoto,
+      });
+    else void openAutoCapture();
+  },
+  photo(file, guest) {
+    if (guest) return readGuestPhoto(file);
+    state.visionDestination = null;
+    validateImage(file);
+  },
+  explore(guest, change) {
+    if (guest) return showGuestCatalog({ restore: change });
+    firstScan.hide();
+    routeTo("dashboard", { history: "replace", instant: true });
+    $("#main").focus({ preventScroll: true });
+    applyPendingActionDestination();
+  },
+  search: (details) => showGuestCatalog(details),
+  save: (card, prefill) => saveGuestCard(card, prefill),
+  market: guestMarket,
+  sold: (card, prefill) => {
+    const printing = selectedPrinting(card);
+    if (printing.status !== "exact") return "";
+    const context =
+      prefill.cardState === "graded"
+        ? { ...prefill, gradingCompany: prefill.grader }
+        : { cardState: "raw" };
+    return ebaySoldSearchLink(card, printing, context);
+  },
+  reload: retryAccountLoad,
+  collection(another) {
+    if (another) void openAutoCapture();
+    else $("#main").focus({ preventScroll: true });
+  },
+});
+
+async function guestMarket(card, prefill) {
+  if (card.catalogMatchPending) return null;
+  const printing = selectedPrinting(card);
+  const ref = productGuideReference(card, printing, guideReference(card, printing));
+  if (!ref?.key) return null;
+  const graded = prefill.cardState === "graded";
+  const track = trendLabel(graded ? { ...prefill, gradingCompany: prefill.grader } : { cardState: "raw" });
+  if (!track) return null;
+  // Public guides and cached trends only. A missing slab price must never
+  // fall through to an ungraded quote or to a paid lookup.
+  if (!graded) {
+    const [guide] = matchedGuideTracks(ref.selection, await readProductGuide(ref.key));
+    if (guide?.points.length) return { ...guide, label: guide.label + " market", trend: false };
+  }
+  const data = await readTrend(ref, track, true);
+  const trend = matchedTrend(ref.selection, data, track);
+  if (trend?.points.length)
+    return { label: "Market estimate", currency: "USD", points: trend.points, trend: true };
+  if (trend?.daily.length)
+    return { label: "Recorded sales", currency: "USD", points: trend.daily, trend: false };
+  return null;
+}
+
+async function readGuestPhoto(file) {
+  if (state.session || !firstScan.visible || !validateImageFile(file)) return;
+  const current = firstScan.finding(file);
+  let reading;
+  try {
+    const front = await prepareVisionImage(file, { purpose: "collectible", side: "front" });
+    if (!current()) return;
+    const label = await front.slabLabel;
+    if (!current()) return;
+    const kind = front.documentCapture?.kind;
+    reading = { slab: kind === "slab" || !!label, grader: label?.grader, grade: label?.grade };
+    // These aliases match four fields on a known label. Re-reading only
+    // the footer can lose the language. Keep a local, unpriced draft until
+    // the printing is matched. Never copy a certificate into guest storage.
+    if (label?.legacyText && label.catalogId && label.name && label.catalogSet) {
+      const { name, language, edition, finish, promoType, grade } = label;
+      const variant =
+        (edition === "first_edition" ? "1st Edition " : "") +
+        (finish === "non_holo" ? "Normal" : "Holofoil");
+      const card = catalogItem({
+        name,
+        language,
+        set: label.catalogSet,
+        number: label.catalogNumber || label.collectorNumber,
+        thumb: front.previewDataUrl,
+        catalogMatchPending: true,
+        variantOptions: [{ label: variant, language, edition, finish, promoType, status: "needs_review" }],
+      });
+      return firstScan.result(
+        card,
+        guestPrefill({ cardState: "graded", grader: "PSA", grade, gradeQualifier: "" }),
+      );
+    }
+    // Only a normalized collector number / known set ID may leave the
+    // browser. Never pass a photo, arbitrary OCR text, or a certificate.
+    if (label?.providerId && /^[a-z0-9.]{1,20}-\d{3}$/i.test(label.providerId)) {
+      return showGuestCatalog({
+        q: label.providerId,
+        label,
+        slab: true,
+        grader: "PSA",
+        grade: label.grade,
+      });
+    }
+    if (label?.legacyText && /^\d{1,4}$/.test(label.collectorNumber)) {
+      return showGuestCatalog({
+        ...reading,
+        q: label.collectorNumber.padStart(2, "0"),
+        identity: { language: label.language },
+      });
+    }
+    const { readCardText } = await import("./lib/card-ocr.js");
+    if (!current()) return;
+    const language = $("#publicCatalogLanguage").value === "de" ? "de" : "en";
+    const text = await readCardText(front.previewDataUrl, {
+      language,
+      documentKind: kind,
+      timeoutMs: 8500,
+    });
+    if (!current()) return;
+    if (/^[A-Z]{0,4}\d{1,4}(?:\/[A-Z]{0,4}\d{1,4})?$/i.test(text.query)) {
+      return showGuestCatalog({
+        q: text.query,
+        slab: kind === "slab" || !!text.grader,
+        grader: text.grader,
+        grade: text.grade,
+        identity: text,
+      });
+    }
+    firstScan.fallback(file, reading);
+  } catch {
+    if (current()) firstScan.fallback(file, reading);
+  }
+}
+
 async function resumeFirstVisit(ownerId, loadVersion) {
   const newProfile = !state.profile.onboardingCompletedAt;
+  const pendingKey = pendingVisitKey(ownerId);
+  if (!newProfile)
+    try {
+      localStorage.removeItem(pendingKey);
+    } catch {}
   if (newProfile && pendingProfileAction(ownerId)) {
+    firstScan.hide();
     openOnboarding({ afterComplete: restorePendingProfileAction });
     return;
   }
-  if (newProfile) void markFirstVisit(ownerId, loadVersion);
-  if (restorePendingProfileAction()) return;
+  if (pendingProfileAction(ownerId)) {
+    firstScan.hide();
+    if (restorePendingProfileAction()) return;
+  }
   const user = state.session.user;
   const isCurrent = () => accountRequestIsCurrent(ownerId, loadVersion);
   // Confirmation can sign in the original tab too. The visible tab gets the card.
-  if (document.hidden && await hasConfirmationCard(user.email) && isCurrent()) {
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && isCurrent()) void resumeFirstVisit(ownerId, loadVersion);
-    }, { once: true });
+  if (document.hidden && (await hasConfirmationCard(user.email)) && isCurrent() && document.hidden) {
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (!document.hidden && isCurrent()) void resumeFirstVisit(ownerId, loadVersion);
+      },
+      { once: true },
+    );
     return;
   }
-  const publicCard = await takePublicCard(user.email, isCurrent);
-  if (!accountRequestIsCurrent(ownerId, loadVersion)) return;
-  if (publicCard) {
+  const selection = await takePublicCard(user.email, isCurrent);
+  if (!isCurrent()) return;
+  const draft = nativeBuild && nativePositionDraft && !nativePositionDraft.pending;
+  const existing =
+    state.items.length ||
+    state.watchlist.length ||
+    state.portfolioHistory.length ||
+    state.intakeQueue.length;
+  const completedElsewhere = newProfile && recentlyCompleted(ownerId);
+  if (newProfile && !completedElsewhere && !selection && !draft && !existing && !hasVisit(pendingKey)) {
+    firstScan.welcome(false);
+    return;
+  }
+  firstScan.hide();
+  if (completedElsewhere) state.profile.onboardingCompletedAt = new Date().toISOString();
+  else if (newProfile) completeFirstScan(false);
+  if (selection?.card) {
     openAddWorkspace();
-    openPositionSheet(publicCard, { ingestionChannel: "search" });
-  } else if (nativeBuild && nativePositionDraft && !nativePositionDraft.pending) {
+    const prefill = guestPrefill(selection.prefill);
+    openPositionSheet(selection.card, {
+      ingestionChannel: "search",
+      firstVisit: newProfile && !existing,
+      prefill: { cardState: "raw", ...prefill },
+    });
+  } else if (draft) {
     openPositionSheet(nativePositionDraft.card, {
       prefill: nativePositionDraft.prefill,
       idempotencyKey: nativePositionDraft.idempotencyKey,
@@ -25253,16 +25571,20 @@ async function resumeFirstVisit(ownerId, loadVersion) {
 }
 
 async function markFirstVisit(ownerId, loadVersion) {
-  // An optional first-visit marker must never block intake or overwrite edited preferences.
-  const completedAt = new Date().toISOString();
   try {
-    const { error } = await supabase.from("profiles").upsert(
-      { id: ownerId, onboarding_completed_at: completedAt },
-      { onConflict: "id", defaultToNull: false },
-    );
-    if (!error && accountRequestIsCurrent(ownerId, loadVersion))
-      state.profile.onboardingCompletedAt = completedAt;
-  } catch { /* Retried on the next profile load. */ }
+    const { error } = await supabase
+      .from("profiles")
+      .upsert(
+        { id: ownerId, onboarding_completed_at: state.profile.onboardingCompletedAt },
+        { onConflict: "id", defaultToNull: false },
+      );
+    if (!error && accountRequestIsCurrent(ownerId, loadVersion)) {
+      localStorage.setItem(recentVisitKey(ownerId), String(Date.now()));
+      localStorage.removeItem(pendingVisitKey(ownerId));
+    }
+  } catch {
+    /* Retried on the next profile load. */
+  }
 }
 
 const publicCardKey = "mica:public-card";
@@ -25271,7 +25593,9 @@ async function hasConfirmationCard(email) {
   try {
     const recipient = await confirmationRecipient(email);
     return Boolean(confirmationSelectionKey(recipient));
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
 function confirmationSelectionKey(recipient) {
@@ -25283,16 +25607,45 @@ function confirmationSelectionKey(recipient) {
 
 function readPublicSelection(storage, key = publicCardKey) {
   let value;
-  try { value = JSON.parse(storage.getItem(key) || "null"); } catch { /* Discard invalid data. */ }
+  try {
+    value = JSON.parse(storage.getItem(key) || "null");
+  } catch {
+    /* Discard invalid data. */
+  }
   const age = Date.now() - value?.savedAt;
-  if (value?.card?.name && age >= 0 && age < 86400000) return value;
+  if ((value?.card?.name || value?.completed === true) && age >= 0 && age < 86400000) return value;
   storage.removeItem(key);
   return null;
 }
 
 async function confirmationRecipient(email) {
   const bytes = new TextEncoder().encode(email.trim().toLowerCase());
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), byte => byte.toString(16).padStart(2, "0")).join("");
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+// Only an explicit save can cross into a sign-in. A just-finished practice
+// carries over to a new signup from the same visit, never another account.
+async function prepareGuestHandoff(email, creating) {
+  try {
+    const selected = readPublicSelection(sessionStorage);
+    const card = selected?.card && $("#welcomeLookup").dataset.cardName;
+    if (!card && (!creating || !guestSignupReady)) {
+      sessionStorage.removeItem(publicCardKey);
+      return;
+    }
+    const recipient = await confirmationRecipient(email);
+    sessionStorage.setItem(
+      publicCardKey,
+      JSON.stringify({
+        ...(card ? selected : { completed: true, savedAt: Date.now() }),
+        recipient,
+      }),
+    );
+  } catch {
+    /* No shared storage is required for authentication. */
+  }
 }
 
 async function rememberConfirmationCard(email) {
@@ -25305,28 +25658,46 @@ async function rememberConfirmationCard(email) {
     }
     localStorage.setItem(publicCardKey + ":" + recipient, JSON.stringify({ ...selection, recipient }));
     sessionStorage.removeItem(publicCardKey);
-  } catch { /* Same-tab intake remains available if shared storage is unavailable. */ }
+  } catch {
+    /* Same-tab intake remains available if shared storage is unavailable. */
+  }
 }
 
 async function takePublicCard(email, isCurrent) {
   try {
+    if (!email) return null;
     const local = readPublicSelection(sessionStorage);
+    const recipient = await confirmationRecipient(email);
     if (local && isCurrent()) {
       sessionStorage.removeItem(publicCardKey);
-      return local.card;
+      if (local.recipient === recipient) return local;
     }
-    if (!email) return null;
-    const recipient = await confirmationRecipient(email);
     const key = confirmationSelectionKey(recipient);
     if (!key) return null;
     const shared = readPublicSelection(localStorage, key);
     if (shared?.recipient !== recipient || !isCurrent()) return null;
     localStorage.removeItem(key);
-    return shared.card;
-  } catch { return null; }
+    return shared;
+  } catch {
+    return null;
+  }
+}
+
+function guestPrefill(value) {
+  if (
+    value?.cardState !== "graded" ||
+    !MARKET_GRADERS.includes(value.grader) ||
+    !/^(?:10|[1-9](?:\.5)?)$/.test(String(value.grade))
+  )
+    return {};
+  const gradeQualifier = ["", "Pristine", "Black Label", "Gem Mint"].includes(value.gradeQualifier)
+    ? value.gradeQualifier
+    : null;
+  return { cardState: "graded", grader: value.grader, grade: String(value.grade), gradeQualifier };
 }
 
 function bindPublicCatalog() {
+  bindSheetEvents();
   const panel = $("#publicCatalog");
   const authCard = $("#authGate .auth-card");
   const query = $("#publicCatalogQuery");
@@ -25338,32 +25709,155 @@ function bindPublicCatalog() {
     nextCursor = null,
     rows = [],
     source = "";
-  const close = () => {
+  let scanned = null;
+  const resetResults = () => {
     ++generation;
+    nextCursor = null;
+    rows = [];
+    source = "";
+    scanned = null;
+    results.replaceChildren();
+    status.textContent = "";
+  };
+  const close = () => {
+    guestSignupReady = !state.session && guestFinished;
+    resetResults();
+    $("#publicCatalogForm").reset();
+    firstScan.hide();
     panel.hidden = true;
     authCard.hidden = false;
-    $("#authEmail").focus();
+    if (!state.session) $("#authEmail").focus();
   };
-  $("#tryCardSearch").addEventListener("click", () => {
+  exitGuest = close;
+  saveGuestCard = (item, prefill) => {
+    const card = queuedCatalogCard(item);
+    if (item.catalogMatchPending) card.catalogMatchPending = true;
+    try {
+      sessionStorage.setItem(
+        publicCardKey,
+        JSON.stringify({ card, prefill: guestPrefill(prefill), savedAt: Date.now() }),
+      );
+    } catch {
+      toast("Allow browser storage to keep this card while signing in.");
+      return;
+    }
+    completeFirstScan(true);
+    close();
+    $("#welcomeLookup").dataset.cardName = card.name;
+    $("#tryCardSearch").textContent = "Choose a different card";
+    authMessage(`Create an account or sign in to save ${card.name}.`);
+  };
+  const view = (card, reading) => {
+    const show = (prefill) => firstScan.result(card, prefill);
+    if (!reading?.slab) return show({});
+    // A generic slab outline or partial grade is never a license to
+    // silently price the raw card or a different label.
+    openSheet(`<div class="sheet-heading"><h2 id="sheetTitle">Check the grade</h2><button class="sheet-close" aria-label="Close">×</button></div>
+      <form id="guestGrade" class="form-grid">
+        <div class="field"><label for="guestGrader">Grader</label><select required id="guestGrader"><option value="">Choose grader</option>
+          ${MARKET_GRADERS.map((g) => `<option>${esc(g)}</option>`).join("")}</select></div>
+        <div class="field"><label for="guestGradeValue">Grade</label><input required type="number" id="guestGradeValue" inputmode="decimal" min="1" max="10" step=".5" placeholder="10"></div>
+        <div class="field full" hidden><label for="guestLabel">Label</label><select id="guestLabel"></select></div>
+        <div class="sheet-actions"><button type="button" class="secondary" id="guestRaw">Raw card</button><button class="primary" type="submit">See card</button></div>
+      </form>`);
+    const grader = $("#guestGrader"),
+      grade = $("#guestGradeValue"),
+      label = $("#guestLabel");
+    grader.value = reading.grader || "";
+    grade.value = reading.grade || "";
+    const update = () => {
+      const needsLabel = grade.valueAsNumber === 10 && ["BGS", "CGC", "SGC", "TAG"].includes(grader.value);
+      label.closest(".field").hidden = !needsLabel;
+      label.required = needsLabel;
+      label.innerHTML = needsLabel
+        ? '<option value="">Choose label</option>' +
+          (grader.value === "BGS"
+            ? '<option value="standard">Gold label</option><option>Black Label</option>'
+            : '<option value="standard">Gem Mint</option><option>Pristine</option>') +
+          '<option value="unknown">Other / not sure</option>'
+        : "";
+    };
+    update();
+    grader.onchange = grade.oninput = update;
+    const finish = (prefill) => {
+      closeSheet({ discardHistory: true });
+      show(prefill);
+    };
+    $("#guestRaw").onclick = () => finish({});
+    $("#guestGrade").onsubmit = (e) => {
+      e.preventDefault();
+      finish(
+        guestPrefill({
+          cardState: "graded",
+          grader: grader.value,
+          grade: grade.valueAsNumber,
+          gradeQualifier: label.value === "standard" ? "" : label.value,
+        }),
+      );
+    };
+  };
+  const cardType = $("#publicCatalogType");
+  cardType.addEventListener("change", () => {
+    scanned = cardType.value === "slab" ? { slab: true } : null;
+  });
+  showGuestCatalog = ({ q = "", identity, label, slab, grader, grade, restore = false } = {}) => {
+    if (state.session) return;
+    firstScan.hide();
     authCard.hidden = true;
     panel.hidden = false;
-    if (matchMedia("(pointer: fine)").matches) query.focus();
+    $("#publicCatalogSample").hidden = finishedGuestVisit();
+    $("#publicCatalogBack").textContent = finishedGuestVisit() ? "Back to sign in" : "Back";
+    if (!restore) {
+      resetResults();
+      $("#publicCatalogForm").reset();
+      query.value = q;
+      if (slab) {
+        scanned = { slab: true, grader, grade };
+        cardType.value = "slab";
+      }
+      if (identity && ["en", "de", "ja"].includes(identity.language)) language.value = identity.language;
+      if (q) {
+        if (label) source = "tcgdex";
+        void search(false, { identity, label });
+      }
+    }
+    $("#authGate").scrollTop = 0;
+    window.scrollTo(0, 0);
+    if (!q && matchMedia("(pointer: fine)").matches) query.focus();
+    else $("#publicCatalogBack").focus({ preventScroll: true });
+  };
+  $("#tryCardSearch").addEventListener("click", () => {
+    if (state.session) return;
+    if ($("#welcomeLookup").dataset.cardName) {
+      delete $("#welcomeLookup").dataset.cardName;
+      try {
+        sessionStorage.removeItem(publicCardKey);
+      } catch {}
+      $("#tryCardSearch").textContent = "Continue as guest";
+      authMessage("");
+    }
+    if (finishedGuestVisit()) showGuestCatalog();
+    else firstScan.welcome(true);
   });
-  $("#publicCatalogBack").addEventListener("click", close);
-  const search = async (append = false) => {
+  $("#publicCatalogBack").addEventListener("click", () => {
+    close();
+    if (!finishedGuestVisit()) firstScan.welcome(true);
+  });
+  $("#publicCatalogScan").addEventListener("click", () => {
+    firstScan.welcome(true);
+    void openDeviceCamera({ kind: "card", automatic: true, experience: "intake", onPhoto: readGuestPhoto });
+  });
+  $("#publicCatalogSample").addEventListener("click", () => firstScan.practice());
+
+  const search = async (append = false, photo = null) => {
     if (!$("#publicCatalogForm").reportValidity()) return;
     const request = ++generation;
-    const signature = [
-      query.value.trim(),
-      language.value,
-      set.value.trim(),
-    ].join("|");
+    const signature = [query.value.trim(), language.value, set.value.trim()].join("|");
     const current = () =>
       request === generation &&
       !panel.hidden &&
       !state.session &&
-      signature ===
-        [query.value.trim(), language.value, set.value.trim()].join("|");
+      signature === [query.value.trim(), language.value, set.value.trim()].join("|");
     status.textContent = "Finding matching cards…";
     if (!append) {
       rows = [];
@@ -25379,15 +25873,31 @@ function bindPublicCatalog() {
       });
       if (!current()) return;
       nextCursor = page.nextCursor;
-      rows = [
-        ...new Map(
-          [...rows, ...page.items].map((card) => [card.id, card]),
-        ).values(),
-      ];
+      rows = [...new Map([...rows, ...page.items].map((card) => [card.id, card])).values()];
+      if (photo && rows.length) {
+        let match;
+        if (photo.label) {
+          const { providerId, name, number } = photo.label;
+          if (
+            rows.length === 1 &&
+            rows[0].externalIds?.tcgdex === providerId &&
+            rows[0].language === "en" &&
+            rows[0].name.toUpperCase().replace(/’/g, "'") === name &&
+            Number(rows[0].number.split("/")[0]) === Number(number)
+          )
+            match = rows[0];
+        } else if (photo.identity?.text) {
+          const { matchOcrCards } = await import("./lib/card-ocr.js");
+          if (!current()) return;
+          const matches = matchOcrCards(photo.identity, rows);
+          if (matches.exact) match = matches.cards[0];
+        }
+        if (match && !nextCursor && match.identityStatus !== "needs_review") view(match, scanned);
+      }
       results.innerHTML = rows
         .map(
           (card, index) =>
-            `<article class="public-card"><img src="${esc(card.thumb || card.image || "./icons/icon.svg")}" alt="${esc(card.name)}"><div><h2>${esc(card.name)}</h2><p>${esc(card.set)} · ${esc(card.number)}</p><p>${esc(languageName(card.language))} · ${esc(card.variant)}</p><button type="button" class="primary" data-public-save="${index}">Save to my collection</button></div></article>`,
+            `<article class="public-card"><img src="${esc(card.thumb || card.image || "./icons/icon.svg")}" alt="${esc(card.name)}"><div><h2>${esc(card.name)}</h2><p>${esc(card.set)} · ${esc(card.number)}</p><p>${esc(languageName(card.language))} · ${esc(card.variant)}</p><button type="button" class="primary" data-public-view="${index}">View card</button> <button type="button" class="secondary" data-public-save="${index}">Save to my collection</button></div></article>`,
         )
         .join("");
       if (nextCursor)
@@ -25400,35 +25910,21 @@ function bindPublicCatalog() {
           "beforeend",
           '<button type="button" class="secondary" data-public-broader>Search full catalog</button>',
         );
-      results
-        .querySelector("[data-public-more]")
-        ?.addEventListener("click", () => search(true));
-      results
-        .querySelector("[data-public-broader]")
-        ?.addEventListener("click", () => {
-          source = "tcgdex";
-          search();
-        });
-      results.querySelectorAll("[data-public-save]").forEach((button) =>
-        button.addEventListener("click", () => {
-          const card = queuedCatalogCard(
-            rows[Number(button.dataset.publicSave)],
-          );
-          try {
-            sessionStorage.setItem(
-              publicCardKey,
-              JSON.stringify({ card, savedAt: Date.now() }),
-            );
-          } catch {}
-          close();
-          const lookup = $("#welcomeLookup");
-          lookup.dataset.cardName = card.name;
-          lookup.classList.add("returning-lookup");
-          $("#passwordAuthForm").after(lookup);
-          $("#tryCardSearch").textContent = "Choose a different card";
-          authMessage(`Create an account or sign in to save ${card.name}.`);
-        }),
-      );
+      results.querySelector("[data-public-more]")?.addEventListener("click", () => search(true));
+      results.querySelector("[data-public-broader]")?.addEventListener("click", () => {
+        source = "tcgdex";
+        search();
+      });
+      results.querySelectorAll("[data-public-view]").forEach((button) => {
+        button.onclick = () => view(rows[Number(button.dataset.publicView)], scanned);
+      });
+      results.querySelectorAll("[data-public-save]").forEach((button) => {
+        button.onclick = () => {
+          const card = rows[Number(button.dataset.publicSave)];
+          if (scanned?.slab) view(card, scanned);
+          else saveGuestCard(card);
+        };
+      });
       if (finishPage) finishPage();
       status.textContent = rows.length
         ? `${rows.length} card version${rows.length === 1 ? "" : "s"} shown${nextCursor ? " · more available" : ""}.`
@@ -25437,7 +25933,9 @@ function bindPublicCatalog() {
           : "No matches. Try the card number or fewer words.";
     } catch {
       if (current()) {
-        status.textContent = append ? "Couldn’t load more cards. Try again." : "Couldn’t search. Try again.";
+        status.textContent = append
+          ? "Couldn’t load more cards. Try again."
+          : "Couldn’t search. Try again.";
         if (finishPage) finishPage(true);
       }
     }
@@ -25470,7 +25968,7 @@ function watchAppUpdates() {
     notice.innerHTML = '<span>Update ready</span><button type="button" data-update-reload>Reload</button><button type="button" aria-label="Update later" data-update-dismiss>×</button>';
     notice.querySelector("[data-update-dismiss]").addEventListener("click", () => notice.remove());
     notice.querySelector("[data-update-reload]").addEventListener("click", () => {
-      if (!$("#bottomSheet").hidden || $("#onboardingDialog:not([hidden])") || state.intakeQueue.length || $("#profileDisplayCurrency")?.dataset.pendingValue) {
+      if (firstScan.visible || !$("#bottomSheet").hidden || $("#onboardingDialog:not([hidden])") || state.intakeQueue.length || $("#profileDisplayCurrency")?.dataset.pendingValue) {
         toast("Finish your current work before reloading");
         return;
       }

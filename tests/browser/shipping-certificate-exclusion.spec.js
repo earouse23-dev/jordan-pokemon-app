@@ -48,6 +48,9 @@ test("shipping artifact has no certificate entry or direct module path", async (
       fullPage: true,
     });
   await page.locator("#tryCardSearch").click();
+  await page.locator('[data-first=sample]').click();
+  await page.locator('[data-first=shutter]').click();
+  await page.locator('[data-first=explore]').click();
   await expect(page.locator("#publicCatalog")).toBeVisible();
   await expect(page.locator("#certificateLookupFromAdd")).toHaveCount(0);
   if (info.project.name === "desktop-chromium")

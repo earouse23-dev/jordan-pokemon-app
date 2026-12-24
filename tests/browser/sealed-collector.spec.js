@@ -186,6 +186,9 @@ test("07E disposable sealed form survives lost response and fresh login with own
     await page.locator("#passwordAuthForm button[type=submit]").click();
     await expect(page.locator("#authGate")).toBeHidden();
     await expect.poll(() => page.evaluate(async (url) => (await import(url)).state.accountLoading, appUrl)).toBe(false);
+    await page.locator("[data-first=sample]").click();
+    await page.locator("[data-first=shutter]").click();
+    await page.locator("[data-first=explore]").click();
     await expect.poll(() => page.evaluate(async (url) => Boolean((await import(url)).state.profile?.onboardingCompletedAt), appUrl)).toBe(true);
     await expect(page.locator("#onboardingDialog")).toHaveCount(0);
     await page.evaluate(async (url) => (await import(url)).openSealedSearch(), appUrl);

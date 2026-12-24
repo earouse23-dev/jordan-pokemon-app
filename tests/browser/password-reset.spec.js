@@ -30,7 +30,7 @@ const user = {
   user_metadata: {},
 };
 
-async function setup(page) {
+async function setup(page, account = null) {
   const calls = [];
   let failUpdate = true;
   await page.route("**/app-config.js*", (route) =>
@@ -71,6 +71,19 @@ async function setup(page) {
           contentType: "application/json",
           body: JSON.stringify(body),
         });
+      if (account && url.pathname.startsWith("/rest/")) {
+        if (url.pathname.endsWith("/profiles")) {
+          if (request.method() === "POST") {
+            account.completedAt = request.postDataJSON().onboarding_completed_at;
+          }
+          return json({id:user.id, display_name:"Collector", preferences:{}, onboarding_completed_at:account.completedAt || null});
+        }
+        return json([]);
+      }
+      if (account && ["/auth/v1/signup","/auth/v1/token"].includes(url.pathname)) {
+        if (account.confirmEmail) return json(user);
+        return json({access_token:"fixture-token",token_type:"bearer",expires_in:3600,refresh_token:"test-refresh-token",user});
+      }
       if (url.pathname.startsWith("/rest/")) return; // Deliberately stalled collection; teardown closes intercepted requests.
       if (url.pathname === "/auth/v1/user" && request.method() === "PUT") {
         if (failUpdate) {
@@ -250,3 +263,58 @@ test('sign-in and account creation fit narrow and wide screens in both appearanc
     }
   }
 });
+
+for (const mode of ["sign in", "sign up", "confirm email", "guest signup", "returning"]) {
+  test(`first scan follows authentication in the real startup flow · ${mode}`, async ({ page }) => {
+    const account = {
+      confirmEmail: mode === "confirm email",
+      completedAt: mode === "returning" ? "2026-10-15T00:00:00Z" : null,
+    };
+    await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
+    const calls = await setup(page, account);
+    await page.goto("/");
+    const start = page.locator("#firstScan");
+    await expect(start).toBeHidden();
+    if (mode === "guest signup") {
+      await page.locator("#tryCardSearch").click();
+      await start.locator("[data-first=sample]").click();
+      await start.locator("[data-first=shutter]").click();
+      await start.locator("[data-first=explore]").click();
+      await page.locator("#publicCatalogBack").click();
+    }
+    const creating = !["sign in", "returning"].includes(mode);
+    if (creating) await page.locator("#passwordSignUp").click();
+    await page.locator("#authEmail").fill(user.email);
+    await page.locator("#authPassword").fill("synthetic-onboarding-password");
+    await expect(start).toBeHidden();
+    await page.locator("#passwordSignIn").click();
+    await expect
+      .poll(() => calls.some((call) => call.path.endsWith(creating ? "/signup" : "/token")))
+      .toBe(true);
+    if (account.confirmEmail) {
+      await expect(page.locator("#authMessage")).toContainText("Check your email");
+      await expect(start).toBeHidden();
+      await expect(page.locator("#appShell")).toBeHidden();
+      return;
+    }
+    if (!account.completedAt && mode !== "guest signup") {
+      await expect(start).toHaveAttribute("data-stage", "welcome");
+      await expect(start.getByRole("button", { name: "Sign out" })).toBeVisible();
+      await expect(page.locator("#appShell")).toBeHidden();
+      expect(account.completedAt).toBeNull();
+      await start.locator("[data-first=sample]").click();
+      await start.locator("[data-first=shutter]").click();
+      await start.locator("[data-first=explore]").click();
+    }
+    await expect.poll(() => Boolean(account.completedAt)).toBe(true);
+    await expect(page.locator("#appShell")).toBeVisible();
+    await expect(start).toBeHidden();
+    await expect(page.locator("#positionForm")).toHaveCount(0);
+    const markers = () => calls.filter((call) => call.path.endsWith("/profiles") && call.method === "POST");
+    expect(markers()).toHaveLength(mode === "returning" ? 0 : 1);
+    await page.reload();
+    await expect(page.locator("#appShell")).toBeVisible();
+    await expect(start).toBeHidden();
+    expect(markers()).toHaveLength(mode === "returning" ? 0 : 1);
+  });
+}
